@@ -15,6 +15,7 @@ pub mod e2e;
 pub mod file;
 pub mod p2p;
 pub mod udp;
+pub mod xfer;
 
 /// 7 = 0.6.0（和 0.5.x 不兼容：0.6 的服务器只让 0.6 的客户端登录）
 pub const PROTOCOL_VERSION: u32 = 7;

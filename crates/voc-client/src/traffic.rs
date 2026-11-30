@@ -8,19 +8,22 @@ pub enum Cat {
     Voice,
     Share,
     Image,
+    /// 文件传输（第 92 项，第 93-7 项单独算）
+    File,
 }
 
 /// 每个包大概的包头开销（IP/UDP 28 + 计数器 8 + 认证标签 16 + 类型长度 3 + 随机填充平均 12）
 pub const PACKET_OVERHEAD: u64 = 67;
 
-static TX: [AtomicU64; 3] = [AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0)];
-static RX: [AtomicU64; 3] = [AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0)];
+static TX: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
+static RX: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
 
 fn idx(c: Cat) -> usize {
     match c {
         Cat::Voice => 0,
         Cat::Share => 1,
         Cat::Image => 2,
+        Cat::File => 3,
     }
 }
 
@@ -41,9 +44,9 @@ pub fn reset() {
     }
 }
 
-/// (发, 收) 字节：语音、屏幕共享、图片
-pub fn snapshot() -> [(u64, u64); 3] {
-    [0, 1, 2].map(|i| (TX[i].load(Ordering::Relaxed), RX[i].load(Ordering::Relaxed)))
+/// (发, 收) 字节：语音、屏幕共享、图片、文件
+pub fn snapshot() -> [(u64, u64); 4] {
+    [0, 1, 2, 3].map(|i| (TX[i].load(Ordering::Relaxed), RX[i].load(Ordering::Relaxed)))
 }
 
 /// 人看的大小：1.2 MB / 345 KB
@@ -59,7 +62,7 @@ pub fn human(b: u64) -> String {
 /// 一行说明：语音 ↑1.2 MB ↓3.4 MB · 屏幕共享 ↑… · 图片 ↑…
 pub fn summary() -> String {
     let s = snapshot();
-    let names = ["语音", "屏幕共享", "图片"];
+    let names = ["语音", "屏幕共享", "图片", "文件"];
     let total: u64 = s.iter().map(|(t, r)| t + r).sum();
     let parts: Vec<String> = names.iter().zip(s.iter()).map(|(n, (t, r))| format!("{n} ↑{} ↓{}", human(*t), human(*r))).collect();
     format!("{}（合计 {}）", parts.join(" · "), human(total))

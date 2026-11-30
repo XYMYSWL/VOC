@@ -465,7 +465,7 @@ pub fn pill(ui: &mut egui::Ui, text: impl Into<String>, fg: Color32, bg: Color32
 /// 分区标题（小号、偏灰）
 pub fn section(ui: &mut egui::Ui, text: &str) {
     ui.add_space(4.0);
-    ui.label(RichText::new(text).size(11.5).strong().color(TEXT_FAINT()));
+    ui.label(RichText::new(text).size(12.0).strong().color(TEXT_FAINT()));
     ui.add_space(2.0);
 }
 
@@ -486,7 +486,6 @@ pub enum Tone {
     /// 开着某个「关闭」状态（例如闭麦）：红色
     Danger,
     /// 强调（例如正在共享）
-    #[allow(dead_code)]
     Accent,
 }
 

@@ -77,6 +77,10 @@ struct Persisted {
     denoise_v2_migrated: bool,
     /// 观看诊断记录（第 69-d 项）：看共享时每秒把观看数据写一行进日志
     view_diag_log: bool,
+    /// 上次保存别人发来的文件的文件夹（第 93-12 项：「另存为」默认打开这里）
+    file_dir: String,
+    /// 发送已读回执（第 93-15 项）；关掉后也看不到别人的已读（对等）
+    read_receipts: bool,
     /// 外观（第 59 项）：0 跟随系统，1 浅色，2 深色
     theme: u8,
     /// 配色风格（第 63 项）：theme::STYLES 的下标
@@ -108,6 +112,8 @@ struct Persisted {
     user_volumes: HashMap<String, [f32; 3]>,
     /// 界面大小（第 84 项）：0 = 自动（按窗口大小），否则固定百分比（90 / 100 / 110 / 125 / 150）
     ui_scale: u32,
+    /// 伴奏：大家听到的音量（第 90 项，默认 50%：音乐比说话响得多）
+    music_gain: f32,
     /// 0.5.1 起默认硬解：老配置里的「软解」迁移一次（老配置没有这个字段 → false → 迁移）
     #[serde(default)]
     hw_decode_migrated: bool,
@@ -241,6 +247,8 @@ impl Default for Persisted {
             ptt_tail_ms: 200,
             notify: true,
             view_diag_log: false,
+            file_dir: String::new(),
+            read_receipts: true,
             voice_kbps: 96,
             theme: 0,
             palette: 2,
@@ -259,6 +267,7 @@ impl Default for Persisted {
             view_buffer_max_ms: 300,
             user_volumes: HashMap::new(),
             ui_scale: 0,
+            music_gain: 0.5,
             hw_decode_migrated: true,
             auto_update: true,
             update_accel: false,
@@ -272,9 +281,112 @@ impl Default for Persisted {
 
 enum ChatLine {
     /// id = (发送者, 编号)，对方是旧版本时没有（不能回应）；reactions = 表情 → 回应的人
-    User { from: String, text: String, ts: u64, mine: bool, id: Option<(u32, u64)>, reactions: Vec<(String, Vec<u32>)> },
+    User { from: String, text: String, ts: u64, mine: bool, id: Option<(u32, u64)>, reactions: Vec<(String, Vec<u32>)>, ext: MsgExt },
     System(String),
     Image(Box<ImageLine>),
+    /// 文件传输卡片（第 92 项，只在私聊里）
+    File(Box<FileLine>),
+}
+
+/// 撤回（第 93-10 项）：把 (发送者, 编号) 这条消息换成一行提示；引用了它的回复改成「（已撤回）」
+fn recall_line(lines: &mut [ChatLine], key: (u32, u64), note: &str) -> bool {
+    let mut found = false;
+    for l in lines.iter_mut() {
+        match l {
+            ChatLine::User { id: Some(i), .. } if *i == key => {
+                *l = ChatLine::System(note.to_string());
+                found = true;
+            }
+            ChatLine::User { ext, .. } => {
+                if let Some(r) = &mut ext.reply {
+                    if (r.from, r.id) == key {
+                        r.text = "（已撤回）".into();
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    found
+}
+
+/// 已读（第 93-15 项）：reader 读到了我发的、编号不超过 upto 的消息
+fn mark_read(lines: &mut [ChatLine], me: u32, reader: u32, upto: u64) {
+    for l in lines.iter_mut() {
+        if let ChatLine::User { mine: true, id: Some((from, mid)), ext, .. } = l {
+            if *from == me && *mid <= upto && !ext.read_by.contains(&reader) {
+                ext.read_by.push(reader);
+            }
+        }
+    }
+}
+
+/// 把聊天文字切成 (是不是链接, 文字) 几段（第 93-9 项）：只认 http:// 和 https://，到空白或中文标点为止
+pub(crate) fn split_links(text: &str) -> Vec<(bool, &str)> {
+    let mut out = Vec::new();
+    let mut rest = text;
+    loop {
+        let start = match (rest.find("http://"), rest.find("https://")) {
+            (Some(a), Some(b)) => a.min(b),
+            (Some(a), None) | (None, Some(a)) => a,
+            (None, None) => break,
+        };
+        let tail = &rest[start..];
+        let end = tail
+            .char_indices()
+            .find(|(_, c)| c.is_whitespace() || c.is_control() || matches!(c, '<' | '>' | '"' | '，' | '。' | '、' | '；' | '：' | '！' | '？' | '（' | '）' | '「' | '」' | '【' | '】' | '《' | '》' | '“' | '”' | '‘' | '’'))
+            .map(|(i, _)| i)
+            .unwrap_or(tail.len());
+        // 末尾的英文句号、逗号、右括号多半不是链接的一部分
+        let link = tail[..end].trim_end_matches(['.', ',', ')', ']', '!', '?', ';', ':', '\'']);
+        let scheme_len = if link.starts_with("https://") { 8 } else { 7 };
+        if link.len() <= scheme_len {
+            // 只有 http:// 没有地址：当普通文字
+            out.push((false, &rest[..start + scheme_len.min(tail.len())]));
+            rest = &rest[start + scheme_len.min(tail.len())..];
+            continue;
+        }
+        if start > 0 {
+            out.push((false, &rest[..start]));
+        }
+        out.push((true, link));
+        rest = &rest[start + link.len()..];
+    }
+    if !rest.is_empty() || out.is_empty() {
+        out.push((false, rest));
+    }
+    out
+}
+
+/// 消息的附加信息（第 93 项）
+#[derive(Default)]
+pub(crate) struct MsgExt {
+    /// 回复的是哪条消息
+    pub reply: Option<voc_proto::e2e::ReplyRef>,
+    /// 我发的消息：谁读过了
+    pub read_by: Vec<u32>,
+    /// 我发的频道消息：发出时收得到、会回已读的人（显示「全部已读」用）
+    pub readers: Vec<u32>,
+}
+
+/// 私聊里的一个文件传输（状态在 shared 里，传输线程更新）
+pub(crate) struct FileLine {
+    from: String,
+    ts: u64,
+    mine: bool,
+    /// (对方, 传输编号)
+    key: (u32, u64),
+    name: String,
+    size: u64,
+    shared: Arc<crate::filexfer::Shared>,
+}
+
+/// 文件卡片上点的按钮
+pub(crate) enum FileAct {
+    Accept,
+    Reject,
+    Cancel,
+    OpenFolder(std::path::PathBuf),
 }
 
 /// 和某个人的私聊（只在内存里；关闭标签或关掉 VOC 时清除）
@@ -460,13 +572,8 @@ enum Screen {
 
 /// 正在放的伴奏
 pub(crate) struct MusicPlaying {
-    pub pid: u32,
     pub name: String,
-    /// 开始前这个程序在音量合成器里的音量（停止时恢复）
-    prev_volume: f32,
-    /// 我这边听到的音量（5%–100%）
-    pub monitor: f32,
-    /// 发送增益 = 1 / monitor：本地调小了，录到的也变小，要补回来，别人听到的才不变
+    /// 大家听到的音量（发送前乘上，第 90 项；以前是「我这边听到的音量」：在音量合成器里调小程序、发送时放大补回来，调小了别人那边又响又破）
     gain: Arc<audio::AtomicF32>,
     _src: crate::streams::Source,
 }
@@ -595,6 +702,10 @@ fn wipe_chat(lines: &mut Vec<ChatLine>) {
                 wipe(&mut i.from);
                 i.tex = None; // 释放贴图
             }
+            ChatLine::File(f) => {
+                wipe(&mut f.from);
+                wipe(&mut f.name);
+            }
         }
     }
     lines.clear();
@@ -681,6 +792,18 @@ pub struct App {
     chat_search: String,
     chat_search_hit: usize,
     chat_search_jump: bool,
+    /// 正在回复的消息（第 93-11 项）：(哪个聊天标签：None = 频道, 引用)
+    reply_to: Option<(Option<String>, voc_proto::e2e::ReplyRef)>,
+    /// 点了引用：滚到这条消息（发送者, 编号）
+    jump_to_msg: Option<((u32, u64), std::time::Instant)>,
+    /// 点了聊天里的链接，等确认打开（第 93-9 项）
+    link_confirm: Option<String>,
+    /// 单栏排版（窗口窄）时频道栏打开着（第 93-5 项）
+    narrow_channels: bool,
+    /// 已读回执（第 93-15 项）：(发送者, 是不是私聊) → 已经告诉他读到哪条了
+    read_sent: HashMap<(u32, bool), u64>,
+    /// 上次检查要不要发已读回执
+    read_check: std::time::Instant,
     /// 毛玻璃（第 59 项）：这次启动窗口是透明的（云母）；云母已经设过；弹框后面的模糊背景；等截图回来
     glass_window: bool,
     /// 上次设云母时的窗口位置大小、是不是深色（变了就重新设，第 76 项）
@@ -701,6 +824,12 @@ pub struct App {
     pending_notes: Vec<(String, String)>,
     /// 正在接收的图片
     images: crate::images::ImageStore,
+    /// 文件传输（第 92 项）
+    pub(crate) files: crate::filexfer::Files,
+    /// 测试模式：VOC_TEST_SEND_FILE 的文件已经发过
+    test_file_sent: bool,
+    /// 界面上要给谁发文件（右键 / 📎 / 拖进私聊）：(对方, 名字, 拖进来的文件；None = 弹选文件对话框)
+    pub(crate) file_req: Option<(u32, String, Option<std::path::PathBuf>)>,
     /// 后台准备好的待发送图片（选图 / 粘贴 / 拖入）
     image_jobs: (mpsc::Sender<Result<crate::images::Prepared, String>>, Receiver<Result<crate::images::Prepared, String>>),
     /// 正在看大图
@@ -709,6 +838,7 @@ pub struct App {
     test_image_sent: bool,
     /// 测试模式：VOC_TEST_SHARE 已经开始过共享；VOC_TEST_LOG 上次写日志的时间
     test_share_started: bool,
+    test_music_started: bool,
     test_speed_started: bool,
     test_speed_logged: bool,
     /// 测试：共享者强制 AV1、本机解不了，没去看（第 61 项）
@@ -881,6 +1011,7 @@ impl App {
         }
         let mixer = Arc::new(Mutex::new(Mixer::default()));
         let voice = Arc::new(VoiceState::default());
+        let files_voice = voice.clone();
         // 0.6.5：降噪默认换成 RNNoise 新版（老配置里是老版的改一次；选了别的不动）
         if !cfg.denoise_v2_migrated {
             if cfg.denoise == DenoiseMode::Rnnoise {
@@ -983,6 +1114,12 @@ impl App {
             chat_search: String::new(),
             chat_search_hit: 0,
             chat_search_jump: false,
+            reply_to: None,
+            jump_to_msg: None,
+            link_confirm: None,
+            narrow_channels: false,
+            read_sent: HashMap::new(),
+            read_check: std::time::Instant::now(),
             glass_window: crate::glass::startup_enabled(),
             mica_key: None,
             share_av_ids: Default::default(),
@@ -995,10 +1132,14 @@ impl App {
             unread_new: 0,
             pending_notes: Vec::new(),
             images: crate::images::ImageStore::default(),
+            files: crate::filexfer::Files::new(files_voice),
+            test_file_sent: false,
+            file_req: None,
             image_jobs: mpsc::channel(),
             image_view: None,
             test_image_sent: false,
             test_share_started: false,
+            test_music_started: false,
             test_speed_started: false,
             test_speed_logged: false,
             test_av1_blocked: false,
@@ -1014,6 +1155,10 @@ impl App {
             fs_mouse_at: std::time::Instant::now(),
             last_xruns: 0,
         };
+        app.files.set_ctx(&cc.egui_ctx);
+        if !app.cfg.file_dir.is_empty() {
+            app.files.save_dir = Some(std::path::PathBuf::from(&app.cfg.file_dir));
+        }
         crate::applog::step("打开声卡");
         app.restart_audio();
         crate::applog::step("加载降噪");
@@ -1190,6 +1335,9 @@ impl App {
             s.send(ClientMsg::Bye);
         }
         self.stop_music();
+        self.files.abort_all("断线了，传输中断");
+        self.reply_to = None;
+        self.read_sent.clear();
         self.share_audio_src = None;
         self.fullscreen = None;
         self.sharer = None;
@@ -1256,7 +1404,8 @@ impl App {
         let notes = std::mem::take(&mut self.pending_notes);
         let new = std::mem::take(&mut self.unread_new);
         let focused = !self.hidden && self.egui_ctx.input(|i| i.viewport().focused.unwrap_or(true));
-        if focused || self.demo.active {
+        // 测试客户端（VOC_AUTOLOGIN）也不弹通知、不闪任务栏：测试时不打扰正在用电脑的人
+        if focused || self.demo.active || self.test_mode {
             return;
         }
         self.unread += new;
@@ -1466,6 +1615,16 @@ impl App {
         if s.me().and_then(|u| u.channel_id).is_none() {
             return;
         }
+        // VOC_TEST_MUSIC=进程号：进频道后把这个程序的声音当伴奏放（第 90 项测试）
+        if self.music.is_none() && !self.test_music_started {
+            if let Some(pid) = std::env::var("VOC_TEST_MUSIC").ok().and_then(|v| v.parse::<u32>().ok()) {
+                self.test_music_started = true;
+                self.start_music(pid, "test".into());
+                eprintln!("VOC_TEST_MUSIC：{}", if self.music.is_some() { "开始放" } else { "失败" });
+                return;
+            }
+        }
+        let Screen::Main(s) = &mut self.screen else { return };
         // VOC_TEST_SPEEDTEST=1：登录后测一次上行带宽，结果写进日志（第 71 项）
         if std::env::var_os("VOC_TEST_SPEEDTEST").is_some() && !self.test_speed_started && self.voice.current_link().is_some_and(|l| l.server_rtt_ms() > 0) {
             self.test_speed_started = true;
@@ -1552,15 +1711,51 @@ impl App {
         self.test_log_at = std::time::Instant::now();
         // VOC_TEST_CHAT=1：每 5 秒在频道里发一条文字（端到端加密）
         self.test_ticks += 1;
+        // VOC_TEST_CHAT=2（第 93 项）：每条都回复最近收到的一条；第 3 条发完撤回自己的第 1 条；已读回执当作一直在看频道聊天
+        let chat2 = std::env::var("VOC_TEST_CHAT").as_deref() == Ok("2");
         if std::env::var_os("VOC_TEST_CHAT").is_some() && self.test_ticks % 5 == 0 {
             if let Some(e2e) = &s.e2e {
-                let text = format!("测试消息 {}", self.test_ticks / 5);
-                let (id, _, _) = e2e.lock().unwrap().send_chat(&text);
+                let k = self.test_ticks / 5;
+                let text = format!("测试消息 {k}");
+                let reply = if chat2 {
+                    s.chat.iter().rev().find_map(|l| match l {
+                        ChatLine::User { mine: false, id: Some((f, i)), from, text, .. } => {
+                            Some(voc_proto::e2e::ReplyRef { from: *f, id: *i, name: from.clone(), text: text.chars().take(voc_proto::e2e::REPLY_SNIPPET).collect() })
+                        }
+                        _ => None,
+                    })
+                } else {
+                    None
+                };
+                let mut e = e2e.lock().unwrap();
+                let (id, _, _) = e.send_chat(&text, reply.clone());
+                let readers = e.chat_readers();
                 let me = s.me().map(|u| u.name.clone()).unwrap_or_default();
-                s.chat.push(ChatLine::User { from: me, text, ts: voc_proto::now_millis(), mine: true, id: Some((s.user_id, id)), reactions: Vec::new() });
+                s.chat.push(ChatLine::User { from: me, text, ts: voc_proto::now_millis(), mine: true, id: Some((s.user_id, id)), reactions: Vec::new(), ext: MsgExt { reply, readers, ..Default::default() } });
+                if chat2 && k == 3 {
+                    let first = s.chat.iter().find_map(|l| match l {
+                        ChatLine::User { mine: true, id: Some((_, i)), .. } => Some(*i),
+                        _ => None,
+                    });
+                    if let Some(first) = first {
+                        let to: Vec<u32> = s.users.iter().map(|u| u.id).filter(|i| *i != s.user_id).collect();
+                        e.send_msg_ctl(&to, &voc_proto::e2e::MsgCtl::Recall { id: first, dm: false });
+                        recall_line(&mut s.chat, (s.user_id, first), "你撤回了一条消息");
+                    }
+                }
             }
         }
         let chat_in = s.chat.iter().filter(|l| matches!(l, ChatLine::User { mine: false, .. })).count();
+        let mut chat_extra = String::new();
+        if chat2 {
+            let replies = s.chat.iter().filter(|l| matches!(l, ChatLine::User { mine: false, ext, .. } if ext.reply.is_some())).count();
+            let recalled = s.chat.iter().filter(|l| matches!(l, ChatLine::System(t) if t.ends_with("撤回了一条消息") && !t.starts_with('你'))).count();
+            let (read, readers, mine_n) = s.chat.iter().fold((0, 0, 0), |(a, b, n), l| match l {
+                ChatLine::User { mine: true, ext, .. } => (a + ext.read_by.len(), b + ext.readers.len(), n + 1),
+                _ => (a, b, n),
+            });
+            chat_extra = format!("测试聊天：收到 {chat_in} 条（带回复 {replies}），收到撤回 {recalled}，我发的 {mine_n} 条已读 {read}/{readers} ");
+        }
         let (img_done, img_all) = s.chat.iter().fold((0, 0), |(d, a), l| match l {
             ChatLine::Image(i) if !i.mine => (d + usize::from(i.receiving.is_none() && i.error.is_none()), a + 1),
             _ => (d, a),
@@ -1575,6 +1770,7 @@ impl App {
                 (t[0].0, t[0].1, t[1].0, t[1].1)
             }
         );
+        line += &chat_extra;
         if let Some(l) = self.voice.current_link() {
             line += &format!(
                 "NAT {:?} 第二探测点 {:?} 线路最大包 {:?} 模拟路由器拦掉 {} 生日攻击 {:?} 候选 {:?} ",
@@ -1675,6 +1871,14 @@ impl App {
         }
         if self.share_audio_src.is_some() {
             line += &format!("| 共享声音在发 录音不连续 {} ", crate::loopback::GLITCHES.load(Ordering::Relaxed));
+        }
+        // 第 90 项：收到的伴奏、冗余还原了多少、发伴奏时按多少丢包带冗余
+        for u in s.users.iter().filter(|u| u.id != s.user_id && u.music.is_some()) {
+            let mid = crate::audio::stream_mixer_id(voc_proto::udp::MUSIC, u.id);
+            line += &format!("| 伴奏收 #{} {:?} ", u.id, self.mixer.lock().unwrap().stream_stats(mid));
+        }
+        if let Some(l) = self.voice.current_link() {
+            line += &format!("| 声音冗余还原 {} 冗余用的丢包 {}% ", self.voice.stream_red_restored.load(Ordering::Relaxed), l.stream_loss_pct());
         }
         use std::io::Write;
         if self.test_av1_blocked {
@@ -2034,6 +2238,9 @@ impl App {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
         let dropped = self.poll_network();
+        self.files_tick();
+        // 已读回执（第 93-15 项）放在后台这里：窗口最小化时界面不画，也要能查（最小化时本来就不算「在看」）
+        self.send_read_receipts(ctx);
         self.flush_notes();
         if let Some(d) = dropped {
             crate::applog::log(format!("和服务器断开：{}", d.reason));
@@ -2077,6 +2284,14 @@ impl App {
             };
             voice::VOICE_10MS.store(self.cfg.voice_10ms && ten, Ordering::Relaxed);
             voice::VOICE_RED_OK.store(red, Ordering::Relaxed);
+            let stream_red = match &s.e2e {
+                Some(e) => {
+                    let e = e.lock().unwrap();
+                    others.iter().all(|id| e.member_has(*id, voc_proto::e2e::FEATURE_STREAM_RED))
+                }
+                None => false,
+            };
+            voice::STREAM_RED_OK.store(stream_red, Ordering::Relaxed);
         }
         let want_share_audio = self.sharer.is_some() && self.cfg.share_audio && crate::loopback::supported();
         // 改了立体声 / 单声道：重新开一路
@@ -2233,10 +2448,9 @@ impl App {
     /// 开始伴奏：录这个程序的声音发给频道里的人
     pub(crate) fn start_music(&mut self, pid: u32, name: String) {
         self.stop_music();
-        let gain = Arc::new(audio::AtomicF32::new(1.0));
+        let gain = Arc::new(audio::AtomicF32::new(self.cfg.music_gain.clamp(0.0, 2.0)));
         match crate::streams::start(voc_proto::udp::MUSIC, crate::loopback::Target::Include(pid), self.voice.clone(), gain.clone(), self.cfg.stream_stereo) {
             Ok(src) => {
-                let prev_volume = crate::loopback::app_volume(pid).unwrap_or(1.0);
                 if let Screen::Main(s) = &self.screen {
                     // 程序名只端到端发给成员；服务器只知道「在放伴奏」
                     s.send(ClientMsg::SetMusic { name: Some(MUSIC_PLACEHOLDER.into()) });
@@ -2244,17 +2458,16 @@ impl App {
                         e2e.lock().unwrap().set_profile(voc_proto::e2e::Profile { music: Some(name.clone()), ..Default::default() });
                     }
                 }
-                self.music = Some(MusicPlaying { pid, name, prev_volume, monitor: 1.0, gain, _src: src });
+                self.music = Some(MusicPlaying { name, gain, _src: src });
                 self.music_error = None;
             }
             Err(e) => self.music_error = Some(e),
         }
     }
 
-    /// 停止伴奏，恢复那个程序原来的音量
+    /// 停止伴奏
     pub(crate) fn stop_music(&mut self) {
-        if let Some(m) = self.music.take() {
-            crate::loopback::set_app_volume(m.pid, m.prev_volume);
+        if self.music.take().is_some() {
             if let Screen::Main(s) = &self.screen {
                 s.send(ClientMsg::SetMusic { name: None });
                 if let Some(e2e) = &s.e2e {
@@ -2264,16 +2477,116 @@ impl App {
         }
     }
 
-    /// 调本地监听音量：程序在音量合成器里调小，发送时按比例补回来
-    pub(crate) fn set_music_monitor(&mut self, v: f32) {
-        if let Some(m) = &mut self.music {
-            m.monitor = v.clamp(0.05, 1.0);
-            crate::loopback::set_app_volume(m.pid, m.monitor * m.prev_volume.max(0.05));
-            m.gain.set(1.0 / m.monitor);
+    /// 调大家听到的伴奏音量（第 90 项）：发送前乘上，记在设置里
+    pub(crate) fn set_music_gain(&mut self, v: f32) {
+        self.cfg.music_gain = v.clamp(0.0, 2.0);
+        if let Some(m) = &self.music {
+            m.gain.set(self.cfg.music_gain);
         }
     }
 
     /// 端到端加密后发给同频道的人；在私聊标签里只发给对方
+    /// 文件传输（第 92 项）：现在能不能给他发文件；不能时返回原因
+    pub(crate) fn file_block_reason(&self, peer: u32) -> Option<String> {
+        let Screen::Main(s) = &self.screen else { return Some("没有连上服务器".into()) };
+        if !s.users.iter().any(|u| u.id == peer) {
+            return Some("对方不在线".into());
+        }
+        let Some(e2e) = &s.e2e else { return Some("和对方的加密尚未建立".into()) };
+        {
+            let e = e2e.lock().unwrap();
+            if !e.has_pair(peer) {
+                return Some("和对方的加密尚未建立（或身份待核对）".into());
+            }
+            if !e.member_has(peer, voc_proto::e2e::FEATURE_FILE) {
+                return Some("对方的 VOC 版本太旧，要升级到新版本才能收文件".into());
+            }
+        }
+        if self.files.sending().is_some() {
+            return Some("上一个文件还没传完，一次只能发一个".into());
+        }
+        if !self.voice.current_link().is_some_and(|l| l.file_direct(peer)) {
+            return Some(
+                "你们之间没有打通 P2P 直连，不能传（文件只走直连，不经过服务器）。要两个人在同一个语音频道、都开着 P2P 直连，并且已经连上直连（右键对方名字能看到线路）".into(),
+            );
+        }
+        None
+    }
+
+    /// 文件传输：给他发这个文件（选好了文件以后）
+    pub(crate) fn send_file_to(&mut self, peer: u32, peer_name: String, path: std::path::PathBuf) {
+        let why = self.file_block_reason(peer);
+        let Screen::Main(s) = &mut self.screen else { return };
+        let me = s.me().map(|u| u.name.clone()).unwrap_or_default();
+        let line = match why {
+            Some(w) => ChatLine::System(format!("文件没有发出：{w}")),
+            None => match self.files.start_send(peer, path) {
+                Ok((id, shared, name, size)) => {
+                    crate::applog::log(format!("文件：给 #{peer} 发 #{id:x}（{}），先算校验值", crate::filexfer::fmt_size(size)));
+                    ChatLine::File(Box::new(FileLine { from: me, ts: voc_proto::now_millis(), mine: true, key: (peer, id), name, size, shared }))
+                }
+                Err(e) => ChatLine::System(format!("文件没有发出：{e}")),
+            },
+        };
+        s.dm(&peer_name).lines.push(line);
+    }
+
+    /// 文件传输每帧要做的：收后台结果、处理超时，把请求 / 回复经端到端信封发出去
+    fn files_tick(&mut self) {
+        // 记住上次保存文件的文件夹（第 93-12 项）
+        if let Some(d) = self.files.save_dir.as_ref().map(|d| d.to_string_lossy().into_owned()) {
+            if d != self.cfg.file_dir {
+                self.cfg.file_dir = d;
+            }
+        }
+        let Screen::Main(s) = &mut self.screen else { return };
+        let online: Vec<u32> = s.users.iter().map(|u| u.id).collect();
+        let events = self.files.tick(&online);
+        // 界面上点了发送文件：先打开和他的私聊，能发就弹选文件（拖进来的直接发），不能发就在私聊里写原因
+        if let Some((peer, name, path)) = self.file_req.take() {
+            let why = self.file_block_reason(peer);
+            let Screen::Main(s) = &mut self.screen else { return };
+            s.dm(&name);
+            s.chat_tab = Some(name.clone());
+            self.room_view = false;
+            match (why, path) {
+                (Some(w), _) => s.dm(&name).lines.push(ChatLine::System(format!("文件没有发出：{w}"))),
+                (None, Some(p)) => self.send_file_to(peer, name, p),
+                (None, None) => self.files.pick(peer, name),
+            }
+        }
+        let Screen::Main(s) = &mut self.screen else { return };
+        if let Some(e2e) = &s.e2e {
+            let mut e = e2e.lock().unwrap();
+            for (to, c) in self.files.out.drain(..) {
+                e.send_file_ctl(to, &c);
+            }
+        } else {
+            self.files.out.clear();
+        }
+        for ev in events {
+            match ev {
+                crate::filexfer::Event::Picked { peer, peer_name, path } => self.send_file_to(peer, peer_name, path),
+                crate::filexfer::Event::Finished { key, mine, stage } => {
+                    crate::applog::log(format!("文件：{} #{:x} 结束：{:?}", if mine { "发送" } else { "接收" }, key.1, stage));
+                }
+            }
+        }
+        // 测试：VOC_TEST_SEND_FILE=路径 频道里有人能直连收文件时发给他（一次）
+        if self.test_mode && !self.test_file_sent {
+            if let (Ok(path), Screen::Main(s)) = (std::env::var("VOC_TEST_SEND_FILE"), &self.screen) {
+                let my_ch = s.me().and_then(|m| m.channel_id);
+                let target = s.users.iter().find(|u| u.id != s.user_id && my_ch.is_some() && u.channel_id == my_ch).map(|u| (u.id, u.name.clone()));
+                if let Some((id, name)) = target {
+                    if self.file_block_reason(id).is_none() {
+                        self.test_file_sent = true;
+                        self.send_file_to(id, name, std::path::PathBuf::from(path));
+                    }
+                }
+            }
+        }
+    }
+
     fn send_image(&mut self, p: crate::images::Prepared, ctx: &egui::Context) {
         let Screen::Main(s) = &mut self.screen else { return };
         if s.conn.is_none() || s.e2e.is_none() {
@@ -2716,7 +3029,15 @@ impl App {
                                     self.pending_notes.push((title, c.text.clone()));
                                 }
                                 self.unread_new += 1;
-                                let line = ChatLine::User { from: from.clone(), text: c.text, ts, mine: false, id: c.id.map(|i| (c.from, i)), reactions: Vec::new() };
+                                let line = ChatLine::User {
+                                    from: from.clone(),
+                                    text: c.text,
+                                    ts,
+                                    mine: false,
+                                    id: c.id.map(|i| (c.from, i)),
+                                    reactions: Vec::new(),
+                                    ext: MsgExt { reply: c.reply, ..Default::default() },
+                                };
                                 if c.dm {
                                     s.push_dm(&from, line);
                                 } else {
@@ -2749,6 +3070,45 @@ impl App {
                                 let peer = s.name_of(by);
                                 let lines = if r.dm { s.lines_for(Some(&peer)) } else { &mut s.chat };
                                 apply_reaction(lines, (r.from, r.id), &r.emoji, by, r.on);
+                            }
+                            Some(crate::e2e::BlobIn::File { from, ctl: voc_proto::xfer::FileCtl::Offer { id, name, size, sha256 } }) => {
+                                // 第 92 项：有人想发文件给我——私聊里出一张卡片，点「接收…」选好保存位置才开始传
+                                let peer = s.name_of(from);
+                                match self.files.on_offer(from, id, &name, size, &sha256) {
+                                    Ok((shared, name)) => {
+                                        self.unread_new += 1;
+                                        self.pending_notes.push((format!("{peer} 想发文件给你"), format!("{name}（{}）", crate::filexfer::fmt_size(size))));
+                                        crate::applog::log(format!("文件：#{from} 想发 #{id:x}（{}）", crate::filexfer::fmt_size(size)));
+                                        s.push_dm(&peer, ChatLine::File(Box::new(FileLine { from: peer.clone(), ts, mine: false, key: (from, id), name: name.clone(), size, shared })));
+                                        // 测试：VOC_TEST_RECV_DIR=目录 自动接收到这个目录
+                                        if let Ok(dir) = std::env::var("VOC_TEST_RECV_DIR") {
+                                            self.files.accept_to((from, id), std::path::Path::new(&dir).join(&name));
+                                        }
+                                    }
+                                    Err(e) => s.push_dm(&peer, ChatLine::System(format!("{peer} 想发文件「{}」：{e}", voc_proto::xfer::safe_name(&name)))),
+                                }
+                            }
+                            Some(crate::e2e::BlobIn::File { from, ctl }) => self.files.on_ctl(from, ctl),
+                            Some(crate::e2e::BlobIn::Msg { from, ctl }) => {
+                                // 撤回 / 已读（第 93 项）。私聊的只认已经有的私聊标签（不为它新开一个）
+                                let peer = s.name_of(from);
+                                let me = s.user_id;
+                                let dm = matches!(ctl, voc_proto::e2e::MsgCtl::Recall { dm: true, .. } | voc_proto::e2e::MsgCtl::Read { dm: true, .. });
+                                let lines = if dm { s.dms.iter_mut().find(|t| t.peer == peer).map(|t| &mut t.lines) } else { Some(&mut s.chat) };
+                                if let Some(lines) = lines {
+                                    match ctl {
+                                        voc_proto::e2e::MsgCtl::Recall { id, .. } => {
+                                            if recall_line(lines, (from, id), &format!("{peer} 撤回了一条消息")) {
+                                                crate::applog::log(format!("聊天：#{from} 撤回了一条消息"));
+                                            }
+                                        }
+                                        voc_proto::e2e::MsgCtl::Read { upto, .. } => {
+                                            if self.cfg.read_receipts {
+                                                mark_read(lines, me, from, upto);
+                                            }
+                                        }
+                                    }
+                                }
                             }
                             None => {}
                         }
@@ -2863,12 +3223,44 @@ impl App {
                     mine: false,
                     id: Some((2, 1)),
                     reactions: vec![("👍".into(), vec![1, 3, 4])],
+                    ext: Default::default(),
                 },
-                ChatLine::User { from: "阿豪".into(), text: "我先开个屏幕给你们看配装".into(), ts: now - 590_000, mine: false, id: None, reactions: Vec::new() },
-                ChatLine::User { from: "小明".into(), text: "来！我把降噪开了，键盘声应该听不到了".into(), ts: now - 420_000, mine: true, id: None, reactions: Vec::new() },
+                ChatLine::User { from: "阿豪".into(), text: "我先开个屏幕给你们看配装".into(), ts: now - 590_000, mine: false, id: Some((2, 2)), reactions: Vec::new(), ext: Default::default() },
+                // 第 93 项：回复 + 已读、撤回、链接
+                ChatLine::User {
+                    from: "小明".into(),
+                    text: "来！我把降噪开了，键盘声应该听不到了".into(),
+                    ts: now - 420_000,
+                    mine: true,
+                    id: Some((1, 10)),
+                    reactions: Vec::new(),
+                    ext: MsgExt {
+                        reply: Some(voc_proto::e2e::ReplyRef { from: 2, id: 1, name: "阿豪".into(), text: "@小明 今晚八点三角洲，来不来".into() }),
+                        read_by: vec![2, 3, 4],
+                        readers: vec![2, 3, 4, 5, 10, 11],
+                    },
+                },
                 ChatLine::System("阿豪 开始了屏幕共享".into()),
-                ChatLine::User { from: "阿杰".into(), text: "我这边网络有点卡，先闭麦听你们说".into(), ts: now - 120_000, mine: false, id: None, reactions: Vec::new() },
-                ChatLine::User { from: "Mia".into(), text: "1080p60 好清楚 👍".into(), ts: now - 30_000, mine: false, id: Some((5, 1)), reactions: vec![("❤".into(), vec![2])] },
+                ChatLine::User { from: "阿杰".into(), text: "我这边网络有点卡，先闭麦听你们说".into(), ts: now - 120_000, mine: false, id: Some((3, 1)), reactions: Vec::new(), ext: Default::default() },
+                ChatLine::System("阿杰 撤回了一条消息".into()),
+                ChatLine::User {
+                    from: "Mia".into(),
+                    text: "1080p60 好清楚 👍 配装表在这：https://example.com/loadout?id=42，大家看看".into(),
+                    ts: now - 30_000,
+                    mine: false,
+                    id: Some((5, 1)),
+                    reactions: vec![("❤".into(), vec![2])],
+                    ext: Default::default(),
+                },
+                ChatLine::User {
+                    from: "小明".into(),
+                    text: "收到".into(),
+                    ts: now - 20_000,
+                    mine: true,
+                    id: Some((1, 11)),
+                    reactions: Vec::new(),
+                    ext: MsgExt { reply: None, read_by: vec![2, 3, 4, 5, 10, 11], readers: vec![2, 3, 4, 5, 10, 11] },
+                },
             ],
             chat_input: String::new(),
             restarting: None,
@@ -2879,7 +3271,18 @@ impl App {
             e2e: None,
             dms: vec![DmThread {
                 peer: "阿豪".into(),
-                lines: vec![ChatLine::User { from: "阿豪".into(), text: "等下帮我看看配装，别在频道里说".into(), ts: now - 60_000, mine: false, id: None, reactions: Vec::new() }],
+                lines: vec![
+                    ChatLine::User { from: "阿豪".into(), text: "等下帮我看看配装，别在频道里说".into(), ts: now - 60_000, mine: false, id: Some((2, 3)), reactions: Vec::new(), ext: Default::default() },
+                    ChatLine::User {
+                        from: "小明".into(),
+                        text: "好，打完这把".into(),
+                        ts: now - 55_000,
+                        mine: true,
+                        id: Some((1, 12)),
+                        reactions: Vec::new(),
+                        ext: MsgExt { reply: None, read_by: vec![2], readers: Vec::new() },
+                    },
+                ],
                 unread: 1,
             }],
             chat_tab: None,
@@ -2938,6 +3341,28 @@ impl App {
                 self.fullscreen = Some(2); // 演示只画全屏界面，不真的切换窗口全屏
             }
         }
+        // 文件传输卡片（第 92 项）：私聊里各种状态各放一张
+        if kind == "files" {
+            use crate::filexfer::{Shared, Stage};
+            let fl = |from: &str, mine: bool, id: u64, name: &str, size: u64, stage: Stage, done: u64, rate: u64| {
+                let sh = Shared::new(stage);
+                sh.done.store(done, Ordering::Relaxed);
+                sh.rate.store(rate, Ordering::Relaxed);
+                ChatLine::File(Box::new(FileLine { from: from.into(), ts: now - 50_000, mine, key: (2, id), name: name.into(), size, shared: sh }))
+            };
+            let mb = 1024 * 1024;
+            let in2 = std::time::Instant::now() + Duration::from_secs(103);
+            s.dms[0].lines.extend([
+                fl("小明", true, 1, "三角洲配装.xlsx", 86 * 1024, Stage::Done(None), 86 * 1024, 0),
+                fl("阿豪", false, 2, "比赛录像-第三局.mp4", 412 * mb, Stage::Running, 157 * mb, 2_300_000),
+                fl("阿豪", false, 3, "地图标点.zip", 23 * mb, Stage::Incoming(in2), 0, 0),
+                fl("小明", true, 4, "游戏补丁.7z", 498 * mb, Stage::Failed("你们之间的直连断了超过 1 分钟".into()), 0, 0),
+                fl("阿豪", false, 5, "语音包.rar", 12 * mb, Stage::Done(Some(std::path::PathBuf::from(r"D:\下载\语音包.rar"))), 12 * mb, 0),
+            ]);
+            s.dms[0].unread = 0;
+            s.chat_tab = Some("阿豪".into());
+            self.room_view = false;
+        }
         s.chat_input = String::new();
         self.screen = Screen::Main(Box::new(s));
         self.show_settings = kind == "settings";
@@ -2956,6 +3381,14 @@ impl App {
             self.chat_search_hit = usize::MAX;
             self.chat_search_jump = true;
         }
+        // 第 93 项截图：VOC_DEMO_LINK=1 弹「打开链接？」；VOC_DEMO_REPLY=1 输入框上面显示「回复 阿豪：…」；VOC_DEMO_SIDE=1 单栏时打开频道栏
+        if std::env::var_os("VOC_DEMO_LINK").is_some() {
+            self.link_confirm = Some("https://example.com/loadout?id=42".into());
+        }
+        if std::env::var_os("VOC_DEMO_REPLY").is_some() {
+            self.reply_to = Some((None, voc_proto::e2e::ReplyRef { from: 2, id: 2, name: "阿豪".into(), text: "我先开个屏幕给你们看配装".into() }));
+        }
+        self.narrow_channels = std::env::var_os("VOC_DEMO_SIDE").is_some();
         // VOC_GLASS=1：弹框后面的毛玻璃（截图用）
         self.cfg.glass = std::env::var_os("VOC_GLASS").is_some();
         // VOC_DEMO_KEYS=1：按键页演示冲突提示；=2 再打开录键框（第 58 项）
@@ -3148,6 +3581,59 @@ impl Drop for App {
 
 #[cfg(test)]
 mod tests {
+    // ---- 第 93 项：链接、撤回、已读
+    #[test]
+    fn split_links_finds_urls() {
+        use super::split_links;
+        assert_eq!(split_links("没有链接"), vec![(false, "没有链接")]);
+        assert_eq!(split_links(""), vec![(false, "")]);
+        assert_eq!(
+            split_links("配装表在这：https://example.com/a?id=42，大家看看"),
+            vec![(false, "配装表在这："), (true, "https://example.com/a?id=42"), (false, "，大家看看")]
+        );
+        assert_eq!(split_links("see http://x.cn/p. ok"), vec![(false, "see "), (true, "http://x.cn/p"), (false, ". ok")]);
+        assert_eq!(split_links("https://a.com https://b.com"), vec![(true, "https://a.com"), (false, " "), (true, "https://b.com")]);
+        // 光有 http:// 不算链接
+        assert!(split_links("http:// 什么").iter().all(|(l, _)| !l));
+        // 拼起来还是原文
+        for t in ["a https://x.y/z（括号）b", "（https://q.com）", "http://"] {
+            let joined: String = split_links(t).iter().map(|(_, s)| *s).collect();
+            assert_eq!(joined, t);
+        }
+    }
+
+    fn line(from: &str, mine: bool, id: (u32, u64)) -> super::ChatLine {
+        super::ChatLine::User { from: from.into(), text: "x".into(), ts: 0, mine, id: Some(id), reactions: Vec::new(), ext: Default::default() }
+    }
+
+    #[test]
+    fn recall_replaces_line_and_quotes() {
+        let mut lines = vec![line("a", false, (2, 5)), line("b", false, (3, 1))];
+        if let super::ChatLine::User { ext, .. } = &mut lines[1] {
+            ext.reply = Some(voc_proto::e2e::ReplyRef { from: 2, id: 5, name: "a".into(), text: "x".into() });
+        }
+        assert!(super::recall_line(&mut lines, (2, 5), "a 撤回了一条消息"));
+        assert!(matches!(&lines[0], super::ChatLine::System(t) if t == "a 撤回了一条消息"));
+        assert!(matches!(&lines[1], super::ChatLine::User { ext, .. } if ext.reply.as_ref().unwrap().text == "（已撤回）"));
+        // 别人冒充撤回：编号对但发送者不对，不动
+        let mut lines = vec![line("a", false, (2, 5))];
+        assert!(!super::recall_line(&mut lines, (9, 5), "x"));
+        assert!(matches!(&lines[0], super::ChatLine::User { .. }));
+    }
+
+    #[test]
+    fn read_marks_only_my_messages_up_to() {
+        let mut lines = vec![line("me", true, (1, 10)), line("me", true, (1, 12)), line("b", false, (2, 11))];
+        super::mark_read(&mut lines, 1, 2, 11);
+        super::mark_read(&mut lines, 1, 2, 11); // 重复的不重复记
+        let read = |l: &super::ChatLine| match l {
+            super::ChatLine::User { ext, .. } => ext.read_by.clone(),
+            _ => vec![],
+        };
+        assert_eq!(read(&lines[0]), vec![2]);
+        assert!(read(&lines[1]).is_empty());
+        assert!(read(&lines[2]).is_empty());
+    }
     use super::*;
 
     #[test]
@@ -3166,7 +3652,7 @@ mod tests {
 
     #[test]
     fn reactions_toggle() {
-        let mut lines = vec![ChatLine::User { from: "a".into(), text: "x".into(), ts: 0, mine: false, id: Some((1, 5)), reactions: Vec::new() }];
+        let mut lines = vec![ChatLine::User { from: "a".into(), text: "x".into(), ts: 0, mine: false, id: Some((1, 5)), reactions: Vec::new(), ext: Default::default() }];
         let get = |l: &[ChatLine]| match &l[0] {
             ChatLine::User { reactions, .. } => reactions.clone(),
             _ => unreachable!(),
@@ -3205,7 +3691,7 @@ mod tests {
         let old = unsafe { std::slice::from_raw_parts(p, n) };
         assert!(old.iter().all(|&b| b == 0));
         let mut chat = vec![
-            ChatLine::User { from: "小明".into(), text: "你好".into(), ts: 0, mine: false, id: None, reactions: Vec::new() },
+            ChatLine::User { from: "小明".into(), text: "你好".into(), ts: 0, mine: false, id: None, reactions: Vec::new(), ext: Default::default() },
             ChatLine::System("小明 进入了频道".into()),
         ];
         wipe_chat(&mut chat);

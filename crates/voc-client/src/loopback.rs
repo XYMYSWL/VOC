@@ -67,6 +67,11 @@ pub fn os_build() -> u32 {
 
 /// 开始采集；每凑满 20 ms 调一次 on_frame（在采集线程里，左右交错的立体声）
 pub fn start(target: Target, on_frame: impl FnMut(&[f32]) + Send + 'static) -> Result<Capture, String> {
+    // 测试：VOC_TEST_LOOPBACK_TONE=1 不录电脑的声音，直接造测试音（左 440 Hz、右 660 Hz、-12 dB）——
+    // 共享声音 / 伴奏的测试不用再从扬声器放声音（第 93-14 项）
+    if std::env::var_os("VOC_TEST_LOOPBACK_TONE").is_some() {
+        return Ok(test_tone(on_frame));
+    }
     if !supported() {
         return Err("按程序录音需要 Windows 11（Windows 10 build 20348 以上）".into());
     }
@@ -88,24 +93,30 @@ pub fn start(target: Target, on_frame: impl FnMut(&[f32]) + Send + 'static) -> R
     }
 }
 
-/// 设置某个程序在 Windows 音量合成器里的音量（0–1）。只影响本机扬声器里听到的大小。
-pub fn set_app_volume(pid: u32, volume: f32) -> bool {
-    #[cfg(windows)]
-    {
-        win::set_app_volume(pid, volume).unwrap_or(false)
-    }
-    #[cfg(not(windows))]
-    false
-}
-
-/// 读某个程序在 Windows 音量合成器里的音量（0–1）
-pub fn app_volume(pid: u32) -> Option<f32> {
-    #[cfg(windows)]
-    {
-        win::app_volume(pid).ok().flatten()
-    }
-    #[cfg(not(windows))]
-    None
+fn test_tone(mut on_frame: impl FnMut(&[f32]) + Send + 'static) -> Capture {
+    let stop = Arc::new(AtomicBool::new(false));
+    let s = stop.clone();
+    let _ = std::thread::Builder::new().name("loopback-tone".into()).spawn(move || {
+        let start = std::time::Instant::now();
+        let mut buf = vec![0f32; FRAME * 2];
+        let mut n: u64 = 0;
+        let tau = std::f64::consts::TAU;
+        while !s.load(Ordering::Relaxed) {
+            for i in 0..FRAME {
+                let t = (n + i as u64) as f64 / 48_000.0;
+                buf[i * 2] = ((t * 440.0 * tau).sin() * 0.25) as f32;
+                buf[i * 2 + 1] = ((t * 660.0 * tau).sin() * 0.25) as f32;
+            }
+            on_frame(&buf);
+            n += FRAME as u64;
+            // 按真实时间每 20 ms 一帧
+            let due = start + std::time::Duration::from_micros(n * 1_000_000 / 48_000);
+            if let Some(d) = due.checked_duration_since(std::time::Instant::now()) {
+                std::thread::sleep(d);
+            }
+        }
+    });
+    Capture { stop }
 }
 
 /// 正在发声 / 用过声音的程序：(进程 id, 程序名)，不含 VOC 自己
@@ -305,50 +316,6 @@ mod win {
         }
     }
 
-    pub fn set_app_volume(pid: u32, volume: f32) -> WinResult<bool> {
-        use windows::Win32::System::Com::{CoCreateInstance, COINIT_APARTMENTTHREADED};
-        unsafe {
-            let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
-            let en: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
-            let dev = en.GetDefaultAudioEndpoint(eRender, eConsole)?;
-            let mgr: IAudioSessionManager2 = dev.Activate(CLSCTX_ALL, None)?;
-            let list = mgr.GetSessionEnumerator()?;
-            let mut done = false;
-            for i in 0..list.GetCount()? {
-                let Ok(c) = list.GetSession(i) else { continue };
-                let Ok(c2) = c.cast::<IAudioSessionControl2>() else { continue };
-                if c2.GetProcessId().ok() != Some(pid) {
-                    continue;
-                }
-                if let Ok(v) = c.cast::<ISimpleAudioVolume>() {
-                    done |= v.SetMasterVolume(volume.clamp(0.0, 1.0), std::ptr::null()).is_ok();
-                }
-            }
-            Ok(done)
-        }
-    }
-
-    pub fn app_volume(pid: u32) -> WinResult<Option<f32>> {
-        use windows::Win32::System::Com::{CoCreateInstance, COINIT_APARTMENTTHREADED};
-        unsafe {
-            let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
-            let en: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
-            let dev = en.GetDefaultAudioEndpoint(eRender, eConsole)?;
-            let mgr: IAudioSessionManager2 = dev.Activate(CLSCTX_ALL, None)?;
-            let list = mgr.GetSessionEnumerator()?;
-            for i in 0..list.GetCount()? {
-                let Ok(c) = list.GetSession(i) else { continue };
-                let Ok(c2) = c.cast::<IAudioSessionControl2>() else { continue };
-                if c2.GetProcessId().ok() == Some(pid) {
-                    if let Ok(v) = c.cast::<ISimpleAudioVolume>() {
-                        return Ok(v.GetMasterVolume().ok());
-                    }
-                }
-            }
-            Ok(None)
-        }
-    }
-
     fn process_name(pid: u32) -> Option<String> {
         unsafe {
             let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
@@ -424,10 +391,6 @@ mod tests {
         };
         let inc = measure(Target::Include(pid));
         let exc = measure(Target::Exclude(pid));
-        // 把播放器在音量合成器里调到 10%：录到的声音变不变？（决定能不能用它做「本地监听音量」）
-        let set = set_app_volume(pid, 0.1);
-        let inc_low = measure(Target::Include(pid));
-        println!("音量合成器调到 10%（设置成功：{set}）后录到：{inc_low:.4}");
         let _ = player.wait();
         println!("只录播放器：{inc:.4}，排除播放器：{exc:.4}");
         assert!(inc > 0.01, "should capture the player's tone");

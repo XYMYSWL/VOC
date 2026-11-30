@@ -27,6 +27,9 @@ pub const NACK: u8 = 7;
 pub const CURSOR: u8 = 8;
 /// 测上行带宽（第 71 项）：客户端在几秒内逐步加速发这种包，服务器只数收到多少字节
 pub const SPEED: u8 = 9;
+/// 文件传输（第 92 项）：只在 P2P 直连上走（用两人之间的成对密钥加密），内容见 [`crate::xfer`]。
+/// 编号避开 p2p 的 PUNCH / PUNCH_ACK / PING / PONG（10～13）
+pub const FILE: u8 = 14;
 
 /// 鼠标：x、y 是在共享画面里的位置（0–65535 对应左到右 / 上到下），shape 见 CURSOR_*，visible = 显示着
 pub fn cursor_payload(x: u16, y: u16, shape: u8, visible: bool) -> [u8; 6] {

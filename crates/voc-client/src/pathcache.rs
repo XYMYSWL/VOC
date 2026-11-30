@@ -11,6 +11,8 @@ use std::sync::Mutex;
 
 const MAX_PER_PEER: usize = 4;
 const KEEP_MS: u64 = 30 * 24 * 3600 * 1000;
+/// 最多记多少个队友（第 93-13 项：以前没上限），多了挤掉最久没打通过的
+const MAX_PEERS: usize = 200;
 
 #[derive(serde::Serialize, serde::Deserialize, Default)]
 struct Cache {
@@ -21,6 +23,10 @@ struct Cache {
 static CACHE: Mutex<Option<Cache>> = Mutex::new(None);
 
 fn file() -> Option<PathBuf> {
+    // 测试 / 演示 / 截图模式只记在内存里，不读也不写真实电脑上的这个文件（第 93-13 项：以前本机测试攒了几百条 127.0.0.1）
+    if cfg!(test) || crate::test_env() {
+        return None;
+    }
     let base = std::env::var_os("LOCALAPPDATA").map(PathBuf::from)?;
     Some(base.join("VOC").join("peer-paths.bin"))
 }
@@ -92,6 +98,13 @@ pub fn remember(fingerprint: &str, addr: SocketAddr, now_ms: u64) {
             l.retain(|(_, t)| now_ms.saturating_sub(*t) < KEEP_MS);
             !l.is_empty()
         });
+        if c.peers.len() > MAX_PEERS {
+            let mut last: Vec<(u64, String)> = c.peers.iter().map(|(k, l)| (l.iter().map(|(_, t)| *t).max().unwrap_or(0), k.clone())).collect();
+            last.sort();
+            for (_, k) in last.into_iter().take(c.peers.len() - MAX_PEERS) {
+                c.peers.remove(&k);
+            }
+        }
         save(c);
     });
 }
@@ -124,6 +137,19 @@ pub fn count() -> usize {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn caps_peer_count() {
+        // 时间取得比别的测试（用当前时间）晚得多，别的测试同时写也不会把这里最新的挤掉
+        const BASE: u64 = 4_000_000_000_000_000;
+        for i in 0..(super::MAX_PEERS as u64 + 30) {
+            super::remember(&format!("fp{i}"), "127.0.0.1:1000".parse().unwrap(), BASE + i);
+        }
+        assert!(super::count() <= super::MAX_PEERS);
+        // 最久的被挤掉，最新的还在
+        assert!(super::recall("fp0", BASE + 1000).is_empty());
+        assert!(!super::recall(&format!("fp{}", super::MAX_PEERS + 29), BASE + 1000).is_empty());
+    }
+
     #[cfg(windows)]
     #[test]
     fn dpapi_roundtrip() {

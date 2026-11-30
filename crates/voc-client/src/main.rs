@@ -14,6 +14,7 @@ mod images;
 mod loopback;
 mod streams;
 mod e2e;
+mod filexfer;
 mod mf;
 mod net;
 mod netcheck;
@@ -104,8 +105,10 @@ fn main() -> eframe::Result {
     if glass::startup_enabled() {
         viewport = viewport.with_transparent(true);
     }
-    // 截图指定了窗口大小时不用上次记住的窗口大小
-    let persist_window = std::env::var_os("VOC_SHOT_SIZE").is_none();
+    // 截图指定了窗口大小时不用上次记住的窗口大小；测试 / 演示模式也不记（第 93-13 项）
+    let persist_window = std::env::var_os("VOC_SHOT_SIZE").is_none() && !test_env();
+    // 测试 / 演示 / 截图模式：界面状态（窗口位置、egui 内存）存到临时目录，不读也不写真实的 app.ron
+    let persistence_path = test_env().then(|| std::env::temp_dir().join("voc-test-data"));
     // 第 88 项：界面用 DX12 画（Windows 自己的图形接口；打游戏把显卡占满、驱动重置时一般比默认挑到的 Vulkan 稳），没有 DX12 时用 OpenGL；
     // 设了 WGPU_BACKEND 环境变量就照它的
     let mut wgpu_options = eframe::egui_wgpu::WgpuConfiguration::default();
@@ -114,7 +117,12 @@ fn main() -> eframe::Result {
             c.instance_descriptor.backends = eframe::egui_wgpu::wgpu::Backends::DX12 | eframe::egui_wgpu::wgpu::Backends::GL;
         }
     }
-    let options = eframe::NativeOptions { viewport, persist_window, wgpu_options, ..Default::default() };
+    let options = eframe::NativeOptions { viewport, persist_window, persistence_path, wgpu_options, ..Default::default() };
     applog::step("建窗口、初始化显卡");
     eframe::run_native("voc", options, Box::new(|cc| Ok(Box::new(app::App::new(cc)))))
+}
+
+/// 测试 / 演示 / 截图模式（VOC_AUTOLOGIN / VOC_DEMO / VOC_SHOT）：不读写真实电脑上的配置和缓存
+pub(crate) fn test_env() -> bool {
+    ["VOC_AUTOLOGIN", "VOC_DEMO", "VOC_SHOT"].iter().any(|k| std::env::var_os(k).is_some())
 }

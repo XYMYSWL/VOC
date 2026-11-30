@@ -51,6 +51,12 @@ pub const BLOB_REACT: u8 = 8;
 /// 个人资料（JSON [`Profile`]）：只给成员看、服务器看不到的信息，例如正在放伴奏的程序名
 pub const BLOB_PROFILE: u8 = 9;
 
+/// 文件传输的请求 / 接收 / 拒绝 / 取消 / 结果（JSON [`crate::xfer::FileCtl`]，第 92 项）。文件本身只走 P2P 直连
+pub const BLOB_FILE: u8 = 10;
+
+/// 消息的撤回 / 已读回执（JSON [`MsgCtl`]，第 93-10 / 93-15 项），只发给公告过 [`FEATURE_MSG2`] 的人
+pub const BLOB_MSG: u8 = 11;
+
 #[derive(serde::Serialize, serde::Deserialize, Debug, Clone, PartialEq, Default)]
 pub struct Profile {
     /// 正在放伴奏的程序名（服务器那边只知道「在放伴奏」）
@@ -71,6 +77,12 @@ pub const FEATURE_VIDEO_INTERLEAVE: &str = "video_il";
 pub const FEATURE_VIDEO_TS: &str = "video_ts";
 /// 能力：认识带冗余的语音包（udp::voice_red，上一两帧顺带塞进下一包），第 34-3 项
 pub const FEATURE_VOICE_RED: &str = "voice_red";
+/// 能力：认识带冗余的伴奏 / 共享声音包（格式同 udp::voice_red，第 90 / 91 项）
+pub const FEATURE_STREAM_RED: &str = "stream_red";
+/// 能力：能收发文件（BLOB_FILE + udp::FILE，第 92 项）
+pub const FEATURE_FILE: &str = "file";
+/// 能力：认识回复引用（[`Chat2::reply`]）、撤回和已读回执（BLOB_MSG），第 93 项
+pub const FEATURE_MSG2: &str = "msg2";
 
 #[derive(serde::Serialize, serde::Deserialize, Debug, Clone, PartialEq)]
 pub struct Hello {
@@ -86,6 +98,47 @@ pub struct Chat2 {
     /// 私聊
     #[serde(default)]
     pub dm: bool,
+    /// 回复的是哪条消息（第 93-11 项；旧版本不认识这个字段，照常只显示正文）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reply: Option<ReplyRef>,
+}
+
+/// 被回复的消息：(发送者, 编号) + 显示用的名字和开头几个字
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, PartialEq)]
+pub struct ReplyRef {
+    pub from: u32,
+    pub id: u64,
+    pub name: String,
+    pub text: String,
+}
+
+/// 引用里最多带几个字
+pub const REPLY_SNIPPET: usize = 40;
+
+impl ReplyRef {
+    /// 收到的引用：名字最多 32 个字、正文最多 REPLY_SNIPPET 个字，去掉换行等控制字符
+    pub fn sanitized(self) -> Self {
+        let clean = |s: &str, n: usize| s.chars().map(|c| if c.is_control() { ' ' } else { c }).take(n).collect::<String>();
+        Self { from: self.from, id: self.id, name: clean(&self.name, 32), text: clean(&self.text, REPLY_SNIPPET) }
+    }
+}
+
+/// 撤回 / 已读（第 93-10 / 93-15 项）
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, PartialEq)]
+#[serde(tag = "t")]
+pub enum MsgCtl {
+    /// 发送者撤回自己的消息 (我, id)
+    Recall {
+        id: u64,
+        #[serde(default)]
+        dm: bool,
+    },
+    /// 你发给我的消息（频道 / 私聊里），编号不超过 upto 的我都看过了
+    Read {
+        upto: u64,
+        #[serde(default)]
+        dm: bool,
+    },
 }
 
 /// 对某条消息的表情回应：on = 加上 / 取消
@@ -508,6 +561,41 @@ pub struct ReceiverKeyring {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn chat2_reply_is_backward_compatible() {
+        // 旧格式（没有 reply）能解；没有回复时不写 reply 字段（旧版本收到的和以前一样）
+        let old: super::Chat2 = serde_json::from_str(r#"{"id":5,"text":"hi"}"#).unwrap();
+        assert_eq!(old.reply, None);
+        assert!(!serde_json::to_string(&old).unwrap().contains("reply"));
+        // 带回复的新格式，旧版本的结构（这里用一个只有 id / text / dm 的）也能解（多出的字段忽略）
+        #[derive(serde::Deserialize)]
+        struct OldChat2 {
+            id: u64,
+            text: String,
+        }
+        let new = super::Chat2 {
+            id: 6,
+            text: "ok".into(),
+            dm: true,
+            reply: Some(super::ReplyRef { from: 2, id: 5, name: "a\nb".into(), text: "x".repeat(100) }),
+        };
+        let json = serde_json::to_string(&new).unwrap();
+        let o: OldChat2 = serde_json::from_str(&json).unwrap();
+        assert_eq!((o.id, o.text.as_str()), (6, "ok"));
+        let back: super::Chat2 = serde_json::from_str(&json).unwrap();
+        let r = back.reply.unwrap().sanitized();
+        assert_eq!(r.name, "a b");
+        assert_eq!(r.text.chars().count(), super::REPLY_SNIPPET);
+    }
+
+    #[test]
+    fn msg_ctl_json() {
+        for c in [super::MsgCtl::Recall { id: 7, dm: true }, super::MsgCtl::Read { upto: 9, dm: false }] {
+            let j = serde_json::to_string(&c).unwrap();
+            assert_eq!(serde_json::from_str::<super::MsgCtl>(&j).unwrap(), c);
+        }
+        assert_eq!(serde_json::from_str::<super::MsgCtl>(r#"{"t":"Read","upto":3}"#).unwrap(), super::MsgCtl::Read { upto: 3, dm: false });
+    }
     use super::*;
 
     #[test]

@@ -36,9 +36,11 @@ pub enum Icon {
     Logout,
     Close,
     User,
+    /// 三条横线（单栏时打开频道栏，第 93-5 项）
+    Menu,
 }
 
-const ALL: [Icon; 30] = [
+const ALL: [Icon; 31] = [
     Icon::Mic,
     Icon::MicOff,
     Icon::Headphones,
@@ -69,6 +71,7 @@ const ALL: [Icon; 30] = [
     Icon::Logout,
     Icon::Close,
     Icon::User,
+    Icon::Menu,
 ];
 
 fn svg(i: Icon) -> &'static str {
@@ -103,6 +106,7 @@ fn svg(i: Icon) -> &'static str {
         Icon::Logout => "M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9",
         Icon::Close => "M18 6 6 18M6 6l12 12",
         Icon::User => "M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2M8 7a4 4 0 1 0 8 0a4 4 0 1 0-8 0",
+        Icon::Menu => "M4 6h16M4 12h16M4 18h16",
     }
 }
 

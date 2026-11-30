@@ -68,6 +68,8 @@ pub struct ChatIn {
     pub dm: bool,
     /// 消息编号（对方是旧版本时没有，不能回应）
     pub id: Option<u64>,
+    /// 回复的是哪条（第 93-11 项）
+    pub reply: Option<e2e::ReplyRef>,
 }
 
 /// 解开的端到端信封
@@ -77,6 +79,10 @@ pub enum BlobIn {
     Image { from: u32, meta: voc_proto::file::ImageMeta, dm: bool },
     /// 表情回应：by 对 (r.from, r.id) 这条消息加上 / 取消 r.emoji
     React { by: u32, r: e2e::React },
+    /// 文件传输的请求 / 回复（第 92 项）
+    File { from: u32, ctl: voc_proto::xfer::FileCtl },
+    /// 撤回 / 已读（第 93 项）
+    Msg { from: u32, ctl: e2e::MsgCtl },
 }
 
 impl E2e {
@@ -122,7 +128,7 @@ impl E2e {
         // 刚建立加密的人：发一次能力公告
         let new: Vec<u32> = self.pairs.keys().copied().filter(|id| self.trusted(*id) && !self.hello_sent.contains(id)).collect();
         if !new.is_empty() {
-            let hello = serde_json::to_vec(&e2e::Hello { features: vec![e2e::FEATURE_CHAT2.into(), e2e::FEATURE_VOICE10.into(), e2e::FEATURE_VOICE_RED.into(), e2e::FEATURE_VIDEO_INTERLEAVE.into(), e2e::FEATURE_VIDEO_TS.into()] })
+            let hello = serde_json::to_vec(&e2e::Hello { features: vec![e2e::FEATURE_CHAT2.into(), e2e::FEATURE_VOICE10.into(), e2e::FEATURE_VOICE_RED.into(), e2e::FEATURE_STREAM_RED.into(), e2e::FEATURE_FILE.into(), e2e::FEATURE_MSG2.into(), e2e::FEATURE_VIDEO_INTERLEAVE.into(), e2e::FEATURE_VIDEO_TS.into()] })
                 .expect("hello json");
             for id in new {
                 let blob = e2e::seal_blob(&self.pairs[&id].blob, e2e::BLOB_HELLO, &hello);
@@ -367,12 +373,12 @@ impl E2e {
                 None
             }
             e2e::BLOB_CHAT | e2e::BLOB_DM => {
-                Some(BlobIn::Chat(ChatIn { from, text: String::from_utf8_lossy(&data).into_owned(), dm: kind == e2e::BLOB_DM, id: None }))
+                Some(BlobIn::Chat(ChatIn { from, text: String::from_utf8_lossy(&data).into_owned(), dm: kind == e2e::BLOB_DM, id: None, reply: None }))
             }
             e2e::BLOB_CHAT2 => {
                 let c: e2e::Chat2 = serde_json::from_slice(&data).ok()?;
                 let text: String = c.text.chars().take(voc_proto::MAX_CHAT_LEN).collect();
-                Some(BlobIn::Chat(ChatIn { from, text, dm: c.dm, id: Some(c.id) }))
+                Some(BlobIn::Chat(ChatIn { from, text, dm: c.dm, id: Some(c.id), reply: c.reply.map(e2e::ReplyRef::sanitized) }))
             }
             e2e::BLOB_HELLO => {
                 let h: e2e::Hello = serde_json::from_slice(&data).ok()?;
@@ -401,6 +407,14 @@ impl E2e {
                 let r: e2e::React = serde_json::from_slice(&data).ok()?;
                 e2e::REACTIONS.contains(&r.emoji.as_str()).then_some(BlobIn::React { by: from, r })
             }
+            e2e::BLOB_MSG => {
+                let ctl: e2e::MsgCtl = serde_json::from_slice(&data).ok()?;
+                Some(BlobIn::Msg { from, ctl })
+            }
+            e2e::BLOB_FILE => {
+                let ctl: voc_proto::xfer::FileCtl = serde_json::from_slice(&data).ok()?;
+                Some(BlobIn::File { from, ctl })
+            }
             e2e::BLOB_IMAGE | e2e::BLOB_DM_IMAGE => {
                 let meta: voc_proto::file::ImageMeta = serde_json::from_slice(&data).ok()?;
                 (meta.size as usize <= voc_proto::file::MAX_IMAGE_BYTES && meta.chunks <= voc_proto::file::MAX_CHUNKS)
@@ -411,8 +425,8 @@ impl E2e {
     }
 
     /// 给所有在线、已建立加密的成员发聊天。返回（消息编号，送达人数，暂时收不到的人的昵称）。
-    pub fn send_chat(&mut self, text: &str) -> (u64, usize, Vec<String>) {
-        let msg = e2e::Chat2 { id: self.new_msg_id(), text: text.to_string(), dm: false };
+    pub fn send_chat(&mut self, text: &str, reply: Option<e2e::ReplyRef>) -> (u64, usize, Vec<String>) {
+        let msg = e2e::Chat2 { id: self.new_msg_id(), text: text.to_string(), dm: false, reply };
         let mut sent = 0;
         let mut missing = Vec::new();
         let ids: Vec<u32> = self.members.keys().copied().collect();
@@ -429,11 +443,38 @@ impl E2e {
     }
 
     /// 私聊：只发给一个人。None = 和对方的加密还没建立（或身份待核对），没发出；否则返回消息编号
-    pub fn send_dm(&mut self, to: u32, text: &str) -> Option<u64> {
-        let msg = e2e::Chat2 { id: self.new_msg_id(), text: text.to_string(), dm: true };
+    pub fn send_dm(&mut self, to: u32, text: &str, reply: Option<e2e::ReplyRef>) -> Option<u64> {
+        let msg = e2e::Chat2 { id: self.new_msg_id(), text: text.to_string(), dm: true, reply };
         let m = self.seal_chat(to, &msg)?;
         self.out.push(m);
         Some(msg.id)
+    }
+
+    /// 撤回 / 已读（第 93 项）：发给 to 里认识的新版本成员
+    pub fn send_msg_ctl(&mut self, to: &[u32], c: &e2e::MsgCtl) {
+        let json = serde_json::to_vec(c).expect("msg json");
+        for &id in to {
+            if !(self.member_has(id, e2e::FEATURE_MSG2) && self.trusted(id)) {
+                continue;
+            }
+            if let Some(k) = self.pairs.get(&id) {
+                let blob = e2e::seal_blob(&k.blob, e2e::BLOB_MSG, &json);
+                self.out.push(ClientMsg::E2eBlob { to: id, blob: b64(&blob) });
+            }
+        }
+    }
+
+    /// 发频道聊天时收得到的人（显示「N 人已读 / 全部已读」用）：已建立加密、认识已读回执的成员
+    pub fn chat_readers(&self) -> Vec<u32> {
+        self.members.keys().copied().filter(|&id| self.trusted(id) && self.pairs.contains_key(&id) && self.member_has(id, e2e::FEATURE_MSG2)).collect()
+    }
+
+    /// 文件传输的请求 / 回复（第 92 项）：只经端到端信封发给对方。和他的加密还没建立时返回 false
+    pub fn send_file_ctl(&mut self, to: u32, c: &voc_proto::xfer::FileCtl) -> bool {
+        let (true, Some(k)) = (self.trusted(to), self.pairs.get(&to)) else { return false };
+        let blob = e2e::seal_blob(&k.blob, e2e::BLOB_FILE, &serde_json::to_vec(c).expect("file json"));
+        self.out.push(ClientMsg::E2eBlob { to, blob: b64(&blob) });
+        true
     }
 
     /// 把图片密钥和信息发给指定的人（同频道成员，或私聊对象 dm = true）。返回收不到的人的名字。
@@ -571,17 +612,17 @@ pub mod tests {
         let f = a.encrypt_frame(b"opus");
         assert_eq!(b.decrypt_frame(1, &f).map(|x| x.1), Some(b"opus".to_vec()));
 
-        a.send_chat("你好");
+        a.send_chat("你好", None);
         let chats = relay(&mut a, &mut b);
         assert_eq!(chats.len(), 1);
         assert_eq!(chats[0].text, "你好");
         assert!(!chats[0].dm);
 
         // 私聊：只有对方收得到，并标成私聊
-        assert!(a.send_dm(2, "悄悄话").is_some());
+        assert!(a.send_dm(2, "悄悄话", None).is_some());
         let dms = relay(&mut a, &mut b);
         assert_eq!((dms.len(), dms[0].text.as_str(), dms[0].dm), (1, "悄悄话", true));
-        assert!(a.send_dm(99, "没这个人").is_none());
+        assert!(a.send_dm(99, "没这个人", None).is_none());
 
         // 有人离开频道：alice 换密钥，bob 的旧密钥解不开新语音
         a.set_channel_others(vec![]);
@@ -597,7 +638,7 @@ pub mod tests {
         pair_up(&mut a, &mut b);
         assert!(a.supports_chat2(2) && b.supports_chat2(1), "hello exchanged after pairing");
 
-        let (id, sent, _) = a.send_chat("@bob 看这里");
+        let (id, sent, _) = a.send_chat("@bob 看这里", None);
         assert_eq!(sent, 1);
         let chats = relay(&mut a, &mut b);
         assert_eq!((chats[0].id, chats[0].text.as_str()), (Some(id), "@bob 看这里"));
@@ -623,7 +664,7 @@ pub mod tests {
 
         // bob 是旧版本：没有能力公告 → alice 发纯文字（旧版本能显示），不发回应
         a.members.get_mut(&2).unwrap().features.clear();
-        a.send_chat("老版本也能看");
+        a.send_chat("老版本也能看", None);
         let chats = relay(&mut a, &mut b);
         assert_eq!((chats[0].id, chats[0].text.as_str()), (None, "老版本也能看"));
         a.send_react(&[2], &voc_proto::e2e::React { from: 2, id: 5, emoji: "👍".into(), on: true, dm: false });

@@ -15,10 +15,17 @@ const BITRATE_MONO: i32 = 96_000;
 const BITRATE_STEREO: i32 = 128_000;
 const LOW_BITRATE_MONO: i32 = 32_000;
 const LOW_BITRATE_STEREO: i32 = 48_000;
-/// 连续这么多帧（20 ms × 25 = 0.5 秒）几乎没声音就不发了
-const QUIET_FRAMES: u32 = 25;
-/// 「几乎没声音」：-60 dB（原来 -80 dB，电脑上一点点底噪也会一直发出去，第 55-c 项）
-const QUIET_RMS: f32 = 1e-3;
+/// 连续这么多帧（20 ms × 100 = 2 秒）几乎没声音就不发了（第 90 项：以前 0.5 秒，歌里安静的地方会一断一断）
+const QUIET_FRAMES: u32 = 100;
+/// 「几乎没声音」：-70 dB（第 90 项：以前 -60 dB，轻柔的段落也被当成没声音）
+const QUIET_RMS: f32 = 3.16e-4;
+/// 冗余（第 90 / 91 项）：听的人那头丢包 ≥ 2% 带上一帧原包，≥ 10% 带前两帧，≥ 20% 带前三帧。
+/// 本机模拟（突发丢 10%）：不带冗余要猜 52 帧，带两帧 11 帧，带三帧更少；
+/// 整包（带冗余后）不超过 RED_MAX_BYTES，免得走 VPN 这种小 MTU 的线路时包太大被丢（立体声 128 kbps 一帧约 320 字节，最多带两帧）
+const RED1_LOSS: u8 = 2;
+const RED2_LOSS: u8 = 10;
+const RED3_LOSS: u8 = 20;
+const RED_MAX_BYTES: usize = 1100;
 /// 恢复发送的第一帧淡入（样本数，每声道）
 const FADE_IN: usize = 240;
 
@@ -37,12 +44,22 @@ pub fn bitrate(stereo: bool, low: bool) -> i32 {
     }
 }
 
+/// 平滑限幅（第 90 项）：0.8 以下原样，以上慢慢压向 1.0，不再硬削平（以前调大音量就破音）
+fn soft_limit(v: f32) -> f32 {
+    let a = v.abs();
+    if a <= 0.8 {
+        v
+    } else {
+        v.signum() * (0.8 + 0.2 * ((a - 0.8) / 0.2).tanh())
+    }
+}
+
 /// 一帧立体声（左右交错）→ 要发的 PCM（单声道时混成一路），乘上增益；返回 RMS
 fn prepare(frame: &[f32], stereo: bool, g: f32, out: &mut Vec<i16>) -> f32 {
     out.clear();
     let mut energy = 0.0f32;
     let mut push = |v: f32, out: &mut Vec<i16>| {
-        let v = (v * g).clamp(-1.0, 1.0);
+        let v = soft_limit(v * g);
         energy += v * v;
         // 四舍五入（原来直接截掉小数）
         out.push((v * 32767.0).round() as i16);
@@ -78,11 +95,14 @@ pub fn start(kind: u8, target: Target, state: Arc<VoiceState>, gain: Arc<AtomicF
             let mut pcm: Vec<i16> = Vec::with_capacity(loopback::FRAME * 2);
             let mut quiet = 0u32;
             let mut pkt = Vec::with_capacity(udp::MAX_PACKET);
+            // 最近发的两包（带冗余用）
+            let mut recent: std::collections::VecDeque<Vec<u8>> = std::collections::VecDeque::new();
             while let Ok(frame) = rx.recv() {
                 let rms = prepare(&frame, stereo, gain.get(), &mut pcm);
                 let was_quiet = quiet > QUIET_FRAMES;
                 quiet = if rms < QUIET_RMS { quiet + 1 } else { 0 };
                 if quiet > QUIET_FRAMES {
+                    recent.clear();
                     continue;
                 }
                 if was_quiet {
@@ -103,8 +123,37 @@ pub fn start(kind: u8, target: Target, state: Arc<VoiceState>, gain: Arc<AtomicF
                 }
                 let Ok(n) = enc.encode(&pcm, &mut out) else { continue };
                 let Some(e2e) = state.e2e.lock().unwrap().clone() else { continue };
-                let blob = e2e.lock().unwrap().encrypt_stream(stream, &out[..n]);
+                // 冗余（第 90 / 91 项）：大家都认识时，按听的人那头的丢包把前一两帧的原包顺带发；
+                // 音乐码率高，Opus 自带的冗余在这种码率下不起作用，丢一包就只能「猜」（杂音），带上原包就能原样还原
+                let loss = if kind == udp::MUSIC {
+                    link.stream_loss_pct()
+                } else {
+                    link.stream_loss_pct().max((link.layer_loss(false) / 10).min(100) as u8)
+                };
+                // 测试：VOC_TEST_NO_STREAM_RED=1 不带冗余（对比用）
+                let loss = if std::env::var_os("VOC_TEST_NO_STREAM_RED").is_some() { 0 } else { loss };
+                let mut k = match (crate::voice::STREAM_RED_OK.load(Ordering::Relaxed), loss) {
+                    (false, _) => 0,
+                    (true, l) if l >= RED3_LOSS => 3,
+                    (true, l) if l >= RED2_LOSS => 2,
+                    (true, l) if l >= RED1_LOSS => 1,
+                    _ => 0,
+                }
+                .min(recent.len());
+                while k > 0 && n + recent.iter().rev().take(k).map(|v| v.len() + 2).sum::<usize>() + 2 > RED_MAX_BYTES {
+                    k -= 1;
+                }
+                let blob = if k > 0 {
+                    let older: Vec<&[u8]> = recent.iter().skip(recent.len() - k).map(|v| v.as_slice()).collect();
+                    e2e.lock().unwrap().encrypt_stream(stream, &udp::voice_red(&out[..n], &older))
+                } else {
+                    e2e.lock().unwrap().encrypt_stream(stream, &out[..n])
+                };
                 link.send_stream(kind, &blob, &mut pkt);
+                recent.push_back(out[..n].to_vec());
+                if recent.len() > 3 {
+                    recent.pop_front();
+                }
             }
         })
         .map_err(|e| e.to_string())?;
@@ -131,5 +180,14 @@ mod tests {
         assert_eq!((pcm[0], pcm[1]), (16384, -16384));
         assert!((rms - 0.5).abs() < 1e-3);
         assert!(bitrate(true, false) > bitrate(false, false) && bitrate(false, true) < bitrate(false, false));
+    }
+
+    /// 第 90 项：调大音量不再硬削平
+    #[test]
+    fn soft_limit_never_clips() {
+        assert_eq!(soft_limit(0.5), 0.5);
+        assert!(soft_limit(3.0) <= 1.0 && soft_limit(3.0) > 0.95);
+        assert!(soft_limit(-3.0) >= -1.0);
+        assert!(soft_limit(0.9) > 0.85 && soft_limit(0.9) < 0.9);
     }
 }

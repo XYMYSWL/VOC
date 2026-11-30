@@ -420,6 +420,8 @@ struct Stream {
     limiter: Limiter,
     /// 额外多缓冲多久（ms）：观看屏幕共享开了缓冲时，共享声音跟着画面晚这么多（第 78 项，音画同步）
     extra_ms: f32,
+    /// 下一包和缓冲里已有的声音之间断了一大段：接上时淡出淡入（第 91 项）
+    splice: bool,
 }
 
 impl Stream {
@@ -443,6 +445,7 @@ impl Stream {
             stats: StreamStats::default(),
             limiter: Limiter::new(LIMIT_THRESHOLD),
             extra_ms: 0.0,
+            splice: false,
         }
     }
 
@@ -585,6 +588,8 @@ impl Mixer {
         if s.kind != Kind::Local {
             s.jitter.on_arrival(std::time::Instant::now(), samples);
         }
+        // 断了一大段后的第一包（第 91 项）：缓冲里最后约 4 ms 淡出、新的这段开头淡入，接口处不咔
+        let splice_at = std::mem::take(&mut s.splice).then_some(s.buf.len());
         if channels >= 2 {
             s.buf.extend(pcm.chunks_exact(channels).map(|c| [c[0] as f32 / 32768.0, c[1] as f32 / 32768.0]));
         } else {
@@ -592,6 +597,19 @@ impl Mixer {
                 let v = x as f32 / 32768.0;
                 [v, v]
             }));
+        }
+        if let Some(at) = splice_at {
+            let n = FADE_SAMPLES as usize;
+            for k in 0..n.min(at) {
+                let g = k as f32 / n as f32;
+                let f = &mut s.buf[at - 1 - k];
+                *f = [f[0] * g, f[1] * g];
+            }
+            for k in 0..n.min(s.buf.len() - at) {
+                let g = k as f32 / n as f32;
+                let f = &mut s.buf[at + k];
+                *f = [f[0] * g, f[1] * g];
+            }
         }
         match s.kind {
             Kind::Local => {
@@ -614,6 +632,13 @@ impl Mixer {
                 }
                 s.update_rate();
             }
+        }
+    }
+
+    /// 这一路下一包和前面断了一大段（第 91 项）：接上时淡出淡入
+    pub fn mark_splice(&mut self, user: u32) {
+        if let Some(s) = self.streams.get_mut(&user) {
+            s.splice = true;
         }
     }
 
@@ -1595,6 +1620,23 @@ mod tests {
         let len = m.streams[&9].buf.len();
         assert!(len <= ms_to_samples(m.streams[&9].jitter.target_ms() + JB_EXCESS_MS), "{len}");
         assert_eq!(m.stream_stats(9).unwrap().drops, 1);
+    }
+
+    /// 第 91 项：断了一大段后接上时，缓冲里旧声音的末尾淡出、新声音的开头淡入（不再硬接出「咔」）
+    #[test]
+    fn splice_fades_junction() {
+        let mut m = Mixer::default();
+        let sid = SHARE_FLAG | 6;
+        let loud = vec![16000i16; FRAME_SAMPLES * 2];
+        m.push_ch(sid, 0, &loud, 2);
+        m.mark_splice(sid);
+        m.push_ch(sid, 20, &loud, 2);
+        let b = &m.streams[&sid].buf;
+        let at = FRAME_SAMPLES;
+        assert!(b[at - 1][0].abs() < 0.01, "旧的末尾淡到 0");
+        assert!(b[at][0].abs() < 0.01, "新的开头从 0 淡入");
+        assert!(b[at + FADE_SAMPLES as usize + 5][0] > 0.45);
+        assert!(b[at - FADE_SAMPLES as usize - 5][0] > 0.45);
     }
 
     /// 第 78 项：共享声音跟着画面的缓冲加额外延迟。一下子加很多：先停下攒够再播；一下子减很多：丢掉多出来的；还没开始的那一路先记着

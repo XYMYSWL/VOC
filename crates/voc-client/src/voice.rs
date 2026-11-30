@@ -986,6 +986,8 @@ pub static SHARE_P2P_ONLY: AtomicBool = AtomicBool::new(false);
 pub static VOICE_10MS: AtomicBool = AtomicBool::new(false);
 /// 同频道的人都认识带冗余的语音包（第 34-3 项）
 pub static VOICE_RED_OK: AtomicBool = AtomicBool::new(false);
+/// 同频道的人都认识带冗余的伴奏 / 共享声音包（第 90 / 91 项）
+pub static STREAM_RED_OK: AtomicBool = AtomicBool::new(false);
 /// 服务器说：同频道里收我语音丢得最多的人丢了多少（%，第 70 项）
 pub static LISTEN_LOSS: AtomicU8 = AtomicU8::new(0);
 /// 发出方向丢包 ≥ 10%：前一帧顺带再发一份；≥ 20%：前两帧；≥ 35%：前三帧（第 70 项：以前 15% / 35% 才带一 / 两帧，
@@ -1391,6 +1393,26 @@ impl Link {
     }
 
     /// 到服务器的往返（ms）
+    /// 到服务器的 ping 丢了多少（%，发出 1.5 秒还没回的算丢；样本太少 None）
+    fn server_ping_loss_at(&self, now: u64) -> Option<u8> {
+        let p = self.srv_pings.lock().unwrap();
+        let done: Vec<bool> = p.iter().filter(|(t, _)| now.saturating_sub(*t) > 1500).map(|(_, g)| *g).collect();
+        (done.len() >= 5).then(|| (done.iter().filter(|g| !**g).count() * 100 / done.len()) as u8)
+    }
+
+    /// 伴奏 / 共享声音该带多少冗余用的丢包估计（%，第 90 / 91 项）：听的人回报的语音丢包、我到服务器的 ping 丢包、
+    /// 和直连的人之间测到的丢包，取最大。只看语音回报的话，放伴奏的人一直闭麦时永远是 0，冗余开不起来
+    pub fn stream_loss_pct(&self) -> u8 {
+        let mut l = LISTEN_LOSS.load(Ordering::Relaxed);
+        if let Some(s) = self.server_ping_loss_at(now_millis()) {
+            l = l.max(s);
+        }
+        for q in self.direct_peers().values() {
+            l = l.max(q.loss_pct);
+        }
+        l
+    }
+
     pub fn server_rtt_ms(&self) -> u32 {
         self.server_rtt.load(Ordering::Relaxed)
     }
@@ -1830,12 +1852,7 @@ impl Link {
     /// 网络自检要用的链路快照
     pub fn netcheck_snapshot(&self) -> crate::netcheck::Snapshot {
         let now = now_millis();
-        let loss = {
-            let p = self.srv_pings.lock().unwrap();
-            // 发出 1.5 秒还没回的才算丢
-            let done: Vec<bool> = p.iter().filter(|(t, _)| now.saturating_sub(*t) > 1500).map(|(_, g)| *g).collect();
-            (done.len() >= 5).then(|| (done.iter().filter(|g| !**g).count() * 100 / done.len()) as u8)
-        };
+        let loss = self.server_ping_loss_at(now);
         let rtt = self.server_rtt.load(Ordering::Relaxed);
         let states = self.punch_states();
         let count = |f: &dyn Fn(&PunchState) -> bool| states.values().filter(|s| f(s)).count();
@@ -2314,6 +2331,33 @@ impl Link {
                 (*id, st)
             })
             .collect()
+    }
+
+    /// 文件传输（第 92 项）：和他现在有打通的直连
+    pub fn file_direct(&self, peer: u32) -> bool {
+        let peers = self.peers.lock().unwrap();
+        peers.map.get(&peer).is_some_and(|p| p.confirmed && p.path.is_some() && p.sealer.is_some() && p.alive(Instant::now()))
+    }
+
+    /// 文件传输：直连发一个包（用和他的成对密钥加密）；没有直连返回 false，不会改走服务器
+    pub fn send_file(&self, peer: u32, data: &[u8], buf: &mut Vec<u8>) -> bool {
+        let path = {
+            let mut peers = self.peers.lock().unwrap();
+            let Some(p) = peers.map.get_mut(&peer) else { return false };
+            let (true, Some(path), Some(s)) = (p.confirmed, p.path, p.sealer.as_mut()) else { return false };
+            s.seal(udp::FILE, data, buf);
+            path
+        };
+        self.send_peer(udp::FILE, buf, path);
+        true
+    }
+
+    /// 文件传输最多能用的上行（bps）：直连上行预算减去直连语音、直连画面占的，最少 1 Mbps
+    pub fn file_cap_bps(&self) -> u64 {
+        let budget = self.budget_bps.load(Ordering::Relaxed) as u64;
+        let (voice, video) = self.alloc.lock().unwrap().clone();
+        let used = VOICE_COST_BPS * voice.len() as u64 + self.video_bps.load(Ordering::Relaxed) as u64 * video.len() as u64;
+        budget.saturating_sub(used).max(1_000_000)
     }
 
     /// 已打通直连的成员及链路质量
@@ -3078,7 +3122,7 @@ impl Link {
                     p.on_pong(&data);
                     p.path = Some(from);
                 }
-                udp::VOICE | udp::VIDEO | udp::MUSIC | udp::SHARE_AUDIO | udp::NACK | udp::CURSOR => return Some((id, kind, data)),
+                udp::VOICE | udp::VIDEO | udp::MUSIC | udp::SHARE_AUDIO | udp::NACK | udp::CURSOR | udp::FILE => return Some((id, kind, data)),
                 _ => {}
             }
             return None;
@@ -3213,17 +3257,35 @@ fn conceal_gap(d: &mut UserDecoder, last: u16, gap: u16, cur: u16, older: &[&[u8
 
 /// 伴奏 / 共享声音（立体声解码，没有 DRED）：丢了帧用下一包的带内 FEC（紧挨着的一帧）和 PLC 补。
 /// 返回按时间顺序的 (序号, 左右交错的声音)
-fn decode_stream_stereo(d: &mut UserDecoder, seq: u16, data: &[u8], pcm: &mut Vec<i16>) -> Option<Vec<(u16, Vec<i16>)>> {
+/// 第二个返回值：前面断了一大段（> 0.2 秒）没补，播放时要在接口处淡出淡入（第 91 项：以前硬接，咔一声）
+fn decode_stream_stereo(d: &mut UserDecoder, seq: u16, data: &[u8], pcm: &mut Vec<i16>) -> Option<(Vec<(u16, Vec<i16>)>, bool)> {
     if d.is_stale(seq) {
         return None;
     }
+    // 带冗余的包（第 90 / 91 项）：拆出前一两帧的原包
+    let (older, data) = match udp::read_voice_red(data) {
+        Some((o, p)) => (o, p),
+        None => (Vec::new(), data),
+    };
     pcm.resize(FRAME_SAMPLES * 3 * 2, 0);
     let mut frames: Vec<(u16, Vec<i16>)> = Vec::new();
+    let mut jumped = false;
     if let Some(last) = d.last_seq {
         let gap = seq.wrapping_sub(last).wrapping_sub(1);
+        jumped = gap > 10;
         // 音乐断太久（> 0.2 秒）就不补了：PLC 补长了是怪声，不如淡出（播放端会淡出 / 淡入）
         if (1..=10).contains(&gap) {
             for i in 0..gap {
+                let lost = last.wrapping_add(1 + i);
+                // 这包里顺带的原包：older[k-1] 是 seq-1，older[0] 是 seq-k——原样还原，不用猜
+                let back = seq.wrapping_sub(lost) as usize;
+                if (1..=older.len()).contains(&back) {
+                    if let Some(n) = d.dec.decode_ch(older[older.len() - back], &mut pcm[..], false, 2) {
+                        frames.push((lost, pcm[..n * 2].to_vec()));
+                        d.red_restored += 1;
+                        continue;
+                    }
+                }
                 let n = if i + 1 == gap {
                     d.dec.decode_ch(data, &mut pcm[..FRAME_SAMPLES * 2], true, 2)
                 } else {
@@ -3238,7 +3300,7 @@ fn decode_stream_stereo(d: &mut UserDecoder, seq: u16, data: &[u8], pcm: &mut Ve
     let n = d.dec.decode_ch(data, &mut pcm[..], false, 2)?;
     d.last_seq = Some(seq);
     frames.push((seq, pcm[..n * 2].to_vec()));
-    Some(frames)
+    Some((frames, jumped))
 }
 
 /// 中间丢了多少帧以内还补（DRED 最多约 1 秒；太长的断档当作重新开始）
@@ -3270,6 +3332,8 @@ pub struct VoiceState {
     pub dred_active: AtomicBool,
     /// 服务器支持转发补发请求
     pub server_rtx: AtomicBool,
+    /// 伴奏 / 共享声音靠冗余原样还原的帧数（累计，测试日志用，第 90 / 91 项）
+    pub stream_red_restored: AtomicU32,
 }
 
 impl VoiceState {
@@ -3330,7 +3394,7 @@ pub fn on_stream_audio(kind: u8, payload: &[u8], state: &VoiceState, mixer: &Mut
         return;
     }
     let red0 = d.red_restored;
-    let Some(frames) = decode_stream_stereo(d, seq, &data, pcm) else { return };
+    let Some((frames, jumped)) = decode_stream_stereo(d, seq, &data, pcm) else { return };
     let red = d.red_restored.wrapping_sub(red0);
     drop(decs);
     let id = crate::audio::stream_mixer_id(kind, from);
@@ -3338,7 +3402,22 @@ pub fn on_stream_audio(kind: u8, payload: &[u8], state: &VoiceState, mixer: &Mut
     if rekeyed {
         m.restart_seq(id);
     }
+    if jumped {
+        m.mark_splice(id);
+    }
     let concealed = (frames.len().saturating_sub(1) as u32).saturating_sub(red);
+    state.stream_red_restored.fetch_add(red, Ordering::Relaxed);
+    // 测试：VOC_TEST_DUMP_STREAM=路径前缀 → 收到的伴奏 / 共享声音（解出来、补出来的都算）存成 前缀-music.pcm / 前缀-share.pcm（48 kHz 立体声 16 位）
+    if let Some(prefix) = std::env::var_os("VOC_TEST_DUMP_STREAM") {
+        use std::io::Write;
+        let path = format!("{}-{}.pcm", prefix.to_string_lossy(), if kind == udp::MUSIC { "music" } else { "share" });
+        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+            for (_, fr) in &frames {
+                let b: Vec<u8> = fr.iter().flat_map(|x| x.to_le_bytes()).collect();
+                let _ = f.write_all(&b);
+            }
+        }
+    }
     for (s, f) in frames {
         m.push_ch(id, s, &f, 2);
     }
@@ -3362,6 +3441,7 @@ fn count_rx(kind: u8, len: usize) {
     match kind {
         udp::VOICE | udp::MUSIC => crate::traffic::received(crate::traffic::Cat::Voice, len),
         udp::VIDEO | udp::SHARE_AUDIO | udp::CURSOR | udp::NACK => crate::traffic::received(crate::traffic::Cat::Share, len),
+        udp::FILE => crate::traffic::received(crate::traffic::Cat::File, len),
         _ => {}
     }
 }
@@ -3370,6 +3450,7 @@ fn count_tx(kind: u8, len: usize) {
     match kind {
         udp::VOICE | udp::MUSIC => crate::traffic::sent(crate::traffic::Cat::Voice, len),
         udp::VIDEO | udp::SHARE_AUDIO | udp::CURSOR | udp::NACK => crate::traffic::sent(crate::traffic::Cat::Share, len),
+        udp::FILE => crate::traffic::sent(crate::traffic::Cat::File, len),
         _ => {}
     }
 }
@@ -4084,6 +4165,8 @@ pub fn connect(
                     udp::NACK => l.resend_video(Some(peer), &v),
                     udp::MUSIC | udp::SHARE_AUDIO => on_stream_audio(kind, &v, &state, &mixer, &mut pcm),
                     udp::CURSOR => on_cursor(&v, &state),
+                    // 文件传输（第 92 项）：只走直连，交给对应的传输线程
+                    udp::FILE => crate::filexfer::on_packet(peer, &v),
                     udp::VOICE if test_drop_voice() => {}
                     _ => {
                         l.relay_forward(peer, &v, &mut out);
@@ -4844,6 +4927,135 @@ mod epoch_tests {
                 out
             })
             .collect()
+    }
+
+    /// 第 90 / 91 项：伴奏 / 共享声音（立体声音乐模式）丢了一包，下一包里顺带了它 → 原样还原（和没丢时一样，不靠 PLC 猜）；
+    /// 断了一大段（> 0.2 秒）时标出来，播放端在接口处淡出淡入
+    #[test]
+    fn stream_red_restores_and_marks_jump() {
+        let mut enc = opus::Encoder::new(SAMPLE_RATE, opus::Channels::Stereo, opus::Application::Audio).unwrap();
+        let _ = enc.set_bitrate(opus::Bitrate::Bits(128_000));
+        let pk: Vec<Vec<u8>> = (0..20)
+            .map(|i| {
+                let pcm: Vec<i16> = (0..FRAME_SAMPLES * 2).map(|j| ((((i * FRAME_SAMPLES * 2 + j) / 2) as f32 * 0.05).sin() * 9000.0) as i16).collect();
+                let mut out = vec![0u8; 1500];
+                let n = enc.encode(&pcm, &mut out).unwrap();
+                out.truncate(n);
+                out
+            })
+            .collect();
+        let mut pcm = Vec::new();
+        let new_dec = || UserDecoder::new(crate::opusx::Decoder::with_channels(SAMPLE_RATE, 2).unwrap());
+        let mut d0 = new_dec();
+        let full: Vec<Vec<i16>> = (0..4).map(|i| crate::voice::decode_stream_stereo(&mut d0, i as u16, &pk[i], &mut pcm).unwrap().0.pop().unwrap().1).collect();
+        let mut d = new_dec();
+        crate::voice::decode_stream_stereo(&mut d, 0, &pk[0], &mut pcm).unwrap();
+        crate::voice::decode_stream_stereo(&mut d, 1, &pk[1], &mut pcm).unwrap();
+        // 序号 2 丢了，3 带着 2
+        let red = voc_proto::udp::voice_red(&pk[3], &[&pk[2]]);
+        let (got, jumped) = crate::voice::decode_stream_stereo(&mut d, 3, &red, &mut pcm).unwrap();
+        assert!(!jumped);
+        assert_eq!(got.iter().map(|f| f.0).collect::<Vec<_>>(), vec![2, 3]);
+        assert_eq!(got[0].1, full[2], "冗余里的原包还原出来和没丢时一样");
+        assert_eq!(got[1].1, full[3]);
+        assert_eq!(d.red_restored, 1);
+        // 断了 15 帧（0.3 秒）：不补，标出要淡出淡入
+        let (got, jumped) = crate::voice::decode_stream_stereo(&mut d, 19, &pk[19], &mut pcm).unwrap();
+        assert!(jumped);
+        assert_eq!(got.len(), 1);
+    }
+
+    /// 第 90 / 91 项：模拟突发丢包（平均丢 10%、平均连丢 2 个），同一段立体声音乐有 / 没有冗余各解一遍：
+    /// 数「靠 PLC 猜出来的帧」和「和没丢时比的误差」。cargo test -p voc-client stream_red_vs_loss -- --nocapture
+    #[test]
+    fn stream_red_vs_loss() {
+        let mut enc = opus::Encoder::new(SAMPLE_RATE, opus::Channels::Stereo, opus::Application::Audio).unwrap();
+        let _ = enc.set_bitrate(opus::Bitrate::Bits(128_000));
+        let n_pk = 500usize;
+        let pk: Vec<Vec<u8>> = (0..n_pk)
+            .map(|i| {
+                // 两个音 + 一点起伏，像音乐
+                let pcm: Vec<i16> = (0..FRAME_SAMPLES * 2)
+                    .map(|j| {
+                        let t = ((i * FRAME_SAMPLES * 2 + j) / 2) as f32 / SAMPLE_RATE as f32;
+                        ((t * 440.0 * 6.283).sin() * 6000.0 + (t * 660.0 * 6.283).sin() * 4000.0 * (t * 2.0).sin()) as i16
+                    })
+                    .collect();
+                let mut out = vec![0u8; 1500];
+                let n = enc.encode(&pcm, &mut out).unwrap();
+                out.truncate(n);
+                out
+            })
+            .collect();
+        // Gilbert-Elliott：好状态 → 坏状态 5%，坏状态里连丢（平均 2 个）
+        let mut seed = 99u32;
+        let mut rnd = || {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            (seed >> 8) as f32 / 16777216.0
+        };
+        let mut bad = false;
+        let lost: Vec<bool> = (0..n_pk)
+            .map(|_| {
+                bad = if bad { rnd() < 0.5 } else { rnd() < 0.055 };
+                bad
+            })
+            .collect();
+        let loss_pct = lost.iter().filter(|l| **l).count() * 100 / n_pk;
+        let mut pcm = Vec::new();
+        let new_dec = || UserDecoder::new(crate::opusx::Decoder::with_channels(SAMPLE_RATE, 2).unwrap());
+        let mut d0 = new_dec();
+        let full: Vec<Vec<i16>> = (0..n_pk).map(|i| crate::voice::decode_stream_stereo(&mut d0, i as u16, &pk[i], &mut pcm).unwrap().0.pop().unwrap().1).collect();
+        let run = |k: usize| -> (usize, f64) {
+            let mut d = new_dec();
+            let mut pcm = Vec::new();
+            let mut out: std::collections::HashMap<u16, Vec<i16>> = Default::default();
+            for i in 0..n_pk {
+                if lost[i] {
+                    continue;
+                }
+                let kk = k.min(i);
+                let data = if kk > 0 {
+                    let older: Vec<&[u8]> = (i - kk..i).map(|j| pk[j].as_slice()).collect();
+                    voc_proto::udp::voice_red(&pk[i], &older)
+                } else {
+                    pk[i].clone()
+                };
+                if let Some((frames, _)) = crate::voice::decode_stream_stereo(&mut d, i as u16, &data, &mut pcm) {
+                    for (s, f) in frames {
+                        out.insert(s, f);
+                    }
+                }
+            }
+            let guessed = (0..n_pk).filter(|i| lost[*i]).count() - d.red_restored as usize;
+            // 丢了的那些帧：和没丢时比的误差（信噪比，dB；越大越接近原声）
+            let (mut sig, mut err) = (0f64, 0f64);
+            for i in (0..n_pk).filter(|i| lost[*i]) {
+                let a = &full[i];
+                match out.get(&(i as u16)) {
+                    Some(b) => {
+                        for (x, y) in a.iter().zip(b) {
+                            sig += (*x as f64).powi(2);
+                            err += (*x as f64 - *y as f64).powi(2);
+                        }
+                    }
+                    None => {
+                        for x in a {
+                            sig += (*x as f64).powi(2);
+                            err += (*x as f64).powi(2);
+                        }
+                    }
+                }
+            }
+            (guessed, 10.0 * (sig / err.max(1.0)).log10())
+        };
+        let (g0, s0) = run(0);
+        let (g1, s1) = run(1);
+        let (g2, s2) = run(2);
+        let (g3, s3) = run(3);
+        println!("丢包 {loss_pct}%（突发）：没冗余 猜了 {g0} 帧，丢的帧信噪比 {s0:.1} dB；带 1 帧 猜 {g1} 帧 {s1:.1} dB；带 2 帧 猜 {g2} 帧 {s2:.1} dB；带 3 帧 猜 {g3} 帧 {s3:.1} dB");
+        assert!(g1 < g0 && g2 < g1 && g3 <= g2);
+        assert!(g2 * 3 < g0.max(1), "带两帧冗余后猜的帧应该少很多");
+        assert!(s2 > s0 + 4.0);
     }
 
     /// 第 36-3 / 34-3 项：10 ms 一包，丢了第 3 包，第 4 包里顺带了它 → 原样还原（和没丢时解出来的一样），补出来的长度也是 10 ms
