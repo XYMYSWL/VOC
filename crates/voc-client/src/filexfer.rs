@@ -10,6 +10,7 @@
 //!
 //! 协议格式见 [`voc_proto::xfer`]。
 
+use voc_i18n::tr;
 use std::collections::{BTreeSet, HashMap};
 use std::fs::File;
 use std::io::Read;
@@ -588,14 +589,14 @@ fn write_at(f: &File, buf: &[u8], off: u64) -> std::io::Result<()> {
 /// 整个文件的 SHA-256（十六进制）；cancel 置上就停
 pub fn hash_file(path: &Path, cancel: &AtomicBool) -> Result<String, String> {
     use sha2::{Digest, Sha256};
-    let mut f = File::open(path).map_err(|e| format!("打不开文件：{e}"))?;
+    let mut f = File::open(path).map_err(|e| tr!("打不开文件：{e}", "e" => e))?;
     let mut h = Sha256::new();
     let mut buf = vec![0u8; 1 << 20];
     loop {
         if cancel.load(Ordering::Relaxed) {
-            return Err("已取消".into());
+            return Err(tr("已取消").into());
         }
-        let n = f.read(&mut buf).map_err(|e| format!("读文件出错：{e}"))?;
+        let n = f.read(&mut buf).map_err(|e| tr!("读文件出错：{e}", "e" => e))?;
         if n == 0 {
             break;
         }
@@ -667,7 +668,7 @@ pub fn run_send(mut wire: impl Wire, rx: mpsc::Receiver<Vec<u8>>, file: File, id
         if !wire.direct() {
             sh.set_paused(true);
             if sh.paused_for().is_some_and(|d| d > PAUSE_MAX) {
-                return Outcome::Err("直连断了超过 1 分钟".into());
+                return Outcome::Err(tr("直连断了超过 1 分钟").into());
             }
             std::thread::sleep(Duration::from_millis(50));
             eng.last_ack = Instant::now();
@@ -675,7 +676,7 @@ pub fn run_send(mut wire: impl Wire, rx: mpsc::Receiver<Vec<u8>>, file: File, id
         }
         sh.set_paused(false);
         if now.duration_since(eng.last_ack) > PAUSE_MAX {
-            return Outcome::Err("对方 1 分钟没有回应".into());
+            return Outcome::Err(tr("对方 1 分钟没有回应").into());
         }
         eng.tick(now, wire.cap_bytes());
         while let Some(s) = eng.next(now) {
@@ -683,8 +684,8 @@ pub fn run_send(mut wire: impl Wire, rx: mpsc::Receiver<Vec<u8>>, file: File, id
             let len = (size - off).min(CHUNK as u64) as usize;
             match read_at(&file, &mut buf[..len], off) {
                 Ok(n) if n == len => {}
-                Ok(_) => return Outcome::Err("文件在发送过程中变短了".into()),
-                Err(e) => return Outcome::Err(format!("读文件出错：{e}")),
+                Ok(_) => return Outcome::Err(tr("文件在发送过程中变短了").into()),
+                Err(e) => return Outcome::Err(tr!("读文件出错：{e}", "e" => e)),
             }
             let p = xfer::data_packet(id, s, eng.ts(now), &buf[..len]);
             wire.send(&p);
@@ -713,10 +714,10 @@ pub fn run_recv(mut wire: impl Wire, rx: mpsc::Receiver<Vec<u8>>, target: PathBu
 fn recv_inner(wire: &mut impl Wire, rx: &mpsc::Receiver<Vec<u8>>, part: &Path, target: &Path, id: u64, size: u64, sha256: &str, sh: &Shared) -> Outcome {
     let file = match std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(true).open(part) {
         Ok(f) => f,
-        Err(e) => return Outcome::Err(format!("建不了文件：{e}")),
+        Err(e) => return Outcome::Err(tr!("建不了文件：{e}", "e" => e)),
     };
     if let Err(e) = file.set_len(size) {
-        return Outcome::Err(format!("磁盘空间不够或写不了：{e}"));
+        return Outcome::Err(tr!("磁盘空间不够或写不了：{e}", "e" => e));
     }
     let mut eng = RecvEngine::new(id, size);
     let mut last_data = Instant::now();
@@ -742,7 +743,7 @@ fn recv_inner(wire: &mut impl Wire, rx: &mpsc::Receiver<Vec<u8>>, part: &Path, t
             }
             if eng.on_data(seq, ts, now) {
                 if let Err(e) = write_at(&file, data, off) {
-                    return Outcome::Err(format!("写文件出错：{e}"));
+                    return Outcome::Err(tr!("写文件出错：{e}", "e" => e));
                 }
             }
             if eng.want_ack(now) {
@@ -763,7 +764,7 @@ fn recv_inner(wire: &mut impl Wire, rx: &mpsc::Receiver<Vec<u8>>, part: &Path, t
         }
         sh.set_paused(!wire.direct());
         if now.duration_since(last_data) > PAUSE_MAX {
-            return Outcome::Err(if wire.direct() { "对方 1 分钟没有发数据过来".into() } else { "直连断了超过 1 分钟".into() });
+            return Outcome::Err(if wire.direct() { tr("对方 1 分钟没有发数据过来").into() } else { tr("直连断了超过 1 分钟").into() });
         }
     }
     // 收齐：最后的确认多发几遍（对方据此知道发完了；真丢了也没关系，对方会等我们核对完的结果）
@@ -774,12 +775,12 @@ fn recv_inner(wire: &mut impl Wire, rx: &mpsc::Receiver<Vec<u8>>, part: &Path, t
     sh.done.store(size, Ordering::Relaxed);
     sh.set(Stage::Verifying);
     if let Err(e) = file.sync_all() {
-        return Outcome::Err(format!("写文件出错：{e}"));
+        return Outcome::Err(tr!("写文件出错：{e}", "e" => e));
     }
     drop(file);
     match hash_file(part, &sh.cancel) {
         Ok(h) if h.eq_ignore_ascii_case(sha256) => {}
-        Ok(_) => return Outcome::Err("收到的文件校验不对（传输出错），没有保存".into()),
+        Ok(_) => return Outcome::Err(tr("收到的文件校验不对（传输出错），没有保存").into()),
         Err(e) => return if sh.cancel.load(Ordering::Relaxed) { Outcome::Stopped } else { Outcome::Err(e) },
     }
     if target.exists() {
@@ -788,7 +789,7 @@ fn recv_inner(wire: &mut impl Wire, rx: &mpsc::Receiver<Vec<u8>>, part: &Path, t
     }
     match std::fs::rename(part, target) {
         Ok(()) => Outcome::Ok(Some(target.to_path_buf())),
-        Err(e) => Outcome::Err(format!("改名失败：{e}")),
+        Err(e) => Outcome::Err(tr!("改名失败：{e}", "e" => e)),
     }
 }
 
@@ -866,7 +867,7 @@ impl Files {
         let tx = self.pick_tx.clone();
         let ctx = self.ctx.clone();
         let _ = std::thread::Builder::new().name("file-pick".into()).spawn(move || {
-            let p = rfd::FileDialog::new().set_title(format!("选择要发给 {peer_name} 的文件（最大 500 MB）")).pick_file();
+            let p = rfd::FileDialog::new().set_title(tr!("选择要发给 {peer_name} 的文件（最大 500 MB）", "peer_name" => peer_name)).pick_file();
             let _ = tx.send((peer, peer_name, p));
             if let Some(c) = ctx {
                 c.request_repaint();
@@ -877,18 +878,18 @@ impl Files {
     /// 发一个文件：检查大小、开始算校验值。返回传输编号和界面要显示的信息；不能发时返回原因
     pub fn start_send(&mut self, peer: u32, path: PathBuf) -> Result<(u64, Arc<Shared>, String, u64), String> {
         if self.sending().is_some() {
-            return Err("上一个文件还没传完，一次只能发一个".into());
+            return Err(tr("上一个文件还没传完，一次只能发一个").into());
         }
-        let meta = std::fs::metadata(&path).map_err(|e| format!("打不开文件：{e}"))?;
+        let meta = std::fs::metadata(&path).map_err(|e| tr!("打不开文件：{e}", "e" => e))?;
         if !meta.is_file() {
-            return Err("只能发文件，不能发文件夹".into());
+            return Err(tr("只能发文件，不能发文件夹").into());
         }
         let size = meta.len();
         if size == 0 {
-            return Err("文件是空的".into());
+            return Err(tr("文件是空的").into());
         }
         if size > xfer::MAX_FILE_BYTES {
-            return Err(format!("文件太大（{}），最大 500 MB", fmt_size(size)));
+            return Err(tr!("文件太大（{0}），最大 500 MB", "0" => fmt_size(size)));
         }
         let name = xfer::safe_name(&path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default());
         let id = rand_id();
@@ -912,11 +913,11 @@ impl Files {
     pub fn on_offer(&mut self, peer: u32, id: u64, name: &str, size: u64, sha256: &str) -> Result<(Arc<Shared>, String), String> {
         if size == 0 || size > xfer::MAX_FILE_BYTES || sha256.len() != 64 || self.items.contains_key(&(peer, id)) {
             self.out.push((peer, FileCtl::Reject { id, why: "invalid".into() }));
-            return Err("对方发来的文件请求不对（大小超过 500 MB 或格式不对），已自动拒绝".into());
+            return Err(tr("对方发来的文件请求不对（大小超过 500 MB 或格式不对），已自动拒绝").into());
         }
         if self.incoming_active() >= MAX_INCOMING {
             self.out.push((peer, FileCtl::Reject { id, why: "busy".into() }));
-            return Err(format!("同时最多收 {MAX_INCOMING} 个文件，这个已自动拒绝"));
+            return Err(tr!("同时最多收 {MAX_INCOMING} 个文件，这个已自动拒绝", "MAX_INCOMING" => MAX_INCOMING));
         }
         let name = xfer::safe_name(name);
         let shared = Shared::new(Stage::Incoming(Instant::now() + OFFER_TTL));
@@ -934,7 +935,7 @@ impl Files {
         it.shared.set(Stage::Choosing(deadline));
         let (tx, rx) = mpsc::channel();
         it.dialog_rx = Some(rx);
-        let (name, title, ctx) = (it.name.clone(), format!("保存 {peer_name} 发来的文件（{}）", fmt_size(it.size)), self.ctx.clone());
+        let (name, title, ctx) = (it.name.clone(), tr!("保存 {peer_name} 发来的文件（{0}）", "peer_name" => peer_name, "0" => fmt_size(it.size)), self.ctx.clone());
         let dir = self.save_dir.clone().filter(|d| d.is_dir());
         let _ = std::thread::Builder::new().name("file-save".into()).spawn(move || {
             let mut d = rfd::FileDialog::new().set_title(title).set_file_name(name);
@@ -978,7 +979,7 @@ impl Files {
 
     pub fn reject(&mut self, key: (u32, u64)) {
         if let Some(it) = self.items.get(&key) {
-            if it.shared.set(Stage::Failed("你拒绝了".into())) {
+            if it.shared.set(Stage::Failed(tr("你拒绝了").into())) {
                 self.out.push((key.0, FileCtl::Reject { id: key.1, why: "declined".into() }));
             }
         }
@@ -988,7 +989,7 @@ impl Files {
     pub fn cancel(&mut self, key: (u32, u64)) {
         if let Some(it) = self.items.get(&key) {
             it.shared.cancel.store(true, Ordering::Relaxed);
-            if it.shared.set(Stage::Failed("你取消了".into())) {
+            if it.shared.set(Stage::Failed(tr("你取消了").into())) {
                 self.out.push((key.0, FileCtl::Cancel { id: key.1, why: String::new() }));
             }
         }
@@ -1005,8 +1006,8 @@ impl Files {
                 let file = match File::open(&path) {
                     Ok(f) => f,
                     Err(e) => {
-                        it.shared.set(Stage::Failed(format!("打不开文件：{e}")));
-                        self.out.push((peer, FileCtl::Cancel { id, why: "发送方打不开文件".into() }));
+                        it.shared.set(Stage::Failed(tr!("打不开文件：{e}", "e" => e)));
+                        self.out.push((peer, FileCtl::Cancel { id, why: tr("发送方打不开文件").into() }));
                         return;
                     }
                 };
@@ -1029,10 +1030,10 @@ impl Files {
             FileCtl::Accept { .. } => {}
             FileCtl::Reject { why, .. } if it.mine => {
                 let t = match why.as_str() {
-                    "declined" => "对方拒绝了".to_string(),
-                    "timeout" => "对方 2 分钟没有接收，已过期".to_string(),
-                    "busy" => format!("对方正在收别的文件（同时最多 {MAX_INCOMING} 个），没有接收"),
-                    _ => "对方没有接收".to_string(),
+                    "declined" => tr("对方拒绝了").to_string(),
+                    "timeout" => tr("对方 2 分钟没有接收，已过期").to_string(),
+                    "busy" => tr!("对方正在收别的文件（同时最多 {MAX_INCOMING} 个），没有接收", "MAX_INCOMING" => MAX_INCOMING),
+                    _ => tr("对方没有接收").to_string(),
                 };
                 it.shared.set(Stage::Failed(t));
             }
@@ -1041,9 +1042,9 @@ impl Files {
                 it.shared.cancel.store(true, Ordering::Relaxed);
                 let why: String = why.chars().filter(|c| !c.is_control()).take(80).collect();
                 let t = match (why.as_str(), it.mine) {
-                    ("timeout", _) => "对方等了 2 分钟没收到回应，已取消".to_string(),
-                    ("", _) => "对方取消了".to_string(),
-                    (w, _) => format!("对方那边出错，已取消：{w}"),
+                    ("timeout", _) => tr("对方等了 2 分钟没收到回应，已取消").to_string(),
+                    ("", _) => tr("对方取消了").to_string(),
+                    (w, _) => tr!("对方那边出错，已取消：{w}", "w" => w),
                 };
                 it.shared.set(Stage::Failed(t));
             }
@@ -1051,7 +1052,7 @@ impl Files {
                 // 对方核对完了：发送线程可以停了（最后的确认丢了也不再补发）
                 it.shared.cancel.store(true, Ordering::Relaxed);
                 it.shared.done.store(it.size, Ordering::Relaxed);
-                it.shared.set(if ok { Stage::Done(None) } else { Stage::Failed("对方收到的文件校验不对（传输出错），没有保存".into()) });
+                it.shared.set(if ok { Stage::Done(None) } else { Stage::Failed(tr("对方收到的文件校验不对（传输出错），没有保存").into()) });
             }
             FileCtl::Done { .. } => {}
         }
@@ -1113,7 +1114,7 @@ impl Files {
                         }
                         Outcome::Stopped => {}
                         Outcome::Err(e) => {
-                            let bad_hash = e.contains("校验不对");
+                            let bad_hash = e == tr("收到的文件校验不对（传输出错），没有保存");
                             if it.shared.set(Stage::Failed(e.clone())) {
                                 self.out.push((peer, if bad_hash && !it.mine { FileCtl::Done { id, ok: false } } else { FileCtl::Cancel { id, why: e } }));
                             }
@@ -1123,21 +1124,21 @@ impl Files {
             }
             match it.shared.stage() {
                 Stage::Offered(d) if now > d => {
-                    it.shared.set(Stage::Failed("对方 2 分钟没有接收，已过期".into()));
+                    it.shared.set(Stage::Failed(tr("对方 2 分钟没有接收，已过期").into()));
                     self.out.push((peer, FileCtl::Cancel { id, why: "timeout".into() }));
                 }
                 Stage::Incoming(d) if now > d => {
-                    it.shared.set(Stage::Failed("2 分钟没有接收，已过期".into()));
+                    it.shared.set(Stage::Failed(tr("2 分钟没有接收，已过期").into()));
                     self.out.push((peer, FileCtl::Reject { id, why: "timeout".into() }));
                 }
                 Stage::Verifying if it.mine && it.verify_since.is_some_and(|t| now.duration_since(t) > VERIFY_WAIT) => {
-                    it.shared.set(Stage::Failed("发完了，但对方一直没有回报核对结果".into()));
+                    it.shared.set(Stage::Failed(tr("发完了，但对方一直没有回报核对结果").into()));
                 }
                 _ => {}
             }
             if !it.shared.finished() && !online.contains(&peer) {
                 it.shared.cancel.store(true, Ordering::Relaxed);
-                it.shared.set(Stage::Failed("对方下线了".into()));
+                it.shared.set(Stage::Failed(tr("对方下线了").into()));
             }
             if !it.reported && it.shared.finished() {
                 it.reported = true;
@@ -1188,17 +1189,17 @@ pub fn fmt_size(n: u64) -> String {
     } else if n >= 1024.0 {
         format!("{:.0} KB", n / 1024.0)
     } else {
-        format!("{n} 字节")
+        tr!("{n} 字节", "n" => n)
     }
 }
 
 pub fn fmt_secs(s: u64) -> String {
     if s >= 3600 {
-        format!("{} 小时 {} 分", s / 3600, s % 3600 / 60)
+        tr!("{0} 小时 {1} 分", "0" => s / 3600, "1" => s % 3600 / 60)
     } else if s >= 60 {
-        format!("{} 分 {} 秒", s / 60, s % 60)
+        tr!("{0} 分 {1} 秒", "0" => s / 60, "1" => s % 60)
     } else {
-        format!("{s} 秒")
+        tr!("{s} 秒", "s" => s)
     }
 }
 

@@ -1,5 +1,6 @@
 //! 音频设备、重采样、抖动缓冲与混音。
 
+use voc_i18n::tr;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{FromSample, SampleFormat, SizedSample};
 use voc_proto::{udp::seq_newer, FRAME_SAMPLES, SAMPLE_RATE};
@@ -1057,15 +1058,15 @@ pub fn start_streams_with(
     let (input, input_desc, in_name) = match start_input(input_name, frames_tx, health.clone(), small) {
         Ok((s, d, n)) => (Some(s), d, n),
         Err(e) => {
-            errors.push(format!("麦克风启动失败：{e}"));
-            (None, "无".into(), String::new())
+            errors.push(tr!("麦克风启动失败：{e}", "e" => e));
+            (None, tr("无").into(), String::new())
         }
     };
     let (output, output_desc, out_name) = match start_output(output_name, mixer, settings, health, small) {
         Ok((s, d, n)) => (Some(s), d, n),
         Err(e) => {
-            errors.push(format!("扬声器启动失败：{e}"));
-            (None, "无".into(), String::new())
+            errors.push(tr!("扬声器启动失败：{e}", "e" => e));
+            (None, tr("无").into(), String::new())
         }
     };
     (
@@ -1127,7 +1128,7 @@ fn start_input_ll(name: Option<&str>, frames_tx: SyncSender<Vec<f32>>, health: S
         },
     )?;
     *rs.lock().unwrap() = Some(PushResampler::new(rate, CAPTURE_RATE));
-    let desc = format!("{dname}（{rate} Hz, {ch} 声道，低延迟模式 {:.1} ms 周期）", period as f32 * 1000.0 / rate as f32);
+    let desc = tr!("{dname}（{rate} Hz, {ch} 声道，低延迟模式 {0} ms 周期）", "dname" => dname, "rate" => rate, "ch" => ch, "0" => format!("{:.1}", period as f32 * 1000.0 / rate as f32));
     Ok((Held::Ll(s), desc, dname))
 }
 
@@ -1137,7 +1138,7 @@ fn start_input_cpal(
     health: StreamHealth,
     small: bool,
 ) -> Result<(cpal::Stream, String, String), String> {
-    let dev = find_device(true, name).ok_or("找不到输入设备")?;
+    let dev = find_device(true, name).ok_or(tr("找不到输入设备"))?;
     let dname = dev.description().map(|d| d.name().to_string()).unwrap_or_default();
     let sup = dev.default_input_config().map_err(|e| e.to_string())?;
     let mut cfg = sup.config();
@@ -1147,18 +1148,18 @@ fn start_input_cpal(
         SampleFormat::U16 => build_input::<u16>(&dev, cfg, frames_tx.clone(), health.clone()),
         SampleFormat::I32 => build_input::<i32>(&dev, cfg, frames_tx.clone(), health.clone()),
         SampleFormat::U8 => build_input::<u8>(&dev, cfg, frames_tx.clone(), health.clone()),
-        f => Err(format!("不支持的采样格式 {f:?}")),
+        f => Err(tr!("不支持的采样格式 {f}", "f" => format!("{:?}", f))),
     };
     // 先试 10 ms 小缓冲，设备不接受就用默认
     let small_cfg = cpal::StreamConfig { buffer_size: low_latency_buffer(&sup), ..cfg.clone() };
     let (stream, buf_desc) = match small.then(|| build(small_cfg)).and_then(|r| r.ok()) {
-        Some(s) => (s, format!("{DEVICE_BUFFER_MS} ms 缓冲")),
+        Some(s) => (s, tr!("{DEVICE_BUFFER_MS} ms 缓冲", "DEVICE_BUFFER_MS" => DEVICE_BUFFER_MS)),
         None => {
             cfg.buffer_size = cpal::BufferSize::Default;
-            (build(cfg.clone())?, "默认缓冲".to_string())
+            (build(cfg.clone())?, tr("默认缓冲").to_string())
         }
     };
-    let desc = format!("{dname}（{} Hz, {} 声道，{buf_desc}）", cfg.sample_rate, cfg.channels);
+    let desc = tr!("{dname}（{0} Hz, {1} 声道，{buf_desc}）", "dname" => dname, "0" => cfg.sample_rate, "1" => cfg.channels, "buf_desc" => buf_desc);
     stream.play().map_err(|e| e.to_string())?;
     Ok((stream, desc, dname))
 }
@@ -1261,7 +1262,7 @@ fn start_output_ll(name: Option<&str>, mixer: Arc<Mutex<Mixer>>, settings: Arc<S
         },
     )?;
     *rs.lock().unwrap() = Some(PullResampler::new(SAMPLE_RATE, rate));
-    let desc = format!("{dname}（{rate} Hz, {ch} 声道，低延迟模式 {:.1} ms 周期）", period as f32 * 1000.0 / rate as f32);
+    let desc = tr!("{dname}（{rate} Hz, {ch} 声道，低延迟模式 {0} ms 周期）", "dname" => dname, "rate" => rate, "ch" => ch, "0" => format!("{:.1}", period as f32 * 1000.0 / rate as f32));
     Ok((Held::Ll(s), desc, dname))
 }
 
@@ -1272,7 +1273,7 @@ fn start_output_cpal(
     health: StreamHealth,
     small: bool,
 ) -> Result<(cpal::Stream, String, String), String> {
-    let dev = find_device(false, name).ok_or("找不到输出设备")?;
+    let dev = find_device(false, name).ok_or(tr("找不到输出设备"))?;
     let dname = dev.description().map(|d| d.name().to_string()).unwrap_or_default();
     let sup = dev.default_output_config().map_err(|e| e.to_string())?;
     let mut cfg = sup.config();
@@ -1282,17 +1283,17 @@ fn start_output_cpal(
         SampleFormat::U16 => build_output::<u16>(&dev, cfg, mixer.clone(), settings.clone(), health.clone()),
         SampleFormat::I32 => build_output::<i32>(&dev, cfg, mixer.clone(), settings.clone(), health.clone()),
         SampleFormat::U8 => build_output::<u8>(&dev, cfg, mixer.clone(), settings.clone(), health.clone()),
-        f => Err(format!("不支持的采样格式 {f:?}")),
+        f => Err(tr!("不支持的采样格式 {f}", "f" => format!("{:?}", f))),
     };
     let small_cfg = cpal::StreamConfig { buffer_size: low_latency_buffer(&sup), ..cfg.clone() };
     let (stream, buf_desc) = match small.then(|| build(small_cfg)).and_then(|r| r.ok()) {
-        Some(s) => (s, format!("{DEVICE_BUFFER_MS} ms 缓冲")),
+        Some(s) => (s, tr!("{DEVICE_BUFFER_MS} ms 缓冲", "DEVICE_BUFFER_MS" => DEVICE_BUFFER_MS)),
         None => {
             cfg.buffer_size = cpal::BufferSize::Default;
-            (build(cfg.clone())?, "默认缓冲".to_string())
+            (build(cfg.clone())?, tr("默认缓冲").to_string())
         }
     };
-    let desc = format!("{dname}（{} Hz, {} 声道，{buf_desc}）", cfg.sample_rate, cfg.channels);
+    let desc = tr!("{dname}（{0} Hz, {1} 声道，{buf_desc}）", "dname" => dname, "0" => cfg.sample_rate, "1" => cfg.channels, "buf_desc" => buf_desc);
     stream.play().map_err(|e| e.to_string())?;
     Ok((stream, desc, dname))
 }

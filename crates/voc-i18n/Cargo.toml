@@ -1,0 +1,9 @@
+[package]
+name = "voc-i18n"
+description = "VOC 界面语言：中文 / English / 日本語"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]

@@ -59,13 +59,22 @@ pub fn human(b: u64) -> String {
     }
 }
 
-/// 一行说明：语音 ↑1.2 MB ↓3.4 MB · 屏幕共享 ↑… · 图片 ↑…
+const NAMES: [&str; 4] = [voc_i18n::tn!("语音"), voc_i18n::tn!("屏幕共享"), voc_i18n::tn!("图片"), voc_i18n::tn!("文件")];
+
+/// 一行说明：语音 ↑1.2 MB ↓3.4 MB · 屏幕共享 ↑… · 图片 ↑…（中文，诊断信息用）
 pub fn summary() -> String {
     let s = snapshot();
-    let names = ["语音", "屏幕共享", "图片", "文件"];
     let total: u64 = s.iter().map(|(t, r)| t + r).sum();
-    let parts: Vec<String> = names.iter().zip(s.iter()).map(|(n, (t, r))| format!("{n} ↑{} ↓{}", human(*t), human(*r))).collect();
+    let parts: Vec<String> = NAMES.iter().zip(s.iter()).map(|(n, (t, r))| format!("{n} ↑{} ↓{}", human(*t), human(*r))).collect();
     format!("{}（合计 {}）", parts.join(" · "), human(total))
+}
+
+/// 同上，按界面语言（设置 → 网络 显示用）
+pub fn summary_ui() -> String {
+    let s = snapshot();
+    let total: u64 = s.iter().map(|(t, r)| t + r).sum();
+    let parts: Vec<String> = NAMES.iter().zip(s.iter()).map(|(n, (t, r))| format!("{} ↑{} ↓{}", voc_i18n::tr(*n), human(*t), human(*r))).collect();
+    voc_i18n::tr!("{0}（合计 {1}）", "0" => parts.join(" · "), "1" => human(total))
 }
 
 #[cfg(test)]

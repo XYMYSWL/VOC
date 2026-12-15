@@ -1,100 +1,106 @@
 # VOC
 
-**自己搭的加密语音开黑软件**，类似 Discord / Oopz 的语音频道，但服务器是你自己的，而且听不到你们说话。
+**English** · [简体中文](README.zh-CN.md) · [日本語](README.ja.md)
 
-[**⬇ 下载 Windows 版**](https://github.com/XYMYSWL/VOC/releases/latest) · [服务端部署](docs/服务端部署.md) · [技术细节](docs/技术细节.md) · [开发](docs/开发.md)
+**Self-hosted, end-to-end encrypted voice chat for gaming with friends.** Voice channels like Discord, except the server is yours, and it can't hear what you say.
 
-## 亮点
+[**⬇ Download for Windows**](https://github.com/XYMYSWL/VOC/releases/latest) · [Server setup](docs/服务端部署.md) (Chinese) · [Technical details](docs/技术细节.md) (Chinese) · [Development](docs/开发.md) (Chinese)
 
-- 🔒 **端到端加密**：语音、聊天、图片、屏幕共享、伴奏，服务器只转发密文（抗量子算法 ML-KEM-768 / ML-DSA-65）
-- 🔥 **阅后即焚**：聊天、私聊和图片只在内存里，关掉 VOC 就清零销毁，服务器和电脑上都不留
-- ⚡ **低延迟**：自适应抖动缓冲、10 ms 声卡缓冲；能直连就 P2P 直连（上线就和大家先打好洞，按局域网 > IPv6 > IPv4 挑最好的路，记住上次打通的地址；对方端口随机的对称型 NAT 用「生日攻击」打），打不通时由延迟最低的队友帮忙转发，最后才走服务器；断线自动重连
-- 🗣 **语音优先**：你说话时对方要是没听到（直连 / 中转那条路其实不通），会自动先改经服务器发给他；线路差的听众服务器单独多发一份
-- 📉 **线路差也能用**：语音丢包高时自动改用 Opus DRED 深度冗余，直连有丢包时语音和画面两条路同时发
-- 🖥 **屏幕共享**：最高 1080P 60 帧、画质可选到约 25 Mbps，画面全程在显卡上处理（打游戏不抢 CPU）；按丢包率自动加 Reed-Solomon 冗余（最高 200%，小帧更多）、只补缺的分片、长期参考帧恢复；鼠标单独传、观看者可以互相转发（缺片先找转发的队友补）；可带电脑声音，可全屏看；观看的人可以选「流畅」省流量、选「流畅优先 / 延迟优先」播放方式；可以设成「只走 P2P」，画面一点都不经服务器
-- 🎵 **伴奏**：把某个程序（音乐播放器等）的声音放给频道里的人，每个人单独调音量
-- 🎙 **声音处理**：AI 降噪（RNNoise）、回声消除（外放也能用）、语音激活或按键说话
-- 🛡 **抗封锁**：流量看起来是随机字节，探测得不到响应；UDP 被封时自动切到 TCP
-- 📶 **网络差也能用**：低带宽模式（手机热点也能聊）；网络自检告诉你卡在哪、怎么改
-- 🔑 **授权码登录**：只有拿到授权码的人能进，随时可以吊销
-- ⬆ **一键安装、一键更新**
+## Highlights
 
-## 快速开始
+- 🔒 **End-to-end encryption**: voice, chat, images, screen sharing and music. The server only forwards ciphertext (post-quantum ML-KEM-768 / ML-DSA-65)
+- 🔥 **Burn after reading**: chat, direct messages and images live only in memory and are wiped when VOC closes. Nothing is kept on the server or on disk
+- ⚡ **Low latency**: adaptive jitter buffer and 10 ms sound card buffers. Peers connect P2P whenever possible: hole punching starts as soon as you sign in, picks the best path (LAN > IPv6 > IPv4), remembers addresses that worked, and uses a "birthday attack" against symmetric NATs with random ports. If that fails, the teammate with the lowest latency relays your voice, and the server is the last resort. Reconnects automatically
+- 🗣 **Voice comes first**: if someone doesn't hear you because the direct or relayed path is actually broken, VOC switches to the server for them automatically. Listeners on bad connections get an extra copy from the server
+- 📉 **Works on bad networks**: Opus DRED deep redundancy kicks in when voice loss is high, and lossy direct links send voice and video over two paths at once
+- 🖥 **Screen sharing**: up to 1080p 60 fps at up to about 25 Mbps, processed entirely on the GPU (no CPU stolen from your game). Reed-Solomon redundancy scales with packet loss (up to 200%, more for small frames), only missing pieces are retransmitted, and long-term reference frames speed up recovery. The cursor is sent separately, viewers can forward to each other, and computer audio can be shared too. Viewers can watch full screen, pick "Smooth" to save data, or choose "Smoothness first / Latency first" playback. Sharers can set "P2P only" so video never touches the server
+- 🎵 **Music**: stream one app's audio (a music player, for example) to the channel; everyone sets their own volume
+- 🎙 **Audio processing**: AI noise suppression (RNNoise), echo cancellation (works with speakers), voice activity or push to talk
+- 🛡 **Censorship resistant**: traffic looks like random bytes and probes get no response; falls back to TCP when UDP is blocked
+- 📶 **Made for weak connections**: low bandwidth mode (works on a phone hotspot) and a network check that tells you where the problem is and how to fix it
+- 🔑 **Access codes**: only people with a code can join, and codes can be revoked at any time
+- ⬆ **One-click install and one-click updates**
+- 🌐 **English / 中文 / 日本語 interface**: follows the Windows display language by default; switch any time in Settings → Appearance (or at the top right of the sign-in screen)
 
-### 1. 搭服务器（管理员做一次）
+## Quick start
 
-找一台有公网 IP 的 Linux 服务器，执行一行命令：
+### 1. Set up the server (admin, once)
+
+On a Linux server with a public IP, run:
 
 ```bash
 curl -fsSL https://github.com/XYMYSWL/VOC/releases/latest/download/get.sh | sudo bash
 ```
 
-装完会打印第一个授权码。以后的常用命令：
+It prints the first access code when it's done. Common commands afterwards:
 
 ```bash
-sudo voc gen-code --note 小明    # 给朋友生成授权码
-sudo voc upgrade                 # 升级到最新版（授权码和配置都保留）
-sudo voc video-limit 1.5         # 服务器带宽小：转发屏幕共享画面最多 1.5 Mbps（off = 不限）
+sudo voc gen-code --note Alice   # create an access code for a friend
+sudo voc upgrade                 # upgrade to the latest version (codes and config are kept)
+sudo voc video-limit 1.5         # low server bandwidth: forward at most 1.5 Mbps of screen share video (off = no limit)
 ```
 
-> 0.6.0 起服务器和客户端要同为 0.6（和 0.5.x 不兼容）：先升级服务器，再让大家更新客户端。
+> Since 0.6.0 the server and clients must both be on 0.6 (not compatible with 0.5.x): upgrade the server first, then have everyone update their client.
 
-> 云服务器记得在控制台「安全组」放行 **TCP 和 UDP 7878**，以及 **UDP 7879**（NAT 探测，可选：放行后能准确判断 NAT 类型、提高直连成功率）。Windows 服务端、换端口、离线安装、卸载见 [服务端部署](docs/服务端部署.md)。
+> On a cloud server, open **TCP and UDP 7878** in the provider's security group, plus **UDP 7879** (NAT probing, optional: it makes NAT type detection accurate and improves direct connection rates). For a Windows server, other ports, offline install and uninstalling, see [Server setup](docs/服务端部署.md) (Chinese). The server's command-line output is currently in Chinese.
 
-### 2. 装客户端（每个人）
+### 2. Install the client (everyone)
 
-下载 [**`VOC-Setup.exe`**](https://github.com/XYMYSWL/VOC/releases/latest)，双击，装好自动打开。
+Download [**`VOC-Setup.exe`**](https://github.com/XYMYSWL/VOC/releases/latest) and double-click it. VOC opens when the install finishes.
 
-- 第一次会问「是否允许更改」，点 **是**（用来信任 VOC 的签名证书，只问这一次）。
-- 如果提示「Windows 已保护你的电脑」：点 **更多信息 → 仍要运行**。
-- 不想安装？下载 `VOC-portable.zip`，解压直接运行。
+- The first time, Windows asks whether to allow changes: click **Yes** (this trusts VOC's signing certificate; you're only asked once).
+- If you see "Windows protected your PC", click **More info → Run anyway**.
+- Prefer not to install? Download `VOC-portable.zip`, unzip it and run it.
 
-### 3. 进频道
+### 3. Join a channel
 
-填 **服务器地址**、**昵称**、**授权码** → 登录 → 点左边的语音频道就能说话。
+Enter the **server address**, a **nickname** and your **access code** → sign in → click a voice channel on the left to start talking.
 
-第一次用建议点 **⚙ 设置** 调一下麦克风灵敏度：说话时电平超过白线、不说话时低于白线。
+On first use, open **⚙ Settings** and adjust the microphone sensitivity: the level bar should cross the white line when you talk and stay below it when you don't.
 
-## 常用操作
+## Common tasks
 
-| 想做什么 | 怎么做 |
+| To do this | Do this |
 | --- | --- |
-| 闭麦 / 静音 | `Ctrl+M` / `Ctrl+D`（全局快捷键，游戏里也有效，按下会响一声），或左下角按钮；设置 → 音频 → 快捷键 可以换成别的键 |
-| 单独调某人音量 | 右键他的名字 |
-| 共享屏幕 | 左下角 **🖥 共享屏幕**，选分辨率、帧率和画质（标准 / 高 / 极高），可勾选「同时共享电脑声音」「画面变化小时少发」「网络差时自动降低分辨率」「按延迟变化提前降码率」「只通过 P2P 直连发送」 |
-| 看别人共享 | 点他名字旁的 **📺 观看**；双击画面全屏，Esc 退出；上方可切「流畅优先 / 延迟优先」 |
-| 放伴奏 | 左下角 **🎵**，选一个正在出声的程序 |
-| 发图片 | 聊天框左边 **🖼**，或 Ctrl+V 粘贴截图、直接拖进窗口（只发给同频道的人，最大 20 MB） |
-| 私聊 | 右键对方名字 → **💬 私聊**，聊天区上方出现对话标签；点标签上的 ✕ 关闭并清除 |
-| @某人 | 聊天框里打 `@`，点出现的名字；对方不在 VOC 窗口时会收到 Windows 通知 |
-| 表情回应 | 右键一条消息，点表情；再点一次取消 |
-| 看共享时省流量 | 观看窗口上方点 **流畅**（360P），点 **原画** 换回来 |
-| 网络卡 / 流量少 | 设置 → 网络 → **低带宽模式** |
-| 查网络问题 | 设置 → 网络 → **网络自检**（UDP 通不通、延迟丢包、NAT 类型、NAT 探测端口通不通、路由器端口映射，附建议）；导出的诊断信息里带画面丢包恢复统计和最近的运行日志（队友只写编号，可选附上编号对照） |
-| 运行日志在哪 | 设置 → 关于 → 诊断：显示日志路径，可以「打开日志文件夹」「复制日志路径」。绿色版在程序文件夹的 `logs` 里，安装版在 `%LOCALAPPDATA%\Packages\VOC.VoiceChat_v6je519s3qkf6\LocalCache\Local\VOC` |
-| 看用了多少流量 | 设置 → 网络：本次（从登录起）语音、屏幕共享、图片各发 / 收了多少 |
-| 服务器状态 | 服务器上 `sudo voc status`：在线的人、谁在共享、转发带宽、NAT 探测端口 |
-| 按键说话 | 设置 → 音频 → 说话方式 → 按键说话（键盘键或鼠标侧键，游戏里也有效） |
-| 选显卡 / 硬解软解 | 设置 → 视频 |
-| 不想暴露 IP | 设置 → 网络 → 关掉「P2P 直连」；或右键某人勾「完全不透露 IP」，只对他隐藏 |
-| 和某人之间的线路 | 右键他的名字：语音线路（自动 / 强制直连 / 走服务器 / 经某个队友中转，两个方向都按这个）、画面线路分开选，改一项不影响其他人 |
-| 关窗口不断语音 | 点 ✕ 会缩到右下角托盘；右键托盘图标可闭麦、静音、退出 |
-| 开机自启 | 设置 → 关于 → 开机自动启动（自动登录并回到上次的频道） |
-| 更新 | 顶栏出现 **⬆ 新版本** 时点它；连不上 GitHub 时会自动改走国内镜像，勾上 设置 → 关于 →「中国大陆加速更新」则一直优先走镜像 |
+| Mute / deafen | `Ctrl+M` / `Ctrl+D` (global shortcuts that also work in games and play a tone), or the buttons at the bottom left. Change them under Settings → Keys |
+| Change one person's volume | Right-click their name |
+| Share your screen | **🖥 Share screen** at the bottom left. Pick resolution, frame rate and quality (Standard / High / Ultra), and optionally "Also share computer audio", "Send fewer frames when little changes", "Lower resolution automatically on poor networks", "Lower bitrate early when latency rises" and "Send over P2P direct only" |
+| Watch someone's share | Click **📺 Watch** next to their name. Double-click the picture for full screen, Esc to exit. Switch between "Smoothness first / Latency first" at the top |
+| Play music | **🎵** at the bottom left, then pick an app that's playing sound |
+| Send an image | **🖼** to the left of the chat box, Ctrl+V to paste a screenshot, or drag it into the window (only people in your channel get it, max 20 MB) |
+| Direct message | Right-click a name → **💬 Direct message**. A tab appears above the chat; click its ✕ to close and wipe it |
+| @mention someone | Type `@` in the chat box and click a name. They get a Windows notification if VOC isn't in front |
+| React to a message | Right-click a message and pick an emoji; pick it again to remove it |
+| Save data while watching | Click **Smooth** (360p) at the top of the viewer, **Original** to switch back |
+| Slow network / limited data | Settings → Network → **Low bandwidth mode** |
+| Troubleshoot the network | Settings → Network → **Network check** (UDP reachability, latency and loss, NAT type, NAT probe port, router port mapping, with suggestions). Exported diagnostics include video loss recovery stats and recent logs (teammates appear only as numbers, with an optional number ↔ nickname list) |
+| Find the log file | Settings → About → Diagnostics shows the path, with "Open log folder" and "Copy log path". Portable version: the `logs` folder next to the program. Installed version: `%LOCALAPPDATA%\Packages\VOC.VoiceChat_v6je519s3qkf6\LocalCache\Local\VOC` |
+| See how much data you've used | Settings → Network: data sent / received this session (since sign-in) |
+| Server status | `sudo voc status` on the server: who's online, who's sharing, forwarding bandwidth, NAT probe port |
+| Push to talk | Settings → Keys → Input mode → Push to talk (a keyboard key or mouse side button; works in games too) |
+| Pick a GPU / hardware or software decoding | Settings → Video |
+| Hide your IP | Settings → Network → turn off "P2P direct connection", or right-click someone and check "Never reveal IP" to hide it from just them |
+| Route to one person | Right-click their name: choose the voice route (Auto / Force direct / Via server / relayed by a teammate; applies in both directions) and the video route separately. Changing one doesn't affect anyone else |
+| Close the window but stay in voice | ✕ minimizes to the system tray; right-click the tray icon to mute, deafen or quit |
+| Start with Windows | Settings → About → Start with Windows (signs in and rejoins your last channel) |
+| Change the language | Settings → Appearance → Language, or the selector at the top right of the sign-in screen |
+| Update | Click **⬆ New** in the top bar when it appears. If GitHub is unreachable, mirrors in mainland China are used automatically; check Settings → About → "Faster updates in mainland China" to always prefer them |
 
-名字下的状态：**⇄ 23 ms** 已直连 · **⇄ 打洞中 3s** / **打不通·走服务器** / **对方 UDP 不通** 等打洞状态 · **↪ 经 某人 62 ms** 由这位队友中转（悬停对比服务器线路） · **🔁 帮 A ↔ B 中转** 你在帮队友中转 · **⇄ 语音暂走服务器** 你说话时他没听到、先改走服务器 · **🎵 程序名** 正在放伴奏。右键名字可以看「听他说话的延迟」。
+Status under a name: **⇄ 23 ms** direct · **⇄ punching 3s** / **no direct link · via server** / other hole punching states · **↪ via someone 62 ms** relayed by that teammate (hover to compare with the server route) · **🔁 relaying A ↔ B** you're relaying for teammates · **⇄ Voice temporarily via server** they didn't hear you, so voice goes through the server for now · **🎵 app name** playing music. Right-click a name to see how long it takes to hear them.
 
-## 要求
+## Requirements
 
-- 客户端：Windows 10 1903 及以上（64 位）；伴奏和共享电脑声音需要 Windows 11
-- 服务端：64 位 Linux（x86_64 / arm64，带 systemd），或 Windows
+- Client: Windows 10 1903 or later (64-bit); music and sharing computer audio need Windows 11
+- Server: 64-bit Linux (x86_64 / arm64 with systemd), or Windows
 
-## 想知道更多
+## Learn more
 
-- [服务端部署](docs/服务端部署.md)：Linux / Windows 安装、授权码管理、端口
-- [技术细节](docs/技术细节.md)：加密设计、抗审查、P2P 打洞、屏幕共享编码、完整功能列表
-- [开发](docs/开发.md)：编译、测试、接入 Krisp 降噪、路线图
+These documents are currently only in Chinese:
 
-## 许可证
+- [Server setup](docs/服务端部署.md): Linux / Windows installation, access code management, ports
+- [Technical details](docs/技术细节.md): encryption design, censorship resistance, P2P hole punching, screen share encoding, full feature list
+- [Development](docs/开发.md): building, testing, Krisp noise suppression, roadmap
+
+## License
 
 [MIT](LICENSE)

@@ -1,3 +1,4 @@
+use voc_i18n::tr;
 use crate::audio::{self, AudioStreams, Chime, Mixer, Settings, LOOPBACK_ID, SFX_ID};
 use crate::denoise::{self, DenoiseMode, DenoiseSlot};
 use crate::e2e::{E2e, Trust};
@@ -112,6 +113,8 @@ struct Persisted {
     user_volumes: HashMap<String, [f32; 3]>,
     /// 界面大小（第 84 项）：0 = 自动（按窗口大小），否则固定百分比（90 / 100 / 110 / 125 / 150）
     ui_scale: u32,
+    /// 界面语言（第 94 项）：0 跟随系统，1 中文，2 English，3 日本語
+    lang: u8,
     /// 伴奏：大家听到的音量（第 90 项，默认 50%：音乐比说话响得多）
     music_gain: f32,
     /// 0.5.1 起默认硬解：老配置里的「软解」迁移一次（老配置没有这个字段 → false → 迁移）
@@ -181,10 +184,10 @@ impl Persisted {
                 }
             }
         };
-        one(&mut self.identity_seed, "加密身份");
-        one(&mut self.code, "记住的授权码");
+        one(&mut self.identity_seed, tr("加密身份"));
+        one(&mut self.code, tr("记住的授权码"));
         for s in &mut self.servers {
-            one(&mut s.code, "记住的授权码");
+            one(&mut s.code, tr("记住的授权码"));
         }
         lost
     }
@@ -267,6 +270,7 @@ impl Default for Persisted {
             view_buffer_max_ms: 300,
             user_volumes: HashMap::new(),
             ui_scale: 0,
+            lang: 0,
             music_gain: 0.5,
             hw_decode_migrated: true,
             auto_update: true,
@@ -300,7 +304,7 @@ fn recall_line(lines: &mut [ChatLine], key: (u32, u64), note: &str) -> bool {
             ChatLine::User { ext, .. } => {
                 if let Some(r) = &mut ext.reply {
                     if (r.from, r.id) == key {
-                        r.text = "（已撤回）".into();
+                        r.text = tr("（已撤回）").into();
                     }
                 }
             }
@@ -552,9 +556,7 @@ impl Session {
         let name = entry.name.clone();
         match e2e.lock().unwrap().on_entry(entry) {
             Err(why) => self.chat.push(ChatLine::System(format!("⚠ {why}"))),
-            Ok(Trust::Changed) => self.chat.push(ChatLine::System(format!(
-                "⚠ {name} 的加密身份和上次不一样（可能换了电脑，也可能有人冒充）。已暂停与其加密通信，请与对方核对安全码后在其名字上右键「信任」。"
-            ))),
+            Ok(Trust::Changed) => self.chat.push(ChatLine::System(tr!("⚠ {name} 的加密身份和上次不一样（可能换了电脑，也可能有人冒充）。已暂停与其加密通信，请与对方核对安全码后在其名字上右键「信任」。", "name" => name))),
             Ok(_) => {}
         }
     }
@@ -595,7 +597,7 @@ impl LatencyInputs {
         let total = capture + network_one_way + buffer + device;
         (
             total,
-            format!("对方采集与编码约 {capture} ms + 网络约 {network_one_way} ms + 抖动缓冲 {buffer} ms + 你的声卡 {device} ms"),
+            tr!("对方采集与编码约 {capture} ms + 网络约 {network_one_way} ms + 抖动缓冲 {buffer} ms + 你的声卡 {device} ms", "capture" => capture, "network_one_way" => network_one_way, "buffer" => buffer, "device" => device),
         )
     }
 }
@@ -957,7 +959,6 @@ impl Viewer {
 
 impl App {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
-        crate::setup_fonts(&cc.egui_ctx);
         // 界面用的是哪块显卡、哪种图形接口（第 88 项：排查打游戏时崩溃）
         if let Some(rs) = &cc.wgpu_render_state {
             let i = rs.adapter.get_info();
@@ -973,6 +974,9 @@ impl App {
         } else {
             cc.storage.and_then(|s| eframe::get_value(s, eframe::APP_KEY)).unwrap_or_default()
         };
+        // 界面语言（第 94 项）：先定语言再加载字体（日文用日文字形）
+        voc_i18n::set(voc_i18n::resolve(cfg.lang));
+        crate::setup_fonts(&cc.egui_ctx);
         let lost = cfg.unseal_secrets();
         if !lost.is_empty() {
             crate::applog::log(format!("配置：{} 是在别的电脑 / Windows 用户下加密的，这里解不开，已重置", lost.join("、")));
@@ -1248,11 +1252,11 @@ impl App {
         *slot = None; // 先释放旧的（插件 DLL 可能被替换）
         self.denoise_status = match r {
             Ok(Some(d)) => {
-                let s = format!("已启用：{}", d.name());
+                let s = tr!("已启用：{0}", "0" => d.name());
                 *slot = Some(d);
                 Ok(s)
             }
-            Ok(None) => Ok("未启用降噪".into()),
+            Ok(None) => Ok(tr("未启用降噪").into()),
             Err(e) => Err(e),
         };
     }
@@ -1335,7 +1339,7 @@ impl App {
             s.send(ClientMsg::Bye);
         }
         self.stop_music();
-        self.files.abort_all("断线了，传输中断");
+        self.files.abort_all(tr("断线了，传输中断"));
         self.reply_to = None;
         self.read_sent.clear();
         self.share_audio_src = None;
@@ -1460,14 +1464,14 @@ impl App {
         let started = sh.started.elapsed() > Duration::from_secs(5);
         let fec = st.fec_pct.load(Ordering::Relaxed);
         let why = if pct > 0 && pct < 70 {
-            Some(format!("上行带宽不够 120 帧（现在只发得出设定码率的 {pct}%）"))
+            Some(tr!("上行带宽不够 120 帧（现在只发得出设定码率的 {pct}%）", "pct" => pct))
         } else if st.congested.load(Ordering::Relaxed) {
-            Some("上行带宽不够 120 帧（发出去的画面在排队，延迟在涨）".to_string())
+            Some(tr("上行带宽不够 120 帧（发出去的画面在排队，延迟在涨）").to_string())
         } else if started && fec >= 60 {
             // 冗余包比例是按观看者报的丢包加的：加到这么高说明他们那边丢得很厉害
-            Some(format!("观看的人那边丢包很多（冗余包已经加到 {fec}%），带宽可能撑不住 120 帧"))
+            Some(tr!("观看的人那边丢包很多（冗余包已经加到 {fec}%），带宽可能撑不住 120 帧", "fec" => fec))
         } else if started && sent > 0 && sent < 100 && cap >= 100 {
-            Some(format!("编码跟不上 120 帧（现在每秒只发出 {sent} 帧）"))
+            Some(tr!("编码跟不上 120 帧（现在每秒只发出 {sent} 帧）", "sent" => sent))
         } else {
             None
         };
@@ -1475,11 +1479,11 @@ impl App {
             Some(w) => {
                 let since = *self.share_bw_low_since.get_or_insert_with(std::time::Instant::now);
                 if since.elapsed() >= Duration::from_secs(5) {
-                    let text = format!("{w}，建议改回 60 帧");
+                    let text = tr!("{w}，建议改回 60 帧", "w" => w);
                     if !self.share_bw_toasted {
                         self.share_bw_toasted = true;
                         crate::applog::log(format!("屏幕共享：{text}"));
-                        crate::notify::toast("VOC 屏幕共享", &text);
+                        crate::notify::toast(tr("VOC 屏幕共享"), &text);
                     }
                     self.share_bw_warn = Some(text);
                 }
@@ -1516,7 +1520,7 @@ impl App {
             } else if self.in_voice_channel() {
                 match self.start_share() {
                     Ok(()) => self.hotkey_chime(false),
-                    Err(e) => crate::notify::toast("VOC", &format!("屏幕共享开不了：{e}")),
+                    Err(e) => crate::notify::toast("VOC", &tr!("屏幕共享开不了：{e}", "e" => e)),
                 }
             }
         }
@@ -1554,7 +1558,7 @@ impl App {
 
     /// 按共享设置开始共享屏幕（共享窗口的「开始共享」按钮和快捷键共用）
     pub(crate) fn start_share(&mut self) -> Result<(), String> {
-        let Screen::Main(s) = &self.screen else { return Err("还没登录".into()) };
+        let Screen::Main(s) = &self.screen else { return Err(tr("还没登录").into()) };
         let eff = self.cfg.share.effective(self.cfg.low_bandwidth);
         match Sharer::start(eff.clone(), self.voice.clone()) {
             Ok(sh) => {
@@ -1989,8 +1993,8 @@ impl App {
                 }
                 // 自检结论（去掉含 IP 的内容）
                 let rep = crate::netcheck::analyze(&l.netcheck_snapshot());
-                for it in rep.items.iter().filter(|i| i.label != "本机地址" && i.label != "公网地址") {
-                    let v = if it.label == "端口映射" {
+                for it in rep.items.iter().filter(|i| i.label != voc_i18n::tr("本机地址") && i.label != voc_i18n::tr("公网地址")) {
+                    let v = if it.label == voc_i18n::tr("端口映射") {
                         crate::netcheck::portmap_text_without_ip(&l.portmap_status(), it)
                     } else {
                         it.value.clone()
@@ -2313,7 +2317,7 @@ impl App {
                 Err(e) => {
                     self.share_audio_failed = true;
                     if let Screen::Main(s) = &mut self.screen {
-                        s.chat.push(ChatLine::System(format!("共享声音没能开启：{e}")));
+                        s.chat.push(ChatLine::System(tr!("共享声音没能开启：{e}", "e" => e)));
                     }
                 }
             }
@@ -2336,7 +2340,7 @@ impl App {
                 Err(e) => {
                     if let Screen::Main(s) = &mut self.screen {
                         let tab = s.chat_tab.clone();
-                        s.lines_for(tab.as_deref()).push(ChatLine::System(format!("图片没有发出：{e}")));
+                        s.lines_for(tab.as_deref()).push(ChatLine::System(tr!("图片没有发出：{e}", "e" => e)));
                     }
                 }
             }
@@ -2376,21 +2380,21 @@ impl App {
             let status = match &self.screen {
                 Screen::Main(s) => {
                     let ch = s.me().and_then(|u| u.channel_id).and_then(|c| s.channels.iter().find(|x| x.id == c)).map(|c| c.name.clone());
-                    let mut st = ch.map(|c| format!("在「{c}」")).unwrap_or_else(|| "已连接".into());
+                    let mut st = ch.map(|c| tr!("在「{c}」", "c" => c)).unwrap_or_else(|| tr("已连接").into());
                     if d {
-                        st.push_str(" · 已静音");
+                        st.push_str(tr(" · 已静音"));
                     } else if m {
-                        st.push_str(" · 已闭麦");
+                        st.push_str(tr(" · 已闭麦"));
                     }
                     st
                 }
-                Screen::Reconnecting(_) => "正在重连…".into(),
-                _ => "未连接".into(),
+                Screen::Reconnecting(_) => tr("正在重连…").into(),
+                _ => tr("未连接").into(),
             };
             if !self.hidden && ctx.input(|i| i.viewport().focused.unwrap_or(true)) {
                 self.unread = 0;
             }
-            let status = if self.unread > 0 { format!("{status} · {} 条未读", self.unread) } else { status };
+            let status = if self.unread > 0 { tr!("{status} · {0} 条未读", "status" => status, "0" => self.unread) } else { status };
             t.set_state(m, d, &status);
             t.set_unread(self.unread > 0);
         }
@@ -2423,10 +2427,10 @@ impl App {
                     self.output_devices = snap.outputs.clone();
                     if let (Screen::Main(s), Some(st)) = (&mut self.screen, &self.streams) {
                         if in_changed && !st.input_name.is_empty() {
-                            s.chat.push(ChatLine::System(format!("麦克风已切换到：{}", st.input_name)));
+                            s.chat.push(ChatLine::System(tr!("麦克风已切换到：{0}", "0" => st.input_name)));
                         }
                         if out_changed && !st.output_name.is_empty() {
-                            s.chat.push(ChatLine::System(format!("扬声器已切换到：{}", st.output_name)));
+                            s.chat.push(ChatLine::System(tr!("扬声器已切换到：{0}", "0" => st.output_name)));
                         }
                     }
                 }
@@ -2488,26 +2492,26 @@ impl App {
     /// 端到端加密后发给同频道的人；在私聊标签里只发给对方
     /// 文件传输（第 92 项）：现在能不能给他发文件；不能时返回原因
     pub(crate) fn file_block_reason(&self, peer: u32) -> Option<String> {
-        let Screen::Main(s) = &self.screen else { return Some("没有连上服务器".into()) };
+        let Screen::Main(s) = &self.screen else { return Some(tr("没有连上服务器").into()) };
         if !s.users.iter().any(|u| u.id == peer) {
-            return Some("对方不在线".into());
+            return Some(tr("对方不在线").into());
         }
-        let Some(e2e) = &s.e2e else { return Some("和对方的加密尚未建立".into()) };
+        let Some(e2e) = &s.e2e else { return Some(tr("和对方的加密尚未建立").into()) };
         {
             let e = e2e.lock().unwrap();
             if !e.has_pair(peer) {
-                return Some("和对方的加密尚未建立（或身份待核对）".into());
+                return Some(tr("和对方的加密尚未建立（或身份待核对）").into());
             }
             if !e.member_has(peer, voc_proto::e2e::FEATURE_FILE) {
-                return Some("对方的 VOC 版本太旧，要升级到新版本才能收文件".into());
+                return Some(tr("对方的 VOC 版本太旧，要升级到新版本才能收文件").into());
             }
         }
         if self.files.sending().is_some() {
-            return Some("上一个文件还没传完，一次只能发一个".into());
+            return Some(tr("上一个文件还没传完，一次只能发一个").into());
         }
         if !self.voice.current_link().is_some_and(|l| l.file_direct(peer)) {
             return Some(
-                "你们之间没有打通 P2P 直连，不能传（文件只走直连，不经过服务器）。要两个人在同一个语音频道、都开着 P2P 直连，并且已经连上直连（右键对方名字能看到线路）".into(),
+                tr("你们之间没有打通 P2P 直连，不能传（文件只走直连，不经过服务器）。要两个人在同一个语音频道、都开着 P2P 直连，并且已经连上直连（右键对方名字能看到线路）").into(),
             );
         }
         None
@@ -2519,13 +2523,13 @@ impl App {
         let Screen::Main(s) = &mut self.screen else { return };
         let me = s.me().map(|u| u.name.clone()).unwrap_or_default();
         let line = match why {
-            Some(w) => ChatLine::System(format!("文件没有发出：{w}")),
+            Some(w) => ChatLine::System(tr!("文件没有发出：{w}", "w" => w)),
             None => match self.files.start_send(peer, path) {
                 Ok((id, shared, name, size)) => {
                     crate::applog::log(format!("文件：给 #{peer} 发 #{id:x}（{}），先算校验值", crate::filexfer::fmt_size(size)));
                     ChatLine::File(Box::new(FileLine { from: me, ts: voc_proto::now_millis(), mine: true, key: (peer, id), name, size, shared }))
                 }
-                Err(e) => ChatLine::System(format!("文件没有发出：{e}")),
+                Err(e) => ChatLine::System(tr!("文件没有发出：{e}", "e" => e)),
             },
         };
         s.dm(&peer_name).lines.push(line);
@@ -2550,7 +2554,7 @@ impl App {
             s.chat_tab = Some(name.clone());
             self.room_view = false;
             match (why, path) {
-                (Some(w), _) => s.dm(&name).lines.push(ChatLine::System(format!("文件没有发出：{w}"))),
+                (Some(w), _) => s.dm(&name).lines.push(ChatLine::System(tr!("文件没有发出：{w}", "w" => w))),
                 (None, Some(p)) => self.send_file_to(peer, name, p),
                 (None, None) => self.files.pick(peer, name),
             }
@@ -2597,9 +2601,9 @@ impl App {
             Some(peer) => {
                 let id = s.id_by_name(peer);
                 let why = if !s.features.iter().any(|f| f == voc_proto::FEATURE_DM_FILE) {
-                    Some("服务器版本较旧，私聊发图需要先升级服务器（发文字不受影响）")
+                    Some(tr("服务器版本较旧，私聊发图需要先升级服务器（发文字不受影响）"))
                 } else if id.is_none() {
-                    Some("对方不在线，图片没有发出")
+                    Some(tr("对方不在线，图片没有发出"))
                 } else {
                     None
                 };
@@ -2611,7 +2615,7 @@ impl App {
             }
             None => {
                 let Some(ch) = s.me().and_then(|u| u.channel_id) else {
-                    s.chat.push(ChatLine::System("进入语音频道后才能发图片（图片只发给同频道的人；私聊可以右键对方名字）".into()));
+                    s.chat.push(ChatLine::System(tr("进入语音频道后才能发图片（图片只发给同频道的人；私聊可以右键对方名字）").into()));
                     return;
                 };
                 s.users.iter().filter(|u| u.id != s.user_id && u.channel_id == Some(ch)).map(|u| u.id).collect()
@@ -2645,9 +2649,9 @@ impl App {
         }
         let me = s.me().map(|u| u.name.clone()).unwrap_or_default();
         let error = match (to.is_empty(), nobody, dm.is_some()) {
-            (true, _, _) => Some("频道里没有其他人".to_string()),
-            (_, true, true) => Some("和对方的加密尚未建立（或身份待核对），没有发出".to_string()),
-            (_, true, false) => Some("同频道的人都还没建立加密，没有发出".to_string()),
+            (true, _, _) => Some(tr("频道里没有其他人").to_string()),
+            (_, true, true) => Some(tr("和对方的加密尚未建立（或身份待核对），没有发出").to_string()),
+            (_, true, false) => Some(tr("同频道的人都还没建立加密，没有发出").to_string()),
             _ => None,
         };
         let user_id = s.user_id;
@@ -2662,7 +2666,7 @@ impl App {
             error,
         })));
         if !missing.is_empty() && !nobody {
-            s.chat.push(ChatLine::System(format!("以下成员收不到这张图（加密尚未建立或身份待核对）：{}", missing.join("、"))));
+            s.chat.push(ChatLine::System(tr!("以下成员收不到这张图（加密尚未建立或身份待核对）：{0}", "0" => missing.join(tr("、")))));
         }
     }
 
@@ -2685,7 +2689,7 @@ impl App {
                 }
                 Ok(Err(e)) => return fail(e),
                 Err(mpsc::TryRecvError::Empty) => return None,
-                Err(mpsc::TryRecvError::Disconnected) => return fail("连接线程异常退出".into()),
+                Err(mpsc::TryRecvError::Disconnected) => return fail(tr("连接线程异常退出").into()),
             }
         }
         // 自动重连
@@ -2693,7 +2697,7 @@ impl App {
             match r.pending.as_ref().map(|rx| rx.try_recv()) {
                 Some(Ok(Ok((conn, events)))) => {
                     let mut s = self.new_session(conn, events);
-                    s.chat.push(ChatLine::System("已重新连接".into()));
+                    s.chat.push(ChatLine::System(tr("已重新连接").into()));
                     self.screen = Screen::Main(Box::new(s));
                 }
                 Some(Ok(Err(e))) => {
@@ -2743,17 +2747,17 @@ impl App {
                     Ok(Err(e)) => {
                         crate::applog::log(format!("断线恢复没成功（{e}），改成重新登录"));
                         s.resuming = None;
-                        return Some(Dropped { reason: "与服务器的连接断开了".into(), retry: true });
+                        return Some(Dropped { reason: tr("与服务器的连接断开了").into(), retry: true });
                     }
                     Err(mpsc::TryRecvError::Empty) if at.elapsed() > Duration::from_secs(18) => {
                         crate::applog::log("断线恢复超时，改成重新登录");
                         s.resuming = None;
-                        return Some(Dropped { reason: "与服务器的连接断开了".into(), retry: true });
+                        return Some(Dropped { reason: tr("与服务器的连接断开了").into(), retry: true });
                     }
                     Err(mpsc::TryRecvError::Empty) => return None,
                     Err(mpsc::TryRecvError::Disconnected) => {
                         s.resuming = None;
-                        return Some(Dropped { reason: "与服务器的连接断开了".into(), retry: true });
+                        return Some(Dropped { reason: tr("与服务器的连接断开了").into(), retry: true });
                     }
                 }
             }
@@ -2767,7 +2771,7 @@ impl App {
                     // 网络断了 / 换了网络，服务器给过恢复凭证：先试着接回原来的身份，语音不断（第 37-2 项）
                     if let (None, Some(r), false) = (&restarting, &s.resume, self.demo.active) {
                         crate::applog::log("和服务器的连接断了：用恢复凭证重连（语音照常走 UDP）");
-                        s.chat.push(ChatLine::System("网络断了一下，正在恢复连接…（语音尽量不断）".into()));
+                        s.chat.push(ChatLine::System(tr("网络断了一下，正在恢复连接…（语音尽量不断）").into()));
                         self.pending_resume = Some(r.clone());
                         self.egui_ctx.request_repaint();
                         break;
@@ -2822,7 +2826,7 @@ impl App {
                             self.voice.clone(),
                             self.mixer.clone(),
                         ) {
-                            s.chat.push(ChatLine::System(format!("语音通道建立失败：{e}")));
+                            s.chat.push(ChatLine::System(tr!("语音通道建立失败：{e}", "e" => e)));
                         }
                         if let Some(l) = self.voice.current_link() {
                             l.set_budget(self.cfg.p2p_budget_mbps * 1_000_000);
@@ -2834,7 +2838,7 @@ impl App {
                             deafened: self.settings.deafened.load(Ordering::Relaxed),
                         });
                     }
-                    ServerMsg::Error { message } => return fail(message),
+                    ServerMsg::Error { message } => return fail(voc_i18n::tr_dyn(&message)),
                     ServerMsg::State { channels, users } => {
                         s.channels = channels;
                         s.users = users;
@@ -2945,7 +2949,7 @@ impl App {
                             e.set_channel_others(others); // 成员变化 → 换语音密钥
                         }
                     }
-                    ServerMsg::System { text } => s.chat.push(ChatLine::System(text)),
+                    ServerMsg::System { text } => s.chat.push(ChatLine::System(voc_i18n::tr_dyn(&text))),
                     ServerMsg::Pong => {}
                     ServerMsg::Watchers { ids, low, direct, server, cursor } => {
                         if let Some(l) = self.voice.current_link() {
@@ -2988,10 +2992,10 @@ impl App {
                     }
                     ServerMsg::Resumed { user_id } => {
                         crate::applog::log(format!("断线恢复成功（#{user_id}），语音没有重新建立"));
-                        s.chat.push(ChatLine::System("已恢复连接".into()));
+                        s.chat.push(ChatLine::System(tr("已恢复连接").into()));
                     }
                     ServerMsg::Restarting { text } => {
-                        let text = if text.is_empty() { "服务器正在重启，几秒后会自动重新连上".to_string() } else { text };
+                        let text = if text.is_empty() { tr("服务器正在重启，几秒后会自动重新连上").to_string() } else { voc_i18n::tr_dyn(&text) };
                         crate::applog::log(format!("服务器通知：{text}"));
                         s.chat.push(ChatLine::System(text.clone()));
                         s.restarting = Some((text, std::time::Instant::now()));
@@ -3025,7 +3029,7 @@ impl App {
                                 let my_name = s.me().map(|u| u.name.clone()).unwrap_or_default();
                                 // 私聊、或频道里有人 @我：VOC 不在前台时提醒
                                 if c.dm || mentions(&c.text, &my_name) {
-                                    let title = if c.dm { format!("{from} 发来私聊") } else { format!("{from} 在频道里 @了你") };
+                                    let title = if c.dm { tr!("{from} 发来私聊", "from" => from) } else { tr!("{from} 在频道里 @了你", "from" => from) };
                                     self.pending_notes.push((title, c.text.clone()));
                                 }
                                 self.unread_new += 1;
@@ -3077,7 +3081,7 @@ impl App {
                                 match self.files.on_offer(from, id, &name, size, &sha256) {
                                     Ok((shared, name)) => {
                                         self.unread_new += 1;
-                                        self.pending_notes.push((format!("{peer} 想发文件给你"), format!("{name}（{}）", crate::filexfer::fmt_size(size))));
+                                        self.pending_notes.push((tr!("{peer} 想发文件给你", "peer" => peer), tr!("{name}（{0}）", "name" => name, "0" => crate::filexfer::fmt_size(size))));
                                         crate::applog::log(format!("文件：#{from} 想发 #{id:x}（{}）", crate::filexfer::fmt_size(size)));
                                         s.push_dm(&peer, ChatLine::File(Box::new(FileLine { from: peer.clone(), ts, mine: false, key: (from, id), name: name.clone(), size, shared })));
                                         // 测试：VOC_TEST_RECV_DIR=目录 自动接收到这个目录
@@ -3085,7 +3089,7 @@ impl App {
                                             self.files.accept_to((from, id), std::path::Path::new(&dir).join(&name));
                                         }
                                     }
-                                    Err(e) => s.push_dm(&peer, ChatLine::System(format!("{peer} 想发文件「{}」：{e}", voc_proto::xfer::safe_name(&name)))),
+                                    Err(e) => s.push_dm(&peer, ChatLine::System(tr!("{peer} 想发文件「{0}」：{e}", "peer" => peer, "0" => voc_proto::xfer::safe_name(&name), "e" => e))),
                                 }
                             }
                             Some(crate::e2e::BlobIn::File { from, ctl }) => self.files.on_ctl(from, ctl),
@@ -3098,7 +3102,7 @@ impl App {
                                 if let Some(lines) = lines {
                                     match ctl {
                                         voc_proto::e2e::MsgCtl::Recall { id, .. } => {
-                                            if recall_line(lines, (from, id), &format!("{peer} 撤回了一条消息")) {
+                                            if recall_line(lines, (from, id), &tr!("{peer} 撤回了一条消息", "peer" => peer)) {
                                                 crate::applog::log(format!("聊天：#{from} 撤回了一条消息"));
                                             }
                                         }
@@ -3170,7 +3174,7 @@ impl App {
         self.cfg.name = "小明".into();
         self.code_input = code;
         if kind == "login" {
-            self.screen = Screen::Login { error: Some("服务器没有响应：授权码错误或已失效、地址不对，或本机时间偏差超过 10 分钟".into()) };
+            self.screen = Screen::Login { error: Some(voc_i18n::tr(crate::net::NO_ANSWER).into()) };
             return;
         }
         let now = voc_proto::now_millis();
@@ -3215,7 +3219,7 @@ impl App {
                 u(8, "路人甲", None, false, false, None),
             ],
             chat: vec![
-                ChatLine::System("小明 进入了语音频道「开黑一号」".into()),
+                ChatLine::System(voc_i18n::tr_dyn("小明 进入了语音频道「开黑一号」")),
                 ChatLine::User {
                     from: "阿豪".into(),
                     text: "@小明 今晚八点三角洲，来不来".into(),
@@ -3240,9 +3244,9 @@ impl App {
                         readers: vec![2, 3, 4, 5, 10, 11],
                     },
                 },
-                ChatLine::System("阿豪 开始了屏幕共享".into()),
+                ChatLine::System(voc_i18n::tr_dyn("阿豪 开始了屏幕共享")),
                 ChatLine::User { from: "阿杰".into(), text: "我这边网络有点卡，先闭麦听你们说".into(), ts: now - 120_000, mine: false, id: Some((3, 1)), reactions: Vec::new(), ext: Default::default() },
-                ChatLine::System("阿杰 撤回了一条消息".into()),
+                ChatLine::System(voc_i18n::tr!("{peer} 撤回了一条消息", "peer" => "阿杰")),
                 ChatLine::User {
                     from: "Mia".into(),
                     text: "1080p60 好清楚 👍 配装表在这：https://example.com/loadout?id=42，大家看看".into(),
@@ -3501,9 +3505,9 @@ fn os_version() -> String {
 /// 按键说话键的显示名
 pub fn vk_name(vk: u32) -> String {
     match vk {
-        0x04 => return "鼠标中键".into(),
-        0x05 => return "鼠标侧键 1".into(),
-        0x06 => return "鼠标侧键 2".into(),
+        0x04 => return tr("鼠标中键").into(),
+        0x05 => return tr("鼠标侧键 1").into(),
+        0x06 => return tr("鼠标侧键 2").into(),
         _ => {}
     }
     #[cfg(windows)]
@@ -3516,7 +3520,7 @@ pub fn vk_name(vk: u32) -> String {
             return String::from_utf16_lossy(&buf[..n as usize]);
         }
     }
-    format!("按键 {vk:#04x}")
+    tr!("按键 {vk}", "vk" => format!("{:#04x}", vk))
 }
 
 /// 隐藏昵称时告诉服务器的占位名（第 60-6 项）：按本机身份算，每次一样；6 位十六进制，几个人撞名（服务器会拒绝登录）的机会很小

@@ -1,5 +1,6 @@
 //! 系统托盘：关窗口后缩到托盘继续语音。左键点图标打开窗口，右键菜单可闭麦 / 静音 / 退出。
 
+use voc_i18n::tr;
 use eframe::egui;
 use std::sync::mpsc::{self, Receiver};
 use std::sync::Mutex;
@@ -50,10 +51,10 @@ fn with_dot(rgba: &[u8], w: u32, h: u32) -> Vec<u8> {
 impl Tray {
     /// 创建托盘图标（必须在主线程，也就是窗口所在的线程上调用）
     pub fn new(ctx: &egui::Context, icon_rgba: Vec<u8>, w: u32, h: u32) -> Option<Self> {
-        let show = MenuItem::new("打开 VOC", true, None);
-        let mute = CheckMenuItem::new("闭麦", true, false, None);
-        let deaf = CheckMenuItem::new("静音（不听也不说）", true, false, None);
-        let quit = MenuItem::new("退出 VOC", true, None);
+        let show = MenuItem::new(tr("打开 VOC"), true, None);
+        let mute = CheckMenuItem::new(tr("闭麦"), true, false, None);
+        let deaf = CheckMenuItem::new(tr("静音（不听也不说）"), true, false, None);
+        let quit = MenuItem::new(tr("退出 VOC"), true, None);
         let menu = Menu::new();
         menu.append_items(&[&show, &PredefinedMenuItem::separator(), &mute, &deaf, &PredefinedMenuItem::separator(), &quit]).ok()?;
 

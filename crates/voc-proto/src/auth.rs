@@ -7,6 +7,7 @@
 //! 字符集为 Crockford Base32（不含 I L O U，输入时自动纠正 O→0、I/L→1，忽略大小写、空格和横线）。
 //! 服务器只保存 PSK = SHA-256(域分隔 || ID || 秘密)，不保存授权码明文。
 
+use voc_i18n::tr;
 use sha2::{Digest, Sha256};
 
 const ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
@@ -73,10 +74,10 @@ impl AuthCode {
         }
         let mut chars = Vec::with_capacity(ID_LEN + SECRET_LEN);
         for c in cleaned.chars() {
-            chars.push(normalize_char(c).ok_or_else(|| format!("授权码包含无效字符「{c}」"))?);
+            chars.push(normalize_char(c).ok_or_else(|| tr!("授权码包含无效字符「{c}」", "c" => c))?);
         }
         if chars.len() != ID_LEN + SECRET_LEN {
-            return Err("授权码长度不对，请完整复制服务器给你的授权码".into());
+            return Err(tr("授权码长度不对，请完整复制服务器给你的授权码").into());
         }
         let id: String = chars[..ID_LEN].iter().collect();
         let secret: String = chars[ID_LEN..].iter().collect();

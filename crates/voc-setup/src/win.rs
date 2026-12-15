@@ -1,5 +1,6 @@
 //! Windows 部分：证书库、提权、MSIX 部署、启动应用。
 
+use voc_i18n::tr;
 use std::path::Path;
 use windows::core::{w, HSTRING, PCWSTR};
 use windows::Foundation::Uri;
@@ -36,11 +37,11 @@ fn open_store(readonly: bool) -> windows::core::Result<HCERTSTORE> {
 /// VOC 证书是否已在本机「受信任的人」里
 pub fn cert_trusted(cer: &[u8]) -> Result<bool, String> {
     unsafe {
-        let store = open_store(true).map_err(|e| format!("打开证书库失败：{}", e.message()))?;
+        let store = open_store(true).map_err(|e| tr!("打开证书库失败：{0}", "0" => e.message()))?;
         let ctx = CertCreateCertificateContext(ENC, cer);
         if ctx.is_null() {
             let _ = CertCloseStore(Some(store), 0);
-            return Err("内置证书格式不对".into());
+            return Err(tr("内置证书格式不对").into());
         }
         let found = CertFindCertificateInStore(store, ENC, 0, CERT_FIND_EXISTING, Some(ctx as *const _), None);
         let ok = !found.is_null();
@@ -79,20 +80,20 @@ pub fn trust_cert_elevated() -> Result<(), String> {
     unsafe {
         if let Err(e) = ShellExecuteExW(&mut info) {
             return Err(if e.code() == ERROR_CANCELLED.to_hresult() {
-                "你取消了管理员授权。第一次安装需要允许一次，用来信任 VOC 的签名证书。".into()
+                tr("你取消了管理员授权。第一次安装需要允许一次，用来信任 VOC 的签名证书。").into()
             } else {
-                format!("请求管理员权限失败：{}", e.message())
+                tr!("请求管理员权限失败：{0}", "0" => e.message())
             });
         }
         if info.hProcess.is_invalid() {
-            return Err("请求管理员权限失败".into());
+            return Err(tr("请求管理员权限失败").into());
         }
         WaitForSingleObject(info.hProcess, INFINITE);
         let mut code = 1u32;
         let _ = GetExitCodeProcess(info.hProcess, &mut code);
         let _ = CloseHandle(info.hProcess);
         if code != 0 {
-            return Err("导入证书失败".into());
+            return Err(tr("导入证书失败").into());
         }
     }
     Ok(())
@@ -126,10 +127,10 @@ pub fn add_package(path: &Path, progress: impl Fn(u32) + Send + 'static) -> Resu
     run().map_err(|e| {
         let msg = e.message().trim().to_string();
         match e.code().0 as u32 {
-            0x800B0109 | 0x800B010A => format!("签名证书不受信任（{msg}）"),
-            0x80073D02 => "VOC 正在运行且无法关闭，请先退出 VOC 再重试。".into(),
-            0x80073CFB => format!("已经装了同版本但内容不同的 VOC，请先在开始菜单卸载 VOC 再安装。（{msg}）"),
-            _ => format!("{msg}（错误码 0x{:08X}）", e.code().0 as u32),
+            0x800B0109 | 0x800B010A => tr!("签名证书不受信任（{msg}）", "msg" => msg),
+            0x80073D02 => tr("VOC 正在运行且无法关闭，请先退出 VOC 再重试。").into(),
+            0x80073CFB => tr!("已经装了同版本但内容不同的 VOC，请先在开始菜单卸载 VOC 再安装。（{msg}）", "msg" => msg),
+            _ => tr!("{msg}（错误码 0x{0}）", "msg" => msg, "0" => format!("{:08X}", e.code().0 as u32)),
         }
     })
 }
@@ -165,7 +166,7 @@ pub fn create_desktop_shortcut() -> Result<(), String> {
     use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CoTaskMemFree, IPersistFile, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED};
     use windows::Win32::UI::Shell::Common::ITEMIDLIST;
     use windows::Win32::UI::Shell::{IShellLinkW, SHGetKnownFolderPath, SHParseDisplayName, ShellLink, FOLDERID_Desktop, KNOWN_FOLDER_FLAG};
-    let fam = package_family().ok_or("找不到已安装的 VOC")?;
+    let fam = package_family().ok_or(tr("找不到已安装的 VOC"))?;
     let err = |e: windows::core::Error| e.message().to_string();
     unsafe {
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);

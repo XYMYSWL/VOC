@@ -7,6 +7,7 @@
 //! 镜像只负责传文件，文件对不上 SHA-256 就丢掉——所以没有 SHA-256 的版本不走镜像。
 //! 官方接口连不上时才经镜像问版本号，这时只提示有新版本、给下载链接，不一键安装（版本信息本身没法核对）。
 
+use voc_i18n::tr;
 use std::io::{Read, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -136,7 +137,7 @@ impl Updater {
                 ctx.request_repaint();
             };
             // 一个地址不行（连不上、下载中断、校验不对）换下一个
-            let mut r = Err("没有可用的下载地址".to_string());
+            let mut r = Err(tr("没有可用的下载地址").to_string());
             for url in &urls {
                 r = download_and_run(url, &asset, &version, &progress);
                 if r.is_ok() {
@@ -193,12 +194,12 @@ fn fetch_latest(accel: bool) -> Result<Release, String> {
             }
         }
     }
-    Err(format!("检查更新失败：{err}"))
+    Err(tr!("检查更新失败：{err}", "err" => err))
 }
 
 fn parse_release(body: &str) -> Result<Release, String> {
     let v: serde_json::Value = serde_json::from_str(body).map_err(|e| e.to_string())?;
-    let tag = v["tag_name"].as_str().ok_or("没有找到版本号")?.to_string();
+    let tag = v["tag_name"].as_str().ok_or(tr("没有找到版本号"))?.to_string();
     let page = v["html_url"].as_str().map(String::from).unwrap_or_else(Updater::releases_page);
     let setup = v["assets"].as_array().and_then(|a| {
         a.iter().find(|x| x["name"].as_str() == Some(SETUP_ASSET)).and_then(|x| {
@@ -223,21 +224,21 @@ fn download_and_run(url: &str, asset: &SetupAsset, version: &str, progress: &imp
         .get(url)
         .header("User-Agent", "VOC-update-check")
         .call()
-        .map_err(|e| format!("下载失败：{e}"))?;
+        .map_err(|e| tr!("下载失败：{e}", "e" => e))?;
     let total = resp.body().content_length().unwrap_or(asset.size).max(1);
     let mut reader = resp.body_mut().with_config().limit(512 << 20).reader();
 
     let path = std::env::temp_dir().join(format!("VOC-Setup-{version}.exe"));
-    let mut file = std::fs::File::create(&path).map_err(|e| format!("无法写入临时文件：{e}"))?;
+    let mut file = std::fs::File::create(&path).map_err(|e| tr!("无法写入临时文件：{e}", "e" => e))?;
     let mut hasher = Sha256::new();
     let (mut buf, mut done, mut last) = (vec![0u8; 64 * 1024], 0u64, 0u8);
     loop {
-        let n = reader.read(&mut buf).map_err(|e| format!("下载中断：{e}"))?;
+        let n = reader.read(&mut buf).map_err(|e| tr!("下载中断：{e}", "e" => e))?;
         if n == 0 {
             break;
         }
         hasher.update(&buf[..n]);
-        file.write_all(&buf[..n]).map_err(|e| format!("无法写入临时文件：{e}"))?;
+        file.write_all(&buf[..n]).map_err(|e| tr!("无法写入临时文件：{e}", "e" => e))?;
         done += n as u64;
         let p = (done * 100 / total).min(100) as u8;
         if p != last {
@@ -250,10 +251,10 @@ fn download_and_run(url: &str, asset: &SetupAsset, version: &str, progress: &imp
     if let Some(want) = &asset.sha256 {
         if &got != want {
             let _ = std::fs::remove_file(&path);
-            return Err("下载的安装程序校验失败（SHA-256 不一致），已删除。请稍后重试或到 GitHub 手动下载。".into());
+            return Err(tr("下载的安装程序校验失败（SHA-256 不一致），已删除。请稍后重试或到 GitHub 手动下载。").into());
         }
     }
-    std::process::Command::new(&path).arg("--update").spawn().map_err(|e| format!("无法启动安装程序：{e}"))?;
+    std::process::Command::new(&path).arg("--update").arg(format!("--lang={}", voc_i18n::current().code())).spawn().map_err(|e| tr!("无法启动安装程序：{e}", "e" => e))?;
     Ok(())
 }
 

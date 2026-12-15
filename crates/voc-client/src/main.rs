@@ -38,7 +38,18 @@ use eframe::egui;
 use std::sync::Arc;
 
 /// egui 自带字体不含中文，这里从系统字体里加载一个作为后备。
+/// 日本語界面（第 94 项）先用日文字体（汉字是日文字形），再用中文字体补简体字（别人的昵称、聊天）。
+/// 换语言时再调一次。
 pub fn setup_fonts(ctx: &egui::Context) {
+    // 日文字体 + 往下挪多少（字号的比例）：Yu Gothic / Meiryo 的行距参数和微软雅黑差很多，
+    // egui 按各自的参数摆字，不挪的话假名、日文汉字会比旁边的中文 / 英文高一截（0.5 ×（雅黑 − 该字体）的 (ascent+descent−lineGap)/em）
+    let japanese = [
+        ("C:\\Windows\\Fonts\\YuGothM.ttc", 0.319),
+        ("C:\\Windows\\Fonts\\meiryo.ttc", 0.088),
+        ("C:\\Windows\\Fonts\\msgothic.ttc", 0.039),
+        ("/System/Library/Fonts/ヒラギノ角ゴシック W3.ttc", 0.0),
+        ("/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc", 0.0),
+    ];
     let candidates = [
         "C:\\Windows\\Fonts\\msyh.ttc",
         "C:\\Windows\\Fonts\\msyh.ttf",
@@ -50,14 +61,25 @@ pub fn setup_fonts(ctx: &egui::Context) {
         "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
         "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc",
     ];
-    let Some(bytes) = candidates.iter().find_map(|p| std::fs::read(p).ok()) else {
-        eprintln!("未找到中文字体，中文可能显示为方块");
-        return;
-    };
     let mut fonts = egui::FontDefinitions::default();
-    fonts.font_data.insert("cjk".into(), Arc::new(egui::FontData::from_owned(bytes)));
+    let mut names = Vec::new();
+    if voc_i18n::current() == voc_i18n::Lang::Ja {
+        if let Some((bytes, dy)) = japanese.iter().find_map(|(p, dy)| std::fs::read(p).ok().map(|b| (b, *dy))) {
+            let tweak = egui::FontTweak { y_offset_factor: dy, ..Default::default() };
+            fonts.font_data.insert("ja".into(), Arc::new(egui::FontData::from_owned(bytes).tweak(tweak)));
+            names.push("ja");
+        }
+    }
+    match candidates.iter().find_map(|p| std::fs::read(p).ok()) {
+        Some(bytes) => {
+            fonts.font_data.insert("cjk".into(), Arc::new(egui::FontData::from_owned(bytes)));
+            names.push("cjk");
+        }
+        None => eprintln!("未找到中文字体，中文可能显示为方块"),
+    }
     for family in [egui::FontFamily::Proportional, egui::FontFamily::Monospace] {
-        fonts.families.entry(family).or_default().push("cjk".into());
+        let list = fonts.families.entry(family).or_default();
+        list.extend(names.iter().map(|n| n.to_string()));
     }
     ctx.set_fonts(fonts);
 }

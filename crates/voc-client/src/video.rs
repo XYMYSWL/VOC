@@ -6,6 +6,7 @@
 //! 接收：按帧重组 → 端到端解密 → 解码（Media Foundation 软解 / 硬解，或 openh264）→ RGBA → 界面贴图。
 //! 丢包不重传（保证低延迟）：发现缺帧就丢弃到下一个关键帧，并向共享者请求关键帧。
 
+use voc_i18n::{tn, tr};
 use crate::mf::dec::MfDecoder;
 use crate::mf::enc::{self as mfenc, Codec, HwEncoder, HwEncoderInfo};
 use crate::voice::VoiceState;
@@ -63,11 +64,16 @@ pub struct ShareConfig {
 }
 
 /// 共享说明里的「仅 AV1」标记：观看者靠它知道共享者强制了 AV1（不用改协议，旧服务器照样转发）
-pub const AV1_ONLY_TAG: &str = "仅 AV1";
+pub const AV1_ONLY_TAG: &str = tn!("仅 AV1");
 
 /// 共享者强制了 AV1（看共享说明里的标记）
 pub fn av1_only(desc: &str) -> bool {
-    desc.contains(AV1_ONLY_TAG)
+    desc.contains(AV1_ONLY_TAG) || desc.contains(tr(AV1_ONLY_TAG))
+}
+
+/// 共享说明（协议里是中文，0.6.x 都一样）换成当前语言显示
+pub fn localize_desc(desc: &str) -> String {
+    desc.replace(" · 窗口", tr(" · 窗口")).replace(AV1_ONLY_TAG, tr(AV1_ONLY_TAG))
 }
 
 /// 显示器的刷新率（Hz；拿不到时 60）。index = 共享窗口里的显示器序号
@@ -187,7 +193,7 @@ pub fn res_for_scale(full: u32, scale: f32) -> u32 {
 }
 
 /// 画质档位：(名字, 码率倍数)。1080P 60 帧约 5.5 / 12 / 25 Mbps
-pub const QUALITIES: [(&str, f32); 3] = [("标准", 1.0), ("高", 2.2), ("极高", 4.5)];
+pub const QUALITIES: [(&str, f32); 3] = [(tn!("标准"), 1.0), (tn!("高"), 2.2), (tn!("极高"), 4.5)];
 
 impl ShareConfig {
     /// 低带宽模式下的实际设置：最高 480P 30 帧
@@ -294,7 +300,7 @@ pub fn local_decoders() -> &'static [Codec] {
 
 /// 编码器选项：(配置值, 显示名)
 pub fn encoder_choices() -> Vec<(String, String)> {
-    let mut v = vec![("auto".to_string(), "自动（推荐：挑最好的显卡编码器）".to_string())];
+    let mut v = vec![("auto".to_string(), tr("自动（推荐：挑最好的显卡编码器）").to_string())];
     let mut vendors: Vec<(u32, String, Vec<&'static str>)> = Vec::new();
     for e in hw_encoders() {
         match vendors.iter_mut().find(|x| x.0 == e.vendor) {
@@ -307,9 +313,9 @@ pub fn encoder_choices() -> Vec<(String, String)> {
         }
     }
     for (vendor, gpu, codecs) in vendors {
-        v.push((format!("vendor:{vendor:x}"), format!("{gpu}（{}）", codecs.join(" / "))));
+        v.push((format!("vendor:{vendor:x}"), tr!("{gpu}（{0}）", "gpu" => gpu, "0" => codecs.join(" / "))));
     }
-    v.push(("software".into(), "CPU 软件编码（OpenH264，仅 H.264）".into()));
+    v.push(("software".into(), tr("CPU 软件编码（OpenH264，仅 H.264）").into()));
     v
 }
 
@@ -358,7 +364,7 @@ pub fn monitor_names() -> Vec<String> {
                         _ => String::new(),
                     };
                     let name = m.device_string().or_else(|_| m.name()).unwrap_or_default();
-                    format!("显示器 {}  {size}  {name}", i + 1)
+                    tr!("显示器 {0}  {size}  {name}", "0" => i + 1, "size" => size, "name" => name)
                 })
                 .collect()
         })
@@ -579,32 +585,32 @@ impl VideoEncoder {
         force_key: bool,
         keep: bool,
     ) -> Result<Vec<EncodedFrame>, String> {
-        let (codec, Some(info)) = plan else { return Err("没有硬件编码器".into()) };
+        let (codec, Some(info)) = plan else { return Err(tr("没有硬件编码器").into()) };
         let (dw, dh) = self.target_size(f.width as usize, f.height as usize);
         if !self.gpu.as_ref().is_some_and(|g| g.luid() == f.luid) {
-            self.gpu = Some(crate::mf::gpu::Converter::new(f.luid).map_err(|e| format!("显卡设备创建失败：{e}"))?);
+            self.gpu = Some(crate::mf::gpu::Converter::new(f.luid).map_err(|e| tr!("显卡设备创建失败：{e}", "e" => e))?);
             self.cur = None;
         }
-        let name = format!("{} · 显卡直通", info.name);
+        let name = tr!("{0} · 显卡直通", "0" => info.name);
         let fresh = !matches!(&self.cur, Some((w, h, c, n, _)) if *w == dw && *h == dh && c == codec && *n == name);
         if fresh {
             mfenc::mf_init().map_err(|e| e.to_string())?;
             let g = self.gpu.as_ref().unwrap();
             let bitrate = (self.cfg.bitrate_for(*codec) as f32 * self.rate_scale) as u32;
             let enc = HwEncoder::new_on_device(info, dw as u32, dh as u32, self.cfg.fps, bitrate, g.mgr.clone(), g.dev.clone())
-                .map_err(|e| format!("{} 初始化失败：{e}", info.name))?;
+                .map_err(|e| tr!("{0} 初始化失败：{e}", "0" => info.name, "e" => e))?;
             self.cur = Some((dw, dh, *codec, name, Backend::Hw(enc)));
             self.ltr_epoch += 1;
             self.ltr_inflight.clear();
         }
-        let tex = self.gpu.as_mut().unwrap().convert(f, dw as u32, dh as u32, self.cfg.fps, keep).map_err(|e| format!("显卡缩放失败：{e}"))?;
-        let Some((_, _, codec, _, Backend::Hw(enc))) = self.cur.as_mut() else { return Err("编码器状态不对".into()) };
+        let tex = self.gpu.as_mut().unwrap().convert(f, dw as u32, dh as u32, self.cfg.fps, keep).map_err(|e| tr!("显卡缩放失败：{e}", "e" => e))?;
+        let Some((_, _, codec, _, Backend::Hw(enc))) = self.cur.as_mut() else { return Err(tr("编码器状态不对").into()) };
         if force_key || fresh {
             enc.force_keyframe();
         }
         let codec = *codec;
         Self::apply_ltr(&mut self.ltr_next, &mut self.ltr_inflight, enc);
-        let pkts = enc.encode_texture(&tex).map_err(|e| format!("{} 编码失败：{e}", enc.name))?;
+        let pkts = enc.encode_texture(&tex).map_err(|e| tr!("{0} 编码失败：{e}", "0" => enc.name, "e" => e))?;
         Ok(Self::tag_outputs(&mut self.ltr_inflight, pkts, dw, dh, codec))
     }
 
@@ -656,7 +662,7 @@ impl VideoEncoder {
     ) -> Result<Vec<EncodedFrame>, String> {
         let (dw, dh) = self.target_size(sw, sh);
         let (codec, hw) = plan;
-        let name = hw.as_ref().map(|h| h.name.clone()).unwrap_or_else(|| "OpenH264（CPU）".into());
+        let name = hw.as_ref().map(|h| h.name.clone()).unwrap_or_else(|| tr("OpenH264（CPU）").into());
         let fresh = !matches!(&self.cur, Some((w, h, c, n, _)) if *w == dw && *h == dh && c == codec && *n == name);
         if fresh {
             // 尺寸 / 格式 / 编码器变了就重建
@@ -665,7 +671,7 @@ impl VideoEncoder {
                     mfenc::mf_init().map_err(|e| e.to_string())?;
                     Backend::Hw(
                         HwEncoder::new(info, dw as u32, dh as u32, self.cfg.fps, (self.cfg.bitrate_for(*codec) as f32 * self.rate_scale) as u32)
-                            .map_err(|e| format!("{} 初始化失败：{e}", info.name))?,
+                            .map_err(|e| tr!("{0} 初始化失败：{e}", "0" => info.name, "e" => e))?,
                     )
                 }
                 None => Backend::Soft(Self::make_soft(&self.cfg)?),
@@ -706,7 +712,7 @@ impl VideoEncoder {
                 }
                 i420_to_nv12(&self.yuv, dw, dh, &mut self.nv12);
                 Self::apply_ltr(&mut self.ltr_next, &mut self.ltr_inflight, enc);
-                let pkts = enc.encode(&self.nv12).map_err(|e| format!("{} 编码失败：{e}", enc.name))?;
+                let pkts = enc.encode(&self.nv12).map_err(|e| tr!("{0} 编码失败：{e}", "0" => enc.name, "e" => e))?;
                 Ok(Self::tag_outputs(&mut self.ltr_inflight, pkts, dw, dh, codec))
             }
         }
@@ -737,13 +743,13 @@ pub fn capture_limits() -> Vec<&'static str> {
     let (cursor, border, min_iv) = capture_support();
     let mut v = Vec::new();
     if !border {
-        v.push("共享时屏幕边上会有一圈黄框（只有你看得到，不会进画面）");
+        v.push(tr("共享时屏幕边上会有一圈黄框（只有你看得到，不会进画面）"));
     }
     if !min_iv {
-        v.push("系统会多给一些画面，帧率由 VOC 自己控制（多占一点点 CPU）");
+        v.push(tr("系统会多给一些画面，帧率由 VOC 自己控制（多占一点点 CPU）"));
     }
     if !cursor {
-        v.push("鼠标总会画进画面里");
+        v.push(tr("鼠标总会画进画面里"));
     }
     v
 }
@@ -1016,14 +1022,14 @@ impl CaptureCfg {
         if let Some(h) = self.window {
             let w = windows_capture::window::Window::from_raw_hwnd(h as *mut core::ffi::c_void);
             if !w.is_valid() {
-                return Err("要共享的窗口已经关了或者看不见".into());
+                return Err(tr("要共享的窗口已经关了或者看不见").into());
             }
             let settings = Settings::new(w, cursor, border, SecondaryWindowSettings::Default, min_iv, dirty, ColorFormat::Bgra8, flags);
             return CapHandler::start_free_threaded(settings).map_err(|e| e.to_string());
         }
         let monitor = windows_capture::monitor::Monitor::from_index(self.monitor_index + 1)
             .or_else(|_| windows_capture::monitor::Monitor::primary())
-            .map_err(|e| format!("找不到显示器：{e}"))?;
+            .map_err(|e| tr!("找不到显示器：{e}", "e" => e))?;
         let settings = Settings::new(
             monitor,
             cursor,
@@ -1251,10 +1257,10 @@ impl Sharer {
     pub fn start(cfg: ShareConfig, state: Arc<VoiceState>) -> Result<Self, String> {
         let monitor = windows_capture::monitor::Monitor::from_index(cfg.monitor + 1)
             .or_else(|_| windows_capture::monitor::Monitor::primary())
-            .map_err(|e| format!("找不到显示器：{e}"))?;
+            .map_err(|e| tr!("找不到显示器：{e}", "e" => e))?;
         if let Some(w) = &cfg.window {
             if window_state(w.hwnd) == 2 {
-                return Err(format!("要共享的窗口「{}」已经关了", w.title));
+                return Err(tr!("要共享的窗口「{0}」已经关了", "0" => w.title));
             }
         }
         let stop = Arc::new(AtomicBool::new(false));
@@ -1275,7 +1281,7 @@ impl Sharer {
             flags: CapFlags { tx, skip_static: cfg.skip_static, force_key: force_key.clone(), gpu: gpu.clone(), stats: stats.clone(), stop: stop.clone(), interval },
         };
         // 一开始把鼠标画进画面；观看者全都会自己画鼠标时换成不带鼠标的截屏、单独发鼠标位置
-        let (ctl, skip_ok) = cap.start(true).map_err(|e| format!("屏幕采集启动失败：{e}"))?;
+        let (ctl, skip_ok) = cap.start(true).map_err(|e| tr!("屏幕采集启动失败：{e}", "e" => e))?;
         let cursor_in_video = Arc::new(AtomicBool::new(true));
         let want_cursor_in_video = Arc::new(AtomicBool::new(true));
         {
@@ -1600,12 +1606,12 @@ fn encode_loop(
                 }
                 match err {
                     None => {
-                        *stats.pipeline.lock().unwrap() = "显卡直通".into();
+                        *stats.pipeline.lock().unwrap() = tr("显卡直通").into();
                         Ok(out)
                     }
                     Some(e) => {
                         // 显卡直通不行：这次共享改用 CPU 转换（硬件编码照用）
-                        *stats.error.lock().unwrap() = Some(format!("显卡直通不可用（{e}），已改用 CPU 转换"));
+                        *stats.error.lock().unwrap() = Some(tr!("显卡直通不可用（{e}），已改用 CPU 转换", "e" => e));
                         crate::applog::log(format!("屏幕共享：显卡直通不可用（{e}），改用 CPU 转换"));
                         gpu_broken = true;
                         gpu_flag.store(false, Ordering::Relaxed);
@@ -1616,7 +1622,7 @@ fn encode_loop(
                 }
             }
             CapFrame::Cpu(raw) => {
-                *stats.pipeline.lock().unwrap() = "CPU 转换".into();
+                *stats.pipeline.lock().unwrap() = tr("CPU 转换").into();
                 let mut out = Vec::new();
                 let mut err = None;
                 if want_main {
@@ -1643,9 +1649,9 @@ fn encode_loop(
             Ok(f) => f,
             Err(e) => {
                 *stats.error.lock().unwrap() = Some(if force_av1 {
-                    format!("{e}，已改用 CPU 编码（H.264：CPU 编不了 AV1，「强制 AV1」暂时失效）")
+                    tr!("{e}，已改用 CPU 编码（H.264：CPU 编不了 AV1，「强制 AV1」暂时失效）", "e" => e)
                 } else {
-                    format!("{e}，已改用 CPU 编码")
+                    tr!("{e}，已改用 CPU 编码", "e" => e)
                 });
                 crate::applog::log(format!("屏幕共享：{e}，改用 CPU 编码"));
                 hw_broken = true;
@@ -1657,12 +1663,12 @@ fn encode_loop(
             sec_skip += 1;
         }
         let desc = match (want_main, want_low) {
-            (true, true) => enc.describe().map(|d| format!("{d} + 360P 低画质层")),
-            (false, true) => low_enc.describe().map(|d| format!("{d}（只有低画质层有人看）")),
+            (true, true) => enc.describe().map(|d| tr!("{d} + 360P 低画质层", "d" => d)),
+            (false, true) => low_enc.describe().map(|d| tr!("{d}（只有低画质层有人看）", "d" => d)),
             _ => enc.describe(),
         };
         if let Some(d) = desc {
-            *stats.encoder.lock().unwrap() = if enc.intra_refresh() { format!("{d} · 逐行刷新") } else { d };
+            *stats.encoder.lock().unwrap() = if enc.intra_refresh() { tr!("{d} · 逐行刷新", "d" => d) } else { d };
         }
         let Some(e2e) = state.e2e.lock().unwrap().clone() else { continue };
         for (low, ef) in frames {
@@ -2369,9 +2375,9 @@ fn decode_loop(rx: Receiver<(u8, Vec<u8>, Option<u32>)>, view: Arc<View>, ctx: O
             if !matches!(&dec, Some((c, h, dims, _)) if *c == codec && *h == hw && *dims == (w0, h0)) {
                 dec = make_decoder(codec, hw, w0, h0).map(|d| (codec, hw, (w0, h0), d));
                 *view.decoder.lock().unwrap() = match &dec {
-                    Some((c, _, _, Dec::Mf(m))) => format!("{} {}", c.label(), if m.hardware { "硬解" } else { "软解" }),
-                    Some((c, _, _, Dec::Open(_))) => format!("{} 软解（OpenH264）", c.label()),
-                    None => format!("本机无法解码 {}", codec.label()),
+                    Some((c, _, _, Dec::Mf(m))) => format!("{} {}", c.label(), if m.hardware { tr("硬解") } else { tr("软解") }),
+                    Some((c, _, _, Dec::Open(_))) => tr!("{0} 软解（OpenH264）", "0" => c.label()),
+                    None => tr!("本机无法解码 {0}", "0" => codec.label()),
                 };
                 view.decode_failed.store(true, Ordering::Relaxed); // 新解码器要从关键帧开始
             }

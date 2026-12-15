@@ -4,6 +4,7 @@
 //! 共享方式：`Arc<Mutex<E2e>>`。界面线程处理信令并取走待发消息（[`E2e::take_outgoing`]），
 //! 编码线程加密语音帧，接收线程解密语音帧。
 
+use voc_i18n::tr;
 use std::collections::HashMap;
 use voc_proto::e2e::{self, b64, unb64, Identity, ReceiverKeyring, SenderKey};
 use voc_proto::p2p::{self, LocalKem, PairKeys};
@@ -235,10 +236,10 @@ impl E2e {
             return Ok(Trust::Known);
         }
         let (Some(idk), Some(ek), Some(sig)) = (unb64(&e.idk), unb64(&e.ek), unb64(&e.sig)) else {
-            return Err(format!("{} 的加密身份格式错误", e.name));
+            return Err(tr!("{0} 的加密身份格式错误", "0" => e.name));
         };
         if !e2e::verify_ek(&idk, &e.name, &ek, &sig) {
-            return Err(format!("{} 的加密身份签名无效（可能被篡改），已忽略", e.name));
+            return Err(tr!("{0} 的加密身份签名无效（可能被篡改），已忽略", "0" => e.name));
         }
         let fp = e2e::fingerprint(&idk);
         let key = self.pin_key(e.id, &e.name);

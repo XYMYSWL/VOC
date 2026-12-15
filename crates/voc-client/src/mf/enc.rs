@@ -1,6 +1,7 @@
 //! Media Foundation 硬件视频编码（NVENC / AMF / QSV 通过各厂商的 MFT）。
 //! 硬件 MFT 是异步的：按事件驱动——收到 NeedInput 才能喂帧，收到 HaveOutput 才能取码流。
 
+use voc_i18n::tr;
 use std::mem::ManuallyDrop;
 use windows::core::*;
 use windows::Win32::Foundation::{E_FAIL, HMODULE};
@@ -126,7 +127,7 @@ fn friendly_name(a: &IMFActivate) -> String {
             return s;
         }
     }
-    "未知编码器".into()
+    tr("未知编码器").into()
 }
 
 /// 列出所有硬件编码器（按编解码类型，去重同名）

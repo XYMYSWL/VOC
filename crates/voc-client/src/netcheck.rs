@@ -1,6 +1,7 @@
 //! 网络自检：把链路上已有的测量（UDP 通不通、到服务器的延迟和丢包、服务器看到的公网地址、
 //! 路由器端口映射、打洞结果）整理成一张表和几条大白话建议。不额外发包。
 
+use voc_i18n::tr;
 use crate::portmap::PortMapStatus;
 use std::net::{IpAddr, SocketAddr};
 
@@ -68,13 +69,13 @@ pub struct Report {
 /// 诊断信息里的「端口映射」一项：同样的结论，但不带任何 IP 地址
 pub fn portmap_text_without_ip(status: &PortMapStatus, item: &Item) -> String {
     match status {
-        PortMapStatus::Trying => "正在问路由器".into(),
+        PortMapStatus::Trying => tr("正在问路由器").into(),
         // 多层 NAT 的提示本来就不含 IP
         PortMapStatus::Mapped { .. } if item.level == Level::Warn => item.value.clone(),
-        PortMapStatus::Mapped { method, .. } => format!("{method} 已映射"),
-        PortMapStatus::CarrierNat { method, .. } => format!("没用：路由器的外网地址不是公网地址（运营商级 NAT，{method} 查到的）"),
-        PortMapStatus::Unavailable if item.level == Level::Info => "不需要（本机直接有公网地址）".into(),
-        PortMapStatus::Unavailable => "路由器不支持或没开 UPnP / NAT-PMP / PCP".into(),
+        PortMapStatus::Mapped { method, .. } => tr!("{method} 已映射", "method" => method),
+        PortMapStatus::CarrierNat { method, .. } => tr!("没用：路由器的外网地址不是公网地址（运营商级 NAT，{method} 查到的）", "method" => method),
+        PortMapStatus::Unavailable if item.level == Level::Info => tr("不需要（本机直接有公网地址）").into(),
+        PortMapStatus::Unavailable => tr("路由器不支持或没开 UPnP / NAT-PMP / PCP").into(),
     }
 }
 
@@ -89,13 +90,13 @@ pub fn analyze(s: &Snapshot) -> Report {
     // UDP
     let udp_blocked = !s.ever_pong && settled;
     let (lv, v) = if s.udp_ok {
-        (Level::Good, "通".to_string())
+        (Level::Good, tr("通").to_string())
     } else if udp_blocked {
-        (Level::Bad, "不通，已改走 TCP 隧道".into())
+        (Level::Bad, tr("不通，已改走 TCP 隧道").into())
     } else if s.ever_pong {
-        (Level::Warn, "时断时续，已改走 TCP 隧道".into())
+        (Level::Warn, tr("时断时续，已改走 TCP 隧道").into())
     } else {
-        (Level::Pending, "检测中…".into())
+        (Level::Pending, tr("检测中…").into())
     };
     item(lv, "UDP", v);
 
@@ -109,10 +110,10 @@ pub fn analyze(s: &Snapshot) -> Report {
             } else {
                 Level::Bad
             },
-            "到服务器延迟",
+            tr("到服务器延迟"),
             format!("{ms} ms"),
         ),
-        None => item(if udp_blocked { Level::Info } else { Level::Pending }, "到服务器延迟", if udp_blocked { "—".into() } else { "检测中…".into() }),
+        None => item(if udp_blocked { Level::Info } else { Level::Pending }, tr("到服务器延迟"), if udp_blocked { "—".into() } else { tr("检测中…").into() }),
     }
     match s.server_loss {
         Some(p) => item(
@@ -123,10 +124,10 @@ pub fn analyze(s: &Snapshot) -> Report {
             } else {
                 Level::Bad
             },
-            "到服务器丢包",
-            format!("{p}%（最近 30 秒）"),
+            tr("到服务器丢包"),
+            tr!("{p}%（最近 30 秒）", "p" => p),
         ),
-        None => item(if udp_blocked { Level::Info } else { Level::Pending }, "到服务器丢包", if udp_blocked { "—".into() } else { "统计中…".into() }),
+        None => item(if udp_blocked { Level::Info } else { Level::Pending }, tr("到服务器丢包"), if udp_blocked { "—".into() } else { tr("统计中…").into() }),
     }
 
     // 地址
@@ -134,17 +135,17 @@ pub fn analyze(s: &Snapshot) -> Report {
     let has_v6 = s.lan.iter().any(|a| matches!(a.ip(), IpAddr::V6(ip) if (ip.segments()[0] & 0xe000) == 0x2000));
     item(
         Level::Info,
-        "本机地址",
+        tr("本机地址"),
         format!(
             "{}{}",
-            if lan_v4.is_empty() { "无 IPv4".to_string() } else { lan_v4.join("、") },
-            if has_v6 { " · 有公网 IPv6" } else { " · 没有公网 IPv6" }
+            if lan_v4.is_empty() { tr("无 IPv4").to_string() } else { lan_v4.join(tr("、")) },
+            if has_v6 { tr(" · 有公网 IPv6") } else { tr(" · 没有公网 IPv6") }
         ),
     );
     match s.public {
-        Some(p) => item(Level::Info, "公网地址", format!("{}（服务器看到的）", p.ip())),
-        None if settled && s.ever_pong => item(Level::Info, "公网地址", "未知（服务器版本较旧）".into()),
-        None => item(Level::Pending, "公网地址", if udp_blocked { "—".into() } else { "检测中…".into() }),
+        Some(p) => item(Level::Info, tr("公网地址"), tr!("{0}（服务器看到的）", "0" => p.ip())),
+        None if settled && s.ever_pong => item(Level::Info, tr("公网地址"), tr("未知（服务器版本较旧）").into()),
+        None => item(Level::Pending, tr("公网地址"), if udp_blocked { "—".into() } else { tr("检测中…").into() }),
     }
 
     // NAT：公网地址就在本机上 = 没有 NAT；端口没变 = 打洞容易
@@ -152,98 +153,98 @@ pub fn analyze(s: &Snapshot) -> Report {
     let port_changed = s.public.is_some_and(|p| p.port() != s.local_port);
     let symmetric = s.nat.is_some_and(|n| matches!(n.kind, voc_proto::NAT_SYM_PREDICTABLE | voc_proto::NAT_SYM_RANDOM));
     match s.probe {
-        ProbeState::Ok(p) => item(Level::Good, "NAT 探测端口", format!("通（UDP {p}）")),
+        ProbeState::Ok(p) => item(Level::Good, tr("NAT 探测端口"), tr!("通（UDP {p}）", "p" => p)),
         ProbeState::NoReply(p) => item(
             Level::Warn,
-            "NAT 探测端口",
-            format!("不通（UDP {p}）：多半是云服务器的安全组没放行这个 UDP 端口，NAT 类型只能粗略判断"),
+            tr("NAT 探测端口"),
+            tr!("不通（UDP {p}）：多半是云服务器的安全组没放行这个 UDP 端口，NAT 类型只能粗略判断", "p" => p),
         ),
-        ProbeState::Waiting => item(Level::Pending, "NAT 探测端口", "检测中…".into()),
-        ProbeState::NotOffered if s.ever_pong => item(Level::Info, "NAT 探测端口", "服务器没开（或版本较旧）".into()),
+        ProbeState::Waiting => item(Level::Pending, tr("NAT 探测端口"), tr("检测中…").into()),
+        ProbeState::NotOffered if s.ever_pong => item(Level::Info, tr("NAT 探测端口"), tr("服务器没开（或版本较旧）").into()),
         ProbeState::NotOffered => {}
     }
     if let Some(n) = s.nat {
         match n.kind {
-            voc_proto::NAT_OPEN => item(Level::Good, "NAT", "没有（本机直接有公网地址）".into()),
-            voc_proto::NAT_CONE => item(Level::Good, "NAT", "好打洞（去哪都用同一个端口映射）".into()),
-            voc_proto::NAT_SYM_PREDICTABLE => item(Level::Warn, "NAT", format!("对称型，但端口有规律（每次 {:+}），会尝试预测端口打洞", n.step)),
-            _ => item(Level::Bad, "NAT", "对称型，端口随机：和同样是对称型的人基本打不通，会直接走服务器".into()),
+            voc_proto::NAT_OPEN => item(Level::Good, "NAT", tr("没有（本机直接有公网地址）").into()),
+            voc_proto::NAT_CONE => item(Level::Good, "NAT", tr("好打洞（去哪都用同一个端口映射）").into()),
+            voc_proto::NAT_SYM_PREDICTABLE => item(Level::Warn, "NAT", tr!("对称型，但端口有规律（每次 {0}），会尝试预测端口打洞", "0" => format!("{:+}", n.step))),
+            _ => item(Level::Bad, "NAT", tr("对称型，端口随机：和同样是对称型的人基本打不通，会直接走服务器").into()),
         }
     } else if let Some(_p) = s.public {
         if no_nat {
-            item(Level::Good, "NAT", "没有（本机直接有公网地址）".into());
+            item(Level::Good, "NAT", tr("没有（本机直接有公网地址）").into());
         } else if !port_changed {
-            item(Level::Good, "NAT", "端口保持不变（打洞容易成功）".into());
+            item(Level::Good, "NAT", tr("端口保持不变（打洞容易成功）").into());
         } else {
-            item(Level::Warn, "NAT", "会改端口（打洞较难，可能是对称型 NAT）".into());
+            item(Level::Warn, "NAT", tr("会改端口（打洞较难，可能是对称型 NAT）").into());
         }
     }
 
     // 端口映射
     let mut double_nat = false;
     match &s.portmap {
-        PortMapStatus::Trying => item(Level::Pending, "端口映射", "正在问路由器…".into()),
+        PortMapStatus::Trying => item(Level::Pending, tr("端口映射"), tr("正在问路由器…").into()),
         PortMapStatus::Mapped { method, external } => {
             double_nat = s.public.is_some_and(|p| p.is_ipv4() && p.ip().to_canonical() != external.ip());
             if double_nat {
-                item(Level::Warn, "端口映射", format!("{method} 映射成功，但上游还有一层 NAT（光猫或运营商），映射可能无效"));
+                item(Level::Warn, tr("端口映射"), tr!("{method} 映射成功，但上游还有一层 NAT（光猫或运营商），映射可能无效", "method" => method));
             } else {
-                item(Level::Good, "端口映射", format!("{method} 已映射到 {external}"));
+                item(Level::Good, tr("端口映射"), tr!("{method} 已映射到 {external}", "method" => method, "external" => external));
             }
         }
         PortMapStatus::CarrierNat { method, router_external } => item(
             Level::Bad,
-            "端口映射",
-            format!("没用：路由器的外网地址 {router_external} 不是公网地址（运营商级 NAT，{method} 查到的）"),
+            tr("端口映射"),
+            tr!("没用：路由器的外网地址 {router_external} 不是公网地址（运营商级 NAT，{method} 查到的）", "router_external" => router_external, "method" => method),
         ),
         PortMapStatus::Unavailable => item(
             if no_nat { Level::Info } else { Level::Warn },
-            "端口映射",
-            if no_nat { "不需要".into() } else { "路由器不支持或没开 UPnP / NAT-PMP / PCP".into() },
+            tr("端口映射"),
+            if no_nat { tr("不需要").into() } else { tr("路由器不支持或没开 UPnP / NAT-PMP / PCP").into() },
         ),
     }
 
     // 直连
     if !s.p2p {
-        item(Level::Info, "P2P 直连", "已关闭".into());
+        item(Level::Info, tr("P2P 直连"), tr("已关闭").into());
     } else if s.punched + s.punching + s.failed == 0 {
-        item(Level::Info, "P2P 直连", "同频道还没有能直连的人".into());
+        item(Level::Info, tr("P2P 直连"), tr("同频道还没有能直连的人").into());
     } else {
         item(
             if s.failed == 0 { Level::Good } else { Level::Warn },
-            "P2P 直连",
-            format!("已打通 {} · 打洞中 {} · 打不通 {}", s.punched, s.punching, s.failed),
+            tr("P2P 直连"),
+            tr!("已打通 {0} · 打洞中 {1} · 打不通 {2}", "0" => s.punched, "1" => s.punching, "2" => s.failed),
         );
     }
 
     // 建议
     let a = &mut r.advice;
     if udp_blocked {
-        a.push("UDP 被封锁（常见于公司、学校网络或防火墙），语音已改走 TCP，能用但延迟高一些、卡顿时恢复慢。换个网络或请管理员放行 UDP 可以改善。".into());
+        a.push(tr("UDP 被封锁（常见于公司、学校网络或防火墙），语音已改走 TCP，能用但延迟高一些、卡顿时恢复慢。换个网络或请管理员放行 UDP 可以改善。").into());
     } else if s.ever_pong && !s.udp_ok {
-        a.push("UDP 时断时续，暂时走 TCP。可能是 Wi-Fi 信号差或网络拥堵。".into());
+        a.push(tr("UDP 时断时续，暂时走 TCP。可能是 Wi-Fi 信号差或网络拥堵。").into());
     }
     if s.server_loss.is_some_and(|p| p > 5) {
-        a.push("到服务器丢包较多，声音会断断续续。用网线代替 Wi-Fi、靠近路由器，或者关掉正在下载 / 看视频的设备。".into());
+        a.push(tr("到服务器丢包较多，声音会断断续续。用网线代替 Wi-Fi、靠近路由器，或者关掉正在下载 / 看视频的设备。").into());
     } else if s.server_loss.is_some_and(|p| p > 1) {
-        a.push("有少量丢包，一般听不出来；如果偶尔卡顿，优先检查 Wi-Fi。".into());
+        a.push(tr("有少量丢包，一般听不出来；如果偶尔卡顿，优先检查 Wi-Fi。").into());
     }
     if s.server_rtt.is_some_and(|ms| ms >= 200) {
-        a.push("到服务器延迟很高，可能是服务器离你太远或线路绕路。能直连的队友不受影响。".into());
+        a.push(tr("到服务器延迟很高，可能是服务器离你太远或线路绕路。能直连的队友不受影响。").into());
     }
     if matches!(s.portmap, PortMapStatus::CarrierNat { .. }) || double_nat {
-        a.push("你在运营商级 NAT 或多层 NAT 后面，和别人打洞可能失败（失败会自动走服务器，不影响使用）。可以打电话给运营商申请公网 IP，或者在光猫里开启 IPv6。".into());
+        a.push(tr("你在运营商级 NAT 或多层 NAT 后面，和别人打洞可能失败（失败会自动走服务器，不影响使用）。可以打电话给运营商申请公网 IP，或者在光猫里开启 IPv6。").into());
     } else if matches!(s.portmap, PortMapStatus::Unavailable) && !no_nat && (symmetric || (s.nat.is_none() && port_changed)) {
-        a.push("在路由器管理页面里打开 UPnP，可以明显提高和队友直连的成功率。".into());
+        a.push(tr("在路由器管理页面里打开 UPnP，可以明显提高和队友直连的成功率。").into());
     }
     if s.p2p && s.failed > 0 {
-        a.push(format!("和 {} 人打不通直连，他们的声音经服务器或队友中转，延迟稍高但不影响使用。", s.failed));
+        a.push(tr!("和 {0} 人打不通直连，他们的声音经服务器或队友中转，延迟稍高但不影响使用。", "0" => s.failed));
     }
     if !s.p2p {
-        a.push("P2P 直连关着：所有声音都经服务器中转。打开后和队友的延迟一般会更低。".into());
+        a.push(tr("P2P 直连关着：所有声音都经服务器中转。打开后和队友的延迟一般会更低。").into());
     }
     if a.is_empty() && settled && s.udp_ok {
-        a.push("网络状况良好 ✓".into());
+        a.push(tr("网络状况良好 ✓").into());
     }
     r
 }

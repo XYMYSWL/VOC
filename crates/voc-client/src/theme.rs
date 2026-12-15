@@ -1,5 +1,6 @@
 //! VOC 的界面主题：深色配色、字号、间距、圆角，以及几个通用小组件。
 
+use voc_i18n::{tn, tr};
 use crate::voice::PeerQuality;
 use eframe::egui::{self, Color32, CornerRadius, FontFamily, FontId, Margin, RichText, Sense, Stroke, TextStyle, Vec2};
 
@@ -224,10 +225,10 @@ pub const SEA_DARK: Palette = Palette {
 
 /// 配色风格（第 63 项，设置 → 外观）：(名字, 浅色, 深色)
 pub const STYLES: [(&str, &Palette, &Palette); 4] = [
-    ("石墨", &GRAPHITE_LIGHT, &GRAPHITE_DARK),
-    ("暖石", &STONE_LIGHT, &STONE_DARK),
-    ("深海", &SEA_LIGHT, &SEA_DARK),
-    ("靛蓝（0.6.3）", &LIGHT, &DARK),
+    (tn!("石墨"), &GRAPHITE_LIGHT, &GRAPHITE_DARK),
+    (tn!("暖石"), &STONE_LIGHT, &STONE_DARK),
+    (tn!("深海"), &SEA_LIGHT, &SEA_DARK),
+    (tn!("靛蓝（0.6.3）"), &LIGHT, &DARK),
 ];
 static STYLE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 
@@ -235,7 +236,7 @@ static LIGHT_ON: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::
 /// 窗口背景是云母（第 59 项）：大块底色改半透明，透出系统背景
 static TRANSLUCENT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-fn tr(c: Color32) -> Color32 {
+fn glass_tint(c: Color32) -> Color32 {
     if TRANSLUCENT.load(std::sync::atomic::Ordering::Relaxed) {
         Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), if is_light() { 200 } else { 190 })
     } else {
@@ -277,19 +278,19 @@ colors! {
 // 大块底色：云母窗口时半透明
 #[allow(non_snake_case)]
 pub fn BG_BASE() -> Color32 {
-    tr(p().bg_base)
+    glass_tint(p().bg_base)
 }
 #[allow(non_snake_case)]
 pub fn RAIL() -> Color32 {
-    tr(p().rail)
+    glass_tint(p().rail)
 }
 #[allow(non_snake_case)]
 pub fn BG_SIDEBAR() -> Color32 {
-    tr(p().bg_sidebar)
+    glass_tint(p().bg_sidebar)
 }
 #[allow(non_snake_case)]
 pub fn BG_PANEL() -> Color32 {
-    tr(p().bg_panel)
+    glass_tint(p().bg_panel)
 }
 
 /// 外观：0 跟随系统，1 浅色，2 深色；style = 配色风格（STYLES 的下标）。每帧调一次，变了才重设样式（第 59 / 63 项）。translucent = 云母窗口
@@ -434,7 +435,7 @@ pub fn vol_slider_ex(ui: &mut egui::Ui, gain: &mut f32, text: &str, width: f32, 
         *gain = if (g - 1.0).abs() < 0.04 { 1.0 } else { (g * 100.0).round() / 100.0 };
     }
     let db = if *gain > 0.0 { 20.0 * gain.log10() } else { f32::NEG_INFINITY };
-    r.on_hover_text(if db.is_finite() { format!("{:.0}%（{:+.1} dB）", *gain * 100.0, db) } else { "0%（静音）".into() })
+    r.on_hover_text(if db.is_finite() { tr!("{0}%（{1} dB）", "0" => format!("{:.0}", *gain * 100.0), "1" => format!("{:+.1}", db)) } else { tr("0%（静音）").into() })
 }
 
 /// 先量好整块的大小再占位（第 73 项）：一行放不下时整个换到下一行，不会被挤成一个字一行
@@ -510,7 +511,9 @@ pub fn icon_button(ui: &mut egui::Ui, icon: crate::icons::Icon, tooltip: &str, t
 
 /// 控制栏按钮：图标在上、字在下（语音房间底部，第 59 项）
 pub fn tool_button(ui: &mut egui::Ui, icon: crate::icons::Icon, label: &str, on: bool, danger: bool) -> egui::Response {
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new(if danger { 84.0 } else { 72.0 }, 54.0), Sense::click());
+    // 英文 / 日文的字比中文长：按字宽加宽，不够时不挤出按钮
+    let text_w = ui.painter().layout_no_wrap(label.to_string(), FontId::proportional(12.0), Color32::PLACEHOLDER).size().x;
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new((if danger { 84.0_f32 } else { 72.0 }).max(text_w + 16.0), 54.0), Sense::click());
     let hover = resp.hovered();
     let (bg, fg) = if danger {
         (if hover { RED().gamma_multiply(0.85) } else { RED() }, Color32::WHITE)
@@ -610,11 +613,9 @@ pub fn avatar(ui: &mut egui::Ui, name: &str, size: f32, speaking: bool) -> egui:
 
 /// 直连状态小标签。`voice_direct`：语音是否正在直连（否则是超出预算走中转）。
 pub fn quality_chip(ui: &mut egui::Ui, q: &PeerQuality, voice_direct: bool, video_direct: bool) {
-    let detail = format!("延迟 {} ms · 丢包 {}% · 抖动 {} ms", q.rtt_ms, q.loss_pct, q.jitter_ms);
+    let detail = tr!("延迟 {0} ms · 丢包 {1}% · 抖动 {2} ms", "0" => q.rtt_ms, "1" => q.loss_pct, "2" => q.jitter_ms);
     if q.unstable {
-        pill(ui, "⇄ 不稳·中转", YELLOW(), YELLOW_SOFT()).on_hover_text(format!(
-            "P2P 直连不稳定（{detail}），已自动改走服务器中转；连续稳定后会自动切回直连"
-        ));
+        pill(ui, tr("⇄ 不稳·中转"), YELLOW(), YELLOW_SOFT()).on_hover_text(tr!("P2P 直连不稳定（{detail}），已自动改走服务器中转；连续稳定后会自动切回直连", "detail" => detail));
     } else if voice_direct {
         let (fg, bg) = if q.rtt_ms < 80 {
             (GREEN(), GREEN_SOFT())
@@ -623,11 +624,11 @@ pub fn quality_chip(ui: &mut egui::Ui, q: &PeerQuality, voice_direct: bool, vide
         } else {
             (RED(), RED_SOFT())
         };
-        let tip = if video_direct { "P2P 直连：语音和你共享的画面都不经过服务器" } else { "P2P 直连：语音不经过服务器" };
+        let tip = if video_direct { tr("P2P 直连：语音和你共享的画面都不经过服务器") } else { tr("P2P 直连：语音不经过服务器") };
         pill(ui, format!("⇄ {} ms", q.rtt_ms), fg, bg).on_hover_text(format!("{tip}\n{detail}"));
     } else {
-        pill(ui, format!("⇄ {} ms·中转", q.rtt_ms), TEXT_FAINT(), BG_ELEVATED())
-            .on_hover_text(format!("已打通 P2P，但超出你设置的上行带宽预算，你的语音经服务器中转给他\n{detail}"));
+        pill(ui, tr!("⇄ {0} ms·中转", "0" => q.rtt_ms), TEXT_FAINT(), BG_ELEVATED())
+            .on_hover_text(tr!("已打通 P2P，但超出你设置的上行带宽预算，你的语音经服务器中转给他\n{detail}", "detail" => detail));
     }
 }
 
@@ -666,20 +667,20 @@ pub fn drop_reason(info: Option<&voc_proto::udp::ShareInfo>, r: &ViewRates) -> O
             return None;
         }
         if source > 0 && low(source, target) {
-            return Some(format!("共享者的屏幕 / 游戏本身只有 {source} 帧（选了 {target} 帧）"));
+            return Some(tr!("共享者的屏幕 / 游戏本身只有 {source} 帧（选了 {target} 帧）", "source" => source, "target" => target));
         }
         if low(cap, source.max(1).min(target)) {
-            return Some(format!("共享者那边采集只有 {cap} 帧（电脑或显卡太忙）"));
+            return Some(tr!("共享者那边采集只有 {cap} 帧（电脑或显卡太忙）", "cap" => cap));
         }
         if low(sent, cap) {
             let static_skip = i.static_skipped as u32;
             let rate_skip = i.rate_skipped as u32;
             return Some(if static_skip >= rate_skip && static_skip > 0 {
-                format!("画面变化小，共享者每秒少发 {static_skip} 帧（正常，省流量；一动起来就恢复）")
+                tr!("画面变化小，共享者每秒少发 {static_skip} 帧（正常，省流量；一动起来就恢复）", "static_skip" => static_skip)
             } else if rate_skip > 0 || i.congested {
-                format!("共享者上行带宽不够，在降码率 / 跳帧（码率降到 {}%，每秒跳过 {rate_skip} 帧）", i.rate_pct)
+                tr!("共享者上行带宽不够，在降码率 / 跳帧（码率降到 {0}%，每秒跳过 {rate_skip} 帧）", "0" => i.rate_pct, "rate_skip" => rate_skip)
             } else {
-                format!("共享者编码跟不上：只编出 {sent} 帧（每帧 {} ms）", i.encode_ms)
+                tr!("共享者编码跟不上：只编出 {sent} 帧（每帧 {0} ms）", "sent" => sent, "0" => i.encode_ms)
             });
         }
         if low(r.rx_fps, sent) {
@@ -689,16 +690,16 @@ pub fn drop_reason(info: Option<&voc_proto::udp::ShareInfo>, r: &ViewRates) -> O
         return Some(network_reason(r, r.rx_fps + r.gaps));
     }
     if low(r.shown_fps, r.rx_fps) {
-        return Some(format!("本机解码 / 显示跟不上：收到 {} 帧，只显示了 {} 帧", r.rx_fps, r.shown_fps));
+        return Some(tr!("本机解码 / 显示跟不上：收到 {0} 帧，只显示了 {1} 帧", "0" => r.rx_fps, "1" => r.shown_fps));
     }
     None
 }
 
 fn network_reason(r: &ViewRates, sent: u32) -> String {
     if r.gaps > 0 {
-        format!("网络丢包 {:.0}%：每秒有 {} 帧没等到、放弃了（共享者发了 {sent} 帧）", r.loss_pct, r.gaps)
+        tr!("网络丢包 {0}%：每秒有 {1} 帧没等到、放弃了（共享者发了 {sent} 帧）", "0" => format!("{:.0}", r.loss_pct), "1" => r.gaps, "sent" => sent)
     } else {
-        format!("网络丢包 {:.0}% / 抖动：共享者发了 {sent} 帧，收到 {} 帧", r.loss_pct, r.rx_fps)
+        tr!("网络丢包 {0}% / 抖动：共享者发了 {sent} 帧，收到 {1} 帧", "0" => format!("{:.0}", r.loss_pct), "sent" => sent, "1" => r.rx_fps)
     }
 }
 
@@ -708,43 +709,43 @@ pub fn video_route_explain(video_direct: Option<bool>, q: Option<&PeerQuality>, 
     let mut t = String::new();
     match q {
         Some(q) => {
-            t.push_str(&format!("和他直连：延迟 {} ms · 丢包 {}% · 抖动 {} ms", q.rtt_ms, q.loss_pct, q.jitter_ms));
+            t.push_str(&tr!("和他直连：延迟 {0} ms · 丢包 {1}% · 抖动 {2} ms", "0" => q.rtt_ms, "1" => q.loss_pct, "2" => q.jitter_ms));
             if q.unstable {
-                t.push_str("\n这条直连被判成「不稳」（丢包 ≥ 15%、延迟 > 350 ms 或抖动 > 80 ms 之一），语音已改走服务器 / 中转，稳定 10 秒后自动切回。");
+                t.push_str(tr("\n这条直连被判成「不稳」（丢包 ≥ 15%、延迟 > 350 ms 或抖动 > 80 ms 之一），语音已改走服务器 / 中转，稳定 10 秒后自动切回。"));
             }
         }
-        None => t.push_str("和他还没打通直连。"),
+        None => t.push_str(tr("和他还没打通直连。")),
     }
     t.push('\n');
     match video_direct {
         Some(true) => {
             let why = if route == 1 {
-                "你选了画面「P2P」：打通了就直连，不看稳不稳"
+                tr("你选了画面「P2P」：打通了就直连，不看稳不稳")
             } else if sharer_p2p_only {
-                "共享者选了「只走 P2P」：画面不经服务器"
+                tr("共享者选了「只走 P2P」：画面不经服务器")
             } else if q.is_some_and(|q| q.unstable) {
-                "共享者那边对你设了画面直连（右键名字 → 线路），不看稳不稳"
+                tr("共享者那边对你设了画面直连（右键名字 → 线路），不看稳不稳")
             } else {
-                "自动：直连稳定、对方上行预算够"
+                tr("自动：直连稳定、对方上行预算够")
             };
-            t.push_str(&format!("画面现在走直连：{why}。"));
+            t.push_str(&tr!("画面现在走直连：{why}。", "why" => why));
             if q.is_some_and(|q| q.unstable) {
-                t.push_str("\n画面有冗余校验包和补发，比语音扛丢包；直连卡顿、花屏时可以改选「服务器」。");
+                t.push_str(tr("\n画面有冗余校验包和补发，比语音扛丢包；直连卡顿、花屏时可以改选「服务器」。"));
             }
         }
         Some(false) => {
             let why = if route == 2 {
-                "你选了画面「服务器」"
+                tr("你选了画面「服务器」")
             } else if q.is_none() {
-                "和他打不通直连"
+                tr("和他打不通直连")
             } else if q.is_some_and(|q| q.unstable) {
-                "直连不稳"
+                tr("直连不稳")
             } else {
-                "共享者的上行预算不够直连发给每个人，或直连比经服务器绕远"
+                tr("共享者的上行预算不够直连发给每个人，或直连比经服务器绕远")
             };
-            t.push_str(&format!("画面现在经服务器（或经别的观看者转发）：{why}。"));
+            t.push_str(&tr!("画面现在经服务器（或经别的观看者转发）：{why}。", "why" => why));
         }
-        None => t.push_str("最近 2 秒没收到画面。"),
+        None => t.push_str(tr("最近 2 秒没收到画面。")),
     }
     t
 }
@@ -754,17 +755,17 @@ pub fn relay_compare(via_name: &str, ms: u32, server_ms: u32, direct: Option<&Pe
     let saved = server_ms.saturating_sub(ms);
     let direct_line = match direct {
         Some(q) if q.unstable => {
-            format!("直连：不稳定（{} ms · 丢包 {}% · 抖动 {} ms）", q.rtt_ms, q.loss_pct, q.jitter_ms)
+            tr!("直连：不稳定（{0} ms · 丢包 {1}% · 抖动 {2} ms）", "0" => q.rtt_ms, "1" => q.loss_pct, "2" => q.jitter_ms)
         }
-        Some(q) => format!("直连：已打通 {} ms，但超出你的上行预算", q.rtt_ms),
-        None => "直连：打不通".to_string(),
+        Some(q) => tr!("直连：已打通 {0} ms，但超出你的上行预算", "0" => q.rtt_ms),
+        None => tr("直连：打不通").to_string(),
     };
     [
-        "线路对比（往返延迟，按实测链路估算）".to_string(),
-        format!("✔ 经 {via_name} 中转：{ms} ms（当前）"),
-        format!("    经服务器中转：{server_ms} ms（慢 {saved} ms）"),
+        tr("线路对比（往返延迟，按实测链路估算）").to_string(),
+        tr!("✔ 经 {via_name} 中转：{ms} ms（当前）", "via_name" => via_name, "ms" => ms),
+        tr!("    经服务器中转：{server_ms} ms（慢 {saved} ms）", "server_ms" => server_ms, "saved" => saved),
         format!("    {direct_line}"),
-        format!("语音仍是端到端加密的，{via_name} 只是原样转交。"),
+        tr!("语音仍是端到端加密的，{via_name} 只是原样转交。", "via_name" => via_name),
     ]
     .join("
 ")
@@ -773,7 +774,7 @@ pub fn relay_compare(via_name: &str, ms: u32, server_ms: u32, direct: Option<&Pe
 /// 「↪ 经 某人 62 ms」徽章，悬停显示线路对比
 pub fn relay_chip(ui: &mut egui::Ui, via_name: &str, ms: u32, server_ms: u32, direct: Option<&PeerQuality>) -> egui::Response {
     let (fg, bg) = latency_colors(ms);
-    pill(ui, format!("↪ 经 {via_name} {ms} ms"), fg, bg).on_hover_text(relay_compare(via_name, ms, server_ms, direct))
+    pill(ui, tr!("↪ 经 {via_name} {ms} ms", "via_name" => via_name, "ms" => ms), fg, bg).on_hover_text(relay_compare(via_name, ms, server_ms, direct))
 }
 
 /// 和某个成员之间的直连状态（成员名字下面显示）
@@ -796,36 +797,34 @@ pub fn link_state_chip(ui: &mut egui::Ui, st: LinkState) -> egui::Response {
     let fast = crate::voice::PUNCH_FAST_SECS;
     let (text, tip, fg, bg) = match st {
         LinkState::Punch(WaitingKeys) | LinkState::Preparing => (
-            "⇄ 准备直连".to_string(),
-            "正在交换端到端密钥和地址，马上开始打洞。现在语音走服务器。".to_string(),
+            tr("⇄ 准备直连").to_string(),
+            tr("正在交换端到端密钥和地址，马上开始打洞。现在语音走服务器。").to_string(),
             TEXT_FAINT(),
             BG_ELEVATED(),
         ),
         LinkState::Punch(Punching(s)) => (
-            format!("⇄ 打洞中 {s}s"),
-            format!("正在和他建立 P2P 直连（最多快速尝试 {fast} 秒）。打通前语音走服务器。"),
+            tr!("⇄ 打洞中 {s}s", "s" => s),
+            tr!("正在和他建立 P2P 直连（最多快速尝试 {fast} 秒）。打通前语音走服务器。", "fast" => fast),
             YELLOW(),
             YELLOW_SOFT(),
         ),
         LinkState::Punch(Failed(s)) => (
-            "⇄ 打不通·走服务器".to_string(),
-            format!(
-                "已经尝试 {s} 秒还没打通（通常是两边的路由器都比较严格），语音走服务器；有合适的队友时会改由队友中继。\n仍会每 2 秒重试一次。"
-            ),
+            tr("⇄ 打不通·走服务器").to_string(),
+            tr!("已经尝试 {s} 秒还没打通（通常是两边的路由器都比较严格），语音走服务器；有合适的队友时会改由队友中继。\n仍会每 2 秒重试一次。", "s" => s),
             TEXT_FAINT(),
             BG_ELEVATED(),
         ),
-        LinkState::Punch(Connected(_)) => ("⇄ 已打通".to_string(), String::new(), GREEN(), GREEN_SOFT()),
+        LinkState::Punch(Connected(_)) => (tr("⇄ 已打通").to_string(), String::new(), GREEN(), GREEN_SOFT()),
         LinkState::MeOff => (
-            "⇄ 你未开直连".to_string(),
-            "你关闭了 P2P 直连，语音走服务器。可以在 设置 → 网络 打开。".to_string(),
+            tr("⇄ 你未开直连").to_string(),
+            tr("你关闭了 P2P 直连，语音走服务器。可以在 设置 → 网络 打开。").to_string(),
             TEXT_FAINT(),
             BG_ELEVATED(),
         ),
-        LinkState::ThemOff => ("⇄ 对方未开直连".to_string(), "对方关闭了 P2P 直连，语音走服务器。".to_string(), TEXT_FAINT(), BG_ELEVATED()),
+        LinkState::ThemOff => (tr("⇄ 对方未开直连").to_string(), tr("对方关闭了 P2P 直连，语音走服务器。").to_string(), TEXT_FAINT(), BG_ELEVATED()),
         LinkState::ThemTcp => (
-            "⇄ 对方 UDP 不通".to_string(),
-            "对方的网络封锁了 UDP，只能经服务器的加密 TCP 通道，无法直连，延迟会高一些。".to_string(),
+            tr("⇄ 对方 UDP 不通").to_string(),
+            tr("对方的网络封锁了 UDP，只能经服务器的加密 TCP 通道，无法直连，延迟会高一些。").to_string(),
             TEXT_FAINT(),
             BG_ELEVATED(),
         ),

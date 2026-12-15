@@ -11,6 +11,7 @@
 //!   VOC-Setup.exe --trust-cert  内部用：在管理员进程里导入证书
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+use voc_i18n::tr;
 use eframe::egui;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -43,9 +44,12 @@ fn main() -> eframe::Result {
         std::process::exit(code);
     }
     let update = args.iter().any(|a| a == "--update");
+    // 界面语言（第 94 项）：客户端一键更新时带 --lang=xx（和客户端一致），否则跟随系统
+    let lang = args.iter().find_map(|a| a.strip_prefix("--lang=")).and_then(voc_i18n::Lang::from_code);
+    voc_i18n::set(lang.unwrap_or_else(voc_i18n::system));
 
     let viewport = egui::ViewportBuilder::default()
-        .with_title(if update { "VOC 更新" } else { "安装 VOC" })
+        .with_title(if update { tr("VOC 更新") } else { tr("安装 VOC") })
         .with_icon(icon())
         .with_inner_size([440.0, 230.0])
         .with_resizable(false)
@@ -115,18 +119,18 @@ fn install(set: &Setter) -> Result<(), String> {
         return Ok(());
     }
     if MSIX.is_empty() || CER.is_empty() {
-        return Err("这个安装程序里没有打包 VOC（编译时缺少 MSIX），请到 GitHub Releases 重新下载。".into());
+        return Err(tr("这个安装程序里没有打包 VOC（编译时缺少 MSIX），请到 GitHub Releases 重新下载。").into());
     }
     if !win::cert_trusted(CER)? {
         set.set(Stage::Trust);
         win::trust_cert_elevated()?;
         if !win::cert_trusted(CER)? {
-            return Err("证书没有导入成功，请重试。".into());
+            return Err(tr("证书没有导入成功，请重试。").into());
         }
     }
     set.set(Stage::Install(0));
     let path = std::env::temp_dir().join(format!("VOC-{VERSION}-{}.msix", std::process::id()));
-    std::fs::write(&path, MSIX).map_err(|e| format!("写入临时文件失败：{e}"))?;
+    std::fs::write(&path, MSIX).map_err(|e| tr!("写入临时文件失败：{e}", "e" => e))?;
     let s2 = set.clone();
     let r = win::add_package(&path, move |p| s2.set(Stage::Install(p)));
     let _ = std::fs::remove_file(&path);
@@ -150,7 +154,7 @@ fn desktop_shortcut(update: bool, wanted: bool) {
 
 #[cfg(not(windows))]
 fn install(_: &Setter) -> Result<(), String> {
-    Err("VOC 安装程序只支持 Windows".into())
+    Err(tr("VOC 安装程序只支持 Windows").into())
 }
 
 impl eframe::App for Setup {
@@ -178,48 +182,47 @@ impl eframe::App for Setup {
                 ui.add_space(6.0);
                 ui.vertical(|ui| {
                     ui.add_space(4.0);
-                    ui.label(egui::RichText::new(format!("版本 {VERSION}")).weak());
-                    ui.label(egui::RichText::new("加密语音开黑 · 屏幕共享 · P2P 直连").weak());
+                    ui.label(egui::RichText::new(tr!("版本 {VERSION}", "VERSION" => VERSION)).weak());
+                    ui.label(egui::RichText::new(tr("加密语音开黑 · 屏幕共享 · P2P 直连")).weak());
                 });
             });
             ui.add_space(14.0);
             if !self.update {
                 let mut on = self.shortcut.load(Ordering::Relaxed);
                 let busy = !matches!(stage, Stage::Done | Stage::Failed(_));
-                if ui.add_enabled(busy, egui::Checkbox::new(&mut on, "创建桌面快捷方式")).changed() {
+                if ui.add_enabled(busy, egui::Checkbox::new(&mut on, tr("创建桌面快捷方式"))).changed() {
                     self.shortcut.store(on, Ordering::Relaxed);
                 }
                 ui.add_space(6.0);
             }
-            let verb = if self.update { "更新" } else { "安装" };
             match &stage {
                 Stage::Starting => {
-                    ui.label("准备中…");
+                    ui.label(tr("准备中…"));
                     ui.add(egui::ProgressBar::new(0.0).animate(true));
                 }
                 Stage::Trust => {
-                    ui.label("第一次安装需要信任 VOC 的签名证书，请在弹出的窗口里点「是」。");
+                    ui.label(tr("第一次安装需要信任 VOC 的签名证书，请在弹出的窗口里点「是」。"));
                     ui.add(egui::ProgressBar::new(0.0).animate(true));
                 }
                 Stage::Install(p) => {
-                    ui.label(format!("正在{verb}…"));
+                    ui.label(if self.update { tr("正在更新…") } else { tr("正在安装…") });
                     ui.add(egui::ProgressBar::new(*p as f32 / 100.0).show_percentage().animate(true));
                 }
                 Stage::Done => {
-                    ui.label(egui::RichText::new(format!("✔ {verb}完成，正在打开 VOC…")).color(egui::Color32::from_rgb(90, 200, 120)));
+                    ui.label(egui::RichText::new(if self.update { tr("✔ 更新完成，正在打开 VOC…") } else { tr("✔ 安装完成，正在打开 VOC…") }).color(egui::Color32::from_rgb(90, 200, 120)));
                     ui.add(egui::ProgressBar::new(1.0));
                 }
                 Stage::Failed(e) => {
-                    ui.label(egui::RichText::new(format!("{verb}失败")).color(egui::Color32::from_rgb(240, 100, 100)).strong());
+                    ui.label(egui::RichText::new(if self.update { tr("更新失败") } else { tr("安装失败") }).color(egui::Color32::from_rgb(240, 100, 100)).strong());
                     egui::ScrollArea::vertical().max_height(70.0).show(ui, |ui| {
                         ui.label(e);
                     });
                     ui.add_space(6.0);
                     ui.horizontal(|ui| {
-                        if ui.button("重试").clicked() {
+                        if ui.button(tr("重试")).clicked() {
                             self.start(&ctx);
                         }
-                        if ui.button("关闭").clicked() {
+                        if ui.button(tr("关闭")).clicked() {
                             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                         }
                     });
@@ -229,14 +232,26 @@ impl eframe::App for Setup {
     }
 }
 
-/// egui 自带字体不含中文
+/// egui 自带字体不含中文；日本語界面先用日文字体（汉字是日文字形）
 fn fonts(ctx: &egui::Context) {
+    // 第二项：往下挪多少（Yu Gothic / Meiryo 的行距参数和雅黑不同，不挪会比旁边的字高一截；算法见 voc-client 的 setup_fonts）
+    let japanese = [("C:\\Windows\\Fonts\\YuGothM.ttc", 0.319), ("C:\\Windows\\Fonts\\meiryo.ttc", 0.088), ("C:\\Windows\\Fonts\\msgothic.ttc", 0.039)];
     let candidates = ["C:\\Windows\\Fonts\\msyh.ttc", "C:\\Windows\\Fonts\\msyh.ttf", "C:\\Windows\\Fonts\\simhei.ttf", "C:\\Windows\\Fonts\\simsun.ttc"];
-    let Some(bytes) = candidates.iter().find_map(|p| std::fs::read(p).ok()) else { return };
     let mut f = egui::FontDefinitions::default();
-    f.font_data.insert("cjk".into(), Arc::new(egui::FontData::from_owned(bytes)));
+    let mut names = Vec::new();
+    if voc_i18n::current() == voc_i18n::Lang::Ja {
+        if let Some((bytes, dy)) = japanese.iter().find_map(|(p, dy)| std::fs::read(p).ok().map(|b| (b, *dy))) {
+            let tweak = egui::FontTweak { y_offset_factor: dy, ..Default::default() };
+            f.font_data.insert("ja".into(), Arc::new(egui::FontData::from_owned(bytes).tweak(tweak)));
+            names.push("ja");
+        }
+    }
+    if let Some(bytes) = candidates.iter().find_map(|p| std::fs::read(p).ok()) {
+        f.font_data.insert("cjk".into(), Arc::new(egui::FontData::from_owned(bytes)));
+        names.push("cjk");
+    }
     for family in [egui::FontFamily::Proportional, egui::FontFamily::Monospace] {
-        f.families.entry(family).or_default().push("cjk".into());
+        f.families.entry(family).or_default().extend(names.iter().map(|n| n.to_string()));
     }
     ctx.set_fonts(f);
 }

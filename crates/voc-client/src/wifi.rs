@@ -5,6 +5,7 @@
 //! 只对 VOC 打开的这个句柄生效：离开频道 / 退出 VOC（句柄关掉）时 Windows 自动恢复，不改系统设置。
 //! 有线网络、没有无线网卡、网卡不支持时什么都不做。
 
+use voc_i18n::tr;
 use std::sync::atomic::{AtomicU8, Ordering};
 
 /// 当前状态（网络自检 / 诊断显示）：0 没开（不在频道 / 没有已连接的 Wi-Fi），1 已打开，2 网卡不支持
@@ -12,9 +13,9 @@ pub static STATE: AtomicU8 = AtomicU8::new(0);
 
 pub fn state_text() -> &'static str {
     match STATE.load(Ordering::Relaxed) {
-        1 => "已打开（语音期间）",
-        2 => "网卡不支持",
-        _ => "未使用（不在语音频道，或没有连着的 Wi-Fi）",
+        1 => tr("已打开（语音期间）"),
+        2 => tr("网卡不支持"),
+        _ => tr("未使用（不在语音频道，或没有连着的 Wi-Fi）"),
     }
 }
 

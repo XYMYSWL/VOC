@@ -1,5 +1,6 @@
 //! TCP 控制连接：抗 DPI 握手（ML-KEM-768 + 授权码）后，全部走加密帧。
 
+use voc_i18n::{tn, tr};
 use std::io::{Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpStream, ToSocketAddrs};
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -52,7 +53,7 @@ impl Drop for Conn {
 pub fn resolve(addr: &str) -> Result<SocketAddr, String> {
     let addr = addr.trim();
     if addr.is_empty() {
-        return Err("请输入服务器地址".into());
+        return Err(tr("请输入服务器地址").into());
     }
     let with_port = if addr.parse::<SocketAddr>().is_ok()
         || (addr.contains(':') && !addr.contains("::") && !addr.ends_with(']'))
@@ -67,15 +68,15 @@ pub fn resolve(addr: &str) -> Result<SocketAddr, String> {
     };
     with_port
         .to_socket_addrs()
-        .map_err(|e| format!("无法解析地址 {with_port}：{e}"))?
+        .map_err(|e| tr!("无法解析地址 {with_port}：{e}", "with_port" => with_port, "e" => e))?
         .next()
-        .ok_or_else(|| format!("无法解析地址 {with_port}"))
+        .ok_or_else(|| tr!("无法解析地址 {with_port}", "with_port" => with_port))
 }
 
-const NO_ANSWER: &str = "服务器没有响应：授权码错误或已失效、地址不对，或本机时间偏差超过 10 分钟";
+pub const NO_ANSWER: &str = tn!("服务器没有响应：授权码错误或已失效、地址不对，或本机时间偏差超过 10 分钟");
 
 fn read_exact_or(stream: &mut TcpStream, buf: &mut [u8]) -> Result<(), String> {
-    stream.read_exact(buf).map_err(|_| NO_ANSWER.to_string())
+    stream.read_exact(buf).map_err(|_| tr(NO_ANSWER).to_string())
 }
 
 fn read_frame(r: &mut TcpStream, op: &mut FrameOpener) -> Option<(u8, Vec<u8>)> {
@@ -101,7 +102,7 @@ pub fn connect(
     let code = AuthCode::parse(code)?;
     let server_addr = resolve(addr)?;
     let mut stream = TcpStream::connect_timeout(&server_addr, Duration::from_secs(5))
-        .map_err(|e| format!("连接 {server_addr} 失败：{e}"))?;
+        .map_err(|e| tr!("连接 {server_addr} 失败：{e}", "server_addr" => server_addr, "e" => e))?;
     let _ = stream.set_nodelay(true);
     stream.set_read_timeout(Some(Duration::from_secs(8))).map_err(|e| e.to_string())?;
 
@@ -110,10 +111,10 @@ pub fn connect(
     stream.write_all(hs.first_flight()).map_err(|e| e.to_string())?;
     let mut prefix = [0u8; SERVER_PREFIX_LEN];
     read_exact_or(&mut stream, &mut prefix)?;
-    let need = hs.read_server_prefix(&prefix).map_err(|_| NO_ANSWER.to_string())?;
+    let need = hs.read_server_prefix(&prefix).map_err(|_| tr(NO_ANSWER).to_string())?;
     let mut rest = vec![0u8; need];
     read_exact_or(&mut stream, &mut rest)?;
-    let keys = hs.finish(&rest).map_err(|_| NO_ANSWER.to_string())?;
+    let keys = hs.finish(&rest).map_err(|_| tr(NO_ANSWER).to_string())?;
 
     let mut sealer = FrameSealer::new(&keys.tcp_c2s);
     let mut opener = FrameOpener::new(&keys.tcp_s2c);
@@ -127,13 +128,13 @@ pub fn connect(
         .write_all(&sealer.seal(KIND_JSON, serde_json::to_string(&hello).unwrap().as_bytes()))
         .map_err(|e| e.to_string())?;
     // 等第一条回复（Welcome 或 Error），确认登录成功
-    let first = read_frame(&mut stream, &mut opener).ok_or("登录失败：服务器断开了连接")?;
-    let first: ServerMsg = serde_json::from_slice(&first.1).map_err(|_| "服务器回复格式错误")?;
+    let first = read_frame(&mut stream, &mut opener).ok_or(tr("登录失败：服务器断开了连接"))?;
+    let first: ServerMsg = serde_json::from_slice(&first.1).map_err(|_| tr("服务器回复格式错误"))?;
     if let ServerMsg::Error { message } = first {
         if message == voc_proto::RESUME_FAILED {
             return Err(message);
         }
-        return Err(voc_proto::explain_login_error(&message));
+        return Err(voc_i18n::tr_dyn(&voc_proto::explain_login_error(&message)));
     }
     stream.set_read_timeout(None).map_err(|e| e.to_string())?;
 
@@ -190,7 +191,7 @@ pub fn connect(
                     _ => {}
                 }
             }
-            let _ = evt_tx.send(NetEvent::Closed("与服务器的连接断开了".into()));
+            let _ = evt_tx.send(NetEvent::Closed(tr("与服务器的连接断开了").into()));
             notify();
         })
         .map_err(|e| e.to_string())?;

@@ -6,6 +6,7 @@
 //! - [`Plugin`]：从 DLL 动态加载第三方降噪（例如 Krisp）。DLL 需要导出
 //!   `plugins/voc_denoise.h` 里定义的 C 接口；Krisp 的适配层见 `plugins/krisp_shim/`。
 
+use voc_i18n::{tn, tr};
 use crate::audio::{CAPTURE_FRAME, CAPTURE_RATE};
 use serde::{Deserialize, Serialize};
 use std::ffi::{c_char, c_void, CStr, CString};
@@ -39,7 +40,7 @@ pub enum DenoiseMode {
 }
 
 /// DeepFilterNet3 降噪强度：(名字, 噪音最多压低多少 dB, 后置滤波强度（0 = 不开）)
-pub const DFN_LEVELS: [(&str, f32, f32); 4] = [("标准", 12.0, 0.0), ("高", 24.0, 0.0), ("极高", 100.0, 0.0), ("暴力", 100.0, 0.03)];
+pub const DFN_LEVELS: [(&str, f32, f32); 4] = [(tn!("标准"), 12.0, 0.0), (tn!("高"), 24.0, 0.0), (tn!("极高"), 100.0, 0.0), (tn!("暴力"), 100.0, 0.03)];
 
 
 pub fn create(mode: DenoiseMode, plugin_path: &str, model_path: &str, dfn_level: u8) -> Result<Option<Box<dyn Denoiser>>, String> {
@@ -50,7 +51,7 @@ pub fn create(mode: DenoiseMode, plugin_path: &str, model_path: &str, dfn_level:
         DenoiseMode::Rnnoise2 => Some(Box::new(Rnnoise2::new()?)),
         DenoiseMode::Plugin => {
             if plugin_path.trim().is_empty() {
-                return Err("请先填写降噪插件 DLL 路径".into());
+                return Err(tr("请先填写降噪插件 DLL 路径").into());
             }
             Some(Box::new(Plugin::load(Path::new(plugin_path.trim()), model_path.trim())?))
         }
@@ -92,8 +93,8 @@ impl Dfn3 {
                     rp = rp.with_post_filter(pf);
                 }
                 let m = std::panic::catch_unwind(|| DfTract::new(DfParams::default(), &rp).map_err(|e| e.to_string()))
-                    .unwrap_or_else(|_| Err("模型加载出错".into()))
-                    .and_then(|m| if m.hop_size == CAPTURE_FRAME && m.sr == 48_000 { Ok(m) } else { Err(format!("模型帧长 {} / 采样率 {} 不对", m.hop_size, m.sr)) });
+                    .unwrap_or_else(|_| Err(tr("模型加载出错").into()))
+                    .and_then(|m| if m.hop_size == CAPTURE_FRAME && m.sr == 48_000 { Ok(m) } else { Err(tr!("模型帧长 {0} / 采样率 {1} 不对", "0" => m.hop_size, "1" => m.sr)) });
                 let mut m = match m {
                     Ok(m) => {
                         *st_tx.lock().unwrap() = Some(Ok(()));
@@ -142,7 +143,7 @@ impl Denoiser for Dfn3 {
         }
         let t = Instant::now();
         if self.tx.send(frame.to_vec()).is_err() {
-            self.gave_up = Some("处理出错".into());
+            self.gave_up = Some(tr("处理出错").into());
             self.fallback.process(frame);
             return;
         }
@@ -161,21 +162,21 @@ impl Denoiser for Dfn3 {
         if self.timing.1 >= 300 {
             let avg = self.timing.0 / self.timing.1;
             if avg > Duration::from_millis(7) || self.late > 15 {
-                self.gave_up = Some(format!("这台电脑跑不过来（每 10 ms 一帧要 {:.1} ms）", avg.as_secs_f32() * 1000.0));
+                self.gave_up = Some(tr!("这台电脑跑不过来（每 10 ms 一帧要 {0} ms）", "0" => format!("{:.1}", avg.as_secs_f32() * 1000.0)));
             }
             self.timing = (Duration::ZERO, 0);
             self.late = 0;
         }
     }
     fn name(&self) -> String {
-        let lv = DFN_LEVELS[self.level as usize].0;
+        let lv = tr(DFN_LEVELS[self.level as usize].0);
         // 还没处理过声音（没进语音频道）时也按模型线程的结果显示（第 82 项）
         let loaded = self.status.lock().unwrap().clone();
         match (&self.gave_up, self.ready, loaded) {
-            (Some(e), _, _) => format!("RNNoise 新版（DeepFilterNet3 退回了：{e}）"),
-            (None, _, Some(Err(e))) => format!("RNNoise 新版（DeepFilterNet3 加载失败：{e}）"),
+            (Some(e), _, _) => tr!("RNNoise 新版（DeepFilterNet3 退回了：{e}）", "e" => e),
+            (None, _, Some(Err(e))) => tr!("RNNoise 新版（DeepFilterNet3 加载失败：{e}）", "e" => e),
             (None, true, _) | (None, false, Some(Ok(()))) => format!("DeepFilterNet3 · {lv}"),
-            (None, false, None) => format!("DeepFilterNet3 · {lv}（加载中，先用 RNNoise 新版）"),
+            (None, false, None) => tr!("DeepFilterNet3 · {lv}（加载中，先用 RNNoise 新版）", "lv" => lv),
         }
     }
 }
@@ -207,11 +208,11 @@ impl Rnnoise2 {
     pub fn new() -> Result<Self, String> {
         let n = unsafe { rnnoise_get_frame_size() } as usize;
         if n != CAPTURE_FRAME {
-            return Err(format!("RNNoise 新版一帧 {n} 个采样，和 VOC 的 {CAPTURE_FRAME} 不一样"));
+            return Err(tr!("RNNoise 新版一帧 {n} 个采样，和 VOC 的 {CAPTURE_FRAME} 不一样", "n" => n, "CAPTURE_FRAME" => CAPTURE_FRAME));
         }
         let st = unsafe { rnnoise_create(std::ptr::null_mut()) };
         if st.is_null() {
-            return Err("RNNoise 新版初始化失败".into());
+            return Err(tr("RNNoise 新版初始化失败").into());
         }
         Ok(Self { st, buf: vec![0.0; CAPTURE_FRAME], out: vec![0.0; CAPTURE_FRAME] })
     }
@@ -314,14 +315,14 @@ fn open_library(path: &Path) -> Result<libloading::Library, libloading::Error> {
 
 impl Plugin {
     pub fn load(path: &Path, model_path: &str) -> Result<Self, String> {
-        let lib = open_library(path).map_err(|e| format!("加载插件失败：{e}"))?;
+        let lib = open_library(path).map_err(|e| tr!("加载插件失败：{e}", "e" => e))?;
         unsafe {
             let abi: AbiVersionFn = *lib
                 .get(b"voc_denoise_abi_version\0")
-                .map_err(|_| "这不是VOC的降噪插件（缺少 voc_denoise_abi_version）".to_string())?;
+                .map_err(|_| tr("这不是VOC的降噪插件（缺少 voc_denoise_abi_version）").to_string())?;
             let v = abi();
             if v != PLUGIN_ABI_VERSION {
-                return Err(format!("插件接口版本 {v} 与客户端 {PLUGIN_ABI_VERSION} 不兼容"));
+                return Err(tr!("插件接口版本 {v} 与客户端 {PLUGIN_ABI_VERSION} 不兼容", "v" => v, "PLUGIN_ABI_VERSION" => PLUGIN_ABI_VERSION));
             }
             let create: CreateFn = *lib.get(b"voc_denoise_create\0").map_err(|e| e.to_string())?;
             let process: ProcessFn = *lib.get(b"voc_denoise_process\0").map_err(|e| e.to_string())?;
@@ -329,12 +330,12 @@ impl Plugin {
             let name = match lib.get::<NameFn>(b"voc_denoise_name\0") {
                 Ok(f) => {
                     let p = f();
-                    if p.is_null() { "插件".into() } else { CStr::from_ptr(p).to_string_lossy().into_owned() }
+                    if p.is_null() { tr("插件").into() } else { CStr::from_ptr(p).to_string_lossy().into_owned() }
                 }
-                Err(_) => "插件".into(),
+                Err(_) => tr("插件").into(),
             };
 
-            let model = CString::new(model_path).map_err(|_| "模型路径包含非法字符")?;
+            let model = CString::new(model_path).map_err(|_| tr("模型路径包含非法字符"))?;
             let mut err = vec![0u8; 512];
             let handle = create(
                 model.as_ptr(),
@@ -347,7 +348,7 @@ impl Plugin {
                 let msg = CStr::from_bytes_until_nul(&err)
                     .map(|s| s.to_string_lossy().into_owned())
                     .unwrap_or_default();
-                return Err(format!("{name} 初始化失败：{}", if msg.is_empty() { "未知错误" } else { &msg }));
+                return Err(tr!("{name} 初始化失败：{0}", "name" => name, "0" => if msg.is_empty() { tr("未知错误") } else { &msg }));
             }
             Ok(Self { handle, process, destroy, name, out: vec![0.0; CAPTURE_FRAME], failed: false, _lib: lib })
         }

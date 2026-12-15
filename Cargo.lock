@@ -6216,7 +6216,7 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
 name = "voc-client"
-version = "0.6.9"
+version = "0.6.10"
 dependencies = [
  "arboard",
  "cc",
@@ -6243,6 +6243,7 @@ dependencies = [
  "sonora",
  "tray-icon",
  "ureq",
+ "voc-i18n",
  "voc-proto",
  "windows",
  "windows-capture",
@@ -6251,11 +6252,15 @@ dependencies = [
 
 [[package]]
 name = "voc-denoise-example"
-version = "0.6.9"
+version = "0.6.10"
+
+[[package]]
+name = "voc-i18n"
+version = "0.6.10"
 
 [[package]]
 name = "voc-proto"
-version = "0.6.9"
+version = "0.6.10"
 dependencies = [
  "base64 0.23.1",
  "chacha20poly1305",
@@ -6268,11 +6273,12 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "voc-i18n",
 ]
 
 [[package]]
 name = "voc-server"
-version = "0.6.9"
+version = "0.6.10"
 dependencies = [
  "serde",
  "serde_json",
@@ -6283,10 +6289,11 @@ dependencies = [
 
 [[package]]
 name = "voc-setup"
-version = "0.6.9"
+version = "0.6.10"
 dependencies = [
  "eframe",
  "png 0.18.1",
+ "voc-i18n",
  "windows",
  "windows-future",
 ]

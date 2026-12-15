@@ -7,6 +7,7 @@
 //! 因为没有版本标记，密码派生参数不能写进输出里：解密时按 [`KDF_ITERATIONS`] 里的已知参数挨个试。
 //! **以后换参数只能往表里加，不能删**，不然旧的导出文件就打不开了。
 
+use voc_i18n::tr;
 use crate::auth::random_bytes;
 use base64::Engine;
 use chacha20poly1305::aead::{Aead, Payload};
@@ -69,14 +70,14 @@ pub fn open(text: &str, password: &str, purpose: &[u8]) -> Result<Vec<u8>, Strin
 
 fn open_with(text: &str, password: &str, purpose: &[u8], iterations: &[u32]) -> Result<Vec<u8>, String> {
     if text.len() > MAX_TEXT {
-        return Err("内容太大，不是导出的数据".into());
+        return Err(tr("内容太大，不是导出的数据").into());
     }
     let clean: String = text.chars().filter(|c| !c.is_whitespace()).collect();
     let raw = base64::engine::general_purpose::STANDARD_NO_PAD
         .decode(clean.trim_end_matches('='))
-        .map_err(|_| "不是导出的数据（内容不完整或复制错了）".to_string())?;
+        .map_err(|_| tr("不是导出的数据（内容不完整或复制错了）").to_string())?;
     if raw.len() < SALT + NONCE + TAG {
-        return Err("不是导出的数据（内容不完整或复制错了）".into());
+        return Err(tr("不是导出的数据（内容不完整或复制错了）").into());
     }
     let (salt, rest) = raw.split_at(SALT);
     let (nonce, ct) = rest.split_at(NONCE);
@@ -87,7 +88,7 @@ fn open_with(text: &str, password: &str, purpose: &[u8], iterations: &[u32]) -> 
             return Ok(pt);
         }
     }
-    Err("密码不对，或者内容被改过 / 不完整".into())
+    Err(tr("密码不对，或者内容被改过 / 不完整").into())
 }
 
 #[cfg(test)]

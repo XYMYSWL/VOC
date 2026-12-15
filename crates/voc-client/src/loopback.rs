@@ -3,6 +3,7 @@
 //! - 屏幕共享声音：录除了 VOC 自己以外的全部声音（队友的说话声、提示音不会被录回去）。
 //! 输出 48 kHz 立体声（左右交错），每 20 ms 一帧（960 × 2 个样本）。需要 Windows 10 build 20348 以上（实际上是 Windows 11）。
 
+use voc_i18n::tr;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
@@ -73,7 +74,7 @@ pub fn start(target: Target, on_frame: impl FnMut(&[f32]) + Send + 'static) -> R
         return Ok(test_tone(on_frame));
     }
     if !supported() {
-        return Err("按程序录音需要 Windows 11（Windows 10 build 20348 以上）".into());
+        return Err(tr("按程序录音需要 Windows 11（Windows 10 build 20348 以上）").into());
     }
     let stop = Arc::new(AtomicBool::new(false));
     let (ready_tx, ready_rx) = std::sync::mpsc::channel::<Result<(), String>>();
@@ -89,7 +90,7 @@ pub fn start(target: Target, on_frame: impl FnMut(&[f32]) + Send + 'static) -> R
     match ready_rx.recv_timeout(std::time::Duration::from_secs(5)) {
         Ok(Ok(())) => Ok(Capture { stop }),
         Ok(Err(e)) => Err(e),
-        Err(_) => Err("打开录音超时".into()),
+        Err(_) => Err(tr("打开录音超时").into()),
     }
 }
 
@@ -155,7 +156,7 @@ mod win {
     impl IAgileObject_Impl for Done_Impl {}
 
     fn open(target: Target) -> std::result::Result<IAudioClient, String> {
-        let err = |e: windows::core::Error| format!("打开录音失败：{}", e.message());
+        let err = |e: windows::core::Error| tr!("打开录音失败：{0}", "0" => e.message());
         let (pid, mode) = match target {
             Target::Include(p) => (p, PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE),
             Target::Exclude(p) => (p, PROCESS_LOOPBACK_MODE_EXCLUDE_TARGET_PROCESS_TREE),
@@ -185,12 +186,12 @@ mod win {
         let handler: IActivateAudioInterfaceCompletionHandler = Done(tx).into();
         unsafe {
             let op = ActivateAudioInterfaceAsync(VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK, &IAudioClient::IID, Some(&*pv), &handler).map_err(err)?;
-            rx.recv_timeout(std::time::Duration::from_secs(5)).map_err(|_| "打开录音超时".to_string())?;
+            rx.recv_timeout(std::time::Duration::from_secs(5)).map_err(|_| tr("打开录音超时").to_string())?;
             let mut hr = windows::core::HRESULT(0);
             let mut unk = None;
             op.GetActivateResult(&mut hr, &mut unk).map_err(err)?;
             hr.ok().map_err(err)?;
-            let client: IAudioClient = unk.ok_or("打开录音失败")?.cast().map_err(err)?;
+            let client: IAudioClient = unk.ok_or(tr("打开录音失败"))?.cast().map_err(err)?;
             // 进程回环不支持查询混音格式，要自己指定：48 kHz 立体声 16 位
             let fmt = WAVEFORMATEX {
                 wFormatTag: WAVE_FORMAT_PCM as u16,
@@ -240,7 +241,7 @@ mod win {
         let (cap, ev) = match r {
             Ok(x) => x,
             Err(e) => {
-                let _ = ready.send(Err(format!("开始录音失败：{}", e.message())));
+                let _ = ready.send(Err(tr!("开始录音失败：{0}", "0" => e.message())));
                 return;
             }
         };

@@ -8,6 +8,7 @@
 //! - 成员中继：互相打不通的两人，由服务器安排一个和双方都直连良好、延迟最低的成员转发语音
 //!   （每 2 秒上报链路质量，服务器规划路线，见 voc-server/src/relay.rs）。转发的是端到端加密后的原包。
 
+use voc_i18n::tr;
 use crate::audio::{Mixer, PushResampler, Settings, CAPTURE_RATE, LOOPBACK_ID};
 use crate::denoise::DenoiseSlot;
 use crate::e2e::E2e;
@@ -479,18 +480,18 @@ impl PeerRoute {
     /// 简短说明（成员名字旁、诊断里用）
     pub fn label(&self) -> String {
         if self.hide_ip {
-            return "不透露 IP".into();
+            return tr("不透露 IP").into();
         }
         let v = match &self.voice {
             VoiceRoute::Auto => None,
-            VoiceRoute::Direct => Some("语音强制直连".to_string()),
-            VoiceRoute::Server => Some("语音走服务器".to_string()),
-            VoiceRoute::Via(n) => Some(format!("语音经 {n}")),
+            VoiceRoute::Direct => Some(tr("语音强制直连").to_string()),
+            VoiceRoute::Server => Some(tr("语音走服务器").to_string()),
+            VoiceRoute::Via(n) => Some(tr!("语音经 {n}", "n" => n)),
         };
         let d = match self.video {
             RoutePref::Auto => None,
-            RoutePref::Direct => Some("画面强制直连".to_string()),
-            RoutePref::Server => Some("画面走服务器".to_string()),
+            RoutePref::Direct => Some(tr("画面强制直连").to_string()),
+            RoutePref::Server => Some(tr("画面走服务器").to_string()),
         };
         [v, d].into_iter().flatten().collect::<Vec<_>>().join(" · ")
     }
@@ -526,26 +527,26 @@ impl PeerPref {
     /// 诊断用的简短说明（只写编号）
     pub fn label(&self) -> String {
         if self.hide_ip {
-            return "不透露 IP".into();
+            return tr("不透露 IP").into();
         }
         let mut v = Vec::new();
         if self.voice_direct {
-            v.push("语音强制直连".to_string());
+            v.push(tr("语音强制直连").to_string());
         }
         if self.voice_server {
-            v.push("语音走服务器".to_string());
+            v.push(tr("语音走服务器").to_string());
         }
         if let Some(x) = self.voice_via {
-            v.push(format!("语音经 #{x}"));
+            v.push(tr!("语音经 #{x}", "x" => x));
         }
         if self.video_direct {
-            v.push("画面强制直连".to_string());
+            v.push(tr("画面强制直连").to_string());
         }
         if self.video_server {
-            v.push("画面走服务器".to_string());
+            v.push(tr("画面走服务器").to_string());
         }
         if v.is_empty() {
-            "自动".into()
+            tr("自动").into()
         } else {
             v.join(" · ")
         }
@@ -764,10 +765,10 @@ fn better_path(cur: Option<(SocketAddr, u32)>, new: SocketAddr, new_rtt: u32) ->
 /// 日志里说路的类型（不写 IP）
 fn addr_kind(a: &SocketAddr) -> &'static str {
     match addr_class(a) {
-        0 => "局域网",
+        0 => tr("局域网"),
         1 => "IPv6",
-        2 => "IPv4 公网",
-        _ => "运营商内网",
+        2 => tr("IPv4 公网"),
+        _ => tr("运营商内网"),
     }
 }
 
@@ -2287,16 +2288,16 @@ impl Link {
         let main = *self.public_addr.lock().unwrap();
         let p2 = *self.probe2_addr.lock().unwrap();
         let mapping = match (main, p2) {
-            (Some(a), Some(b)) if a == b => "换了对方 IP 映射不变（好打洞）",
-            (Some(_), Some(_)) => "换了对方 IP 映射就变（对不同队友相当于对称型）",
-            _ => "还没测出来",
+            (Some(a), Some(b)) if a == b => tr("换了对方 IP 映射不变（好打洞）"),
+            (Some(_), Some(_)) => tr("换了对方 IP 映射就变（对不同队友相当于对称型）"),
+            _ => tr("还没测出来"),
         };
         let filter = match *self.filter_open.lock().unwrap() {
-            Some(true) => "没联系过的地址也进得来",
-            Some(false) => "只放行联系过的地址",
-            None => "还没测出来",
+            Some(true) => tr("没联系过的地址也进得来"),
+            Some(false) => tr("只放行联系过的地址"),
+            None => tr("还没测出来"),
         };
-        Some(format!("{mapping}；{filter}"))
+        Some(tr!("{mapping}；{filter}", "mapping" => mapping, "filter" => filter))
     }
 
     /// 和这个人两边都是对称型 NAT，不打洞
@@ -2409,7 +2410,7 @@ impl Link {
             let list = |s: &std::collections::HashSet<u32>| {
                 let mut v: Vec<String> = s.iter().map(|i| format!("#{i}")).collect();
                 v.sort();
-                if v.is_empty() { "无".into() } else { v.join(" ") }
+                if v.is_empty() { tr("无").into() } else { v.join(" ") }
             };
             crate::applog::log(format!("线路：语音优先，给这些人的语音改经服务器（他们没听到我）：{}", list(&new)));
             *cur = new;
@@ -2588,9 +2589,9 @@ impl Link {
                 last_resend: now,
             });
             let who = match (me_hard, peer_hard) {
-                (true, true) => "两边都是端口随机的对称型 NAT",
-                (true, false) => "我这边是端口随机的对称型 NAT",
-                _ => "对方是端口随机的对称型 NAT",
+                (true, true) => tr("两边都是端口随机的对称型 NAT"),
+                (true, false) => tr("我这边是端口随机的对称型 NAT"),
+                _ => tr("对方是端口随机的对称型 NAT"),
             };
             crate::applog::log(format!("线路：和 #{id} 正常打洞没通，{who}，开始生日攻击（最多 {} 秒）", BDAY_FOR.as_secs()));
         }
@@ -3006,7 +3007,7 @@ impl Link {
         voice.sort();
         video.sort();
         if voice != peers.last_direct || video != peers.last_direct_video || share_report != peers.last_share_audio {
-            let ids = |v: &[u32]| if v.is_empty() { "无".to_string() } else { v.iter().map(|i| format!("#{i}")).collect::<Vec<_>>().join(" ") };
+            let ids = |v: &[u32]| if v.is_empty() { tr("无").to_string() } else { v.iter().map(|i| format!("#{i}")).collect::<Vec<_>>().join(" ") };
             crate::applog::log(format!(
                 "线路：语音直连 {}（两条路同时发 {}）· 画面直连 {}（两条路 {}）· 其余经服务器 / 中转",
                 ids(&voice),

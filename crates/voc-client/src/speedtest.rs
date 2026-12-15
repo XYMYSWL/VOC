@@ -5,6 +5,7 @@
 //! 测完去掉比中位数低一半以上的（那条线路正好堵），其余取平均，作为「自动选择的上行带宽」。
 //! 南京大学、中国科大的测速站对校外程序访问有防机器人验证 / 工作量证明，不用。
 
+use voc_i18n::tr;
 use std::io::{Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
 use std::sync::{Arc, Mutex};
@@ -67,10 +68,10 @@ pub fn spawn(
         };
         match server {
             Some((rtt, control, probe)) => push(test_own_server(rtt, control, probe)),
-            None => push(Row { name: "你的 VOC 服务器".into(), note: "服务器版本太旧，不支持测速（升级到 0.6.5 后可用）".into(), ..Default::default() }),
+            None => push(Row { name: tr("你的 VOC 服务器").into(), note: tr("服务器版本太旧，不支持测速（升级到 0.6.5 后可用）").into(), ..Default::default() }),
         }
         push(test_cloudflare());
-        push(test_iperf3("Leaseweb 香港（iperf3）", "speedtest.hkg12.hk.leaseweb.net", &[5201, 5202, 5203]));
+        push(test_iperf3(tr("Leaseweb 香港（iperf3）"), "speedtest.hkg12.hk.leaseweb.net", &[5201, 5202, 5203]));
         let vals: Vec<(usize, f32)> = {
             let s = state.lock().unwrap();
             s.rows.iter().enumerate().filter_map(|(i, r)| r.mbps.map(|m| (i, m))).collect()
@@ -90,7 +91,7 @@ pub fn spawn(
 
 /// 自己的服务器：4 秒内从 4 Mbps 起每 0.5 秒翻倍（最多 400 Mbps）地发，服务器按 250 ms 数，取收到最快的两段平均
 fn test_own_server(rtt: u32, control: Box<dyn Fn(bool) + Send>, probe: Box<dyn Fn(usize) + Send>) -> Row {
-    let mut row = Row { name: "你的 VOC 服务器".into(), latency_ms: (rtt > 0).then_some(rtt), ..Default::default() };
+    let mut row = Row { name: tr("你的 VOC 服务器").into(), latency_ms: (rtt > 0).then_some(rtt), ..Default::default() };
     *SERVER_RESULT.lock().unwrap() = None;
     control(true);
     std::thread::sleep(Duration::from_millis(300));
@@ -121,17 +122,17 @@ fn test_own_server(rtt: u32, control: Box<dyn Fn(bool) + Send>, probe: Box<dyn F
         std::thread::sleep(Duration::from_millis(50));
     };
     match res {
-        Some(v) if v.is_empty() => row.note = "30 秒内只能测一次，稍后再试".into(),
+        Some(v) if v.is_empty() => row.note = tr("30 秒内只能测一次，稍后再试").into(),
         Some(mut v) => {
             v.sort_unstable_by(|a, b| b.cmp(a));
             let top: Vec<u32> = v.into_iter().take(2).collect();
             if top.is_empty() || top[0] == 0 {
-                row.note = "服务器没收到测速包（UDP 不通？）".into();
+                row.note = tr("服务器没收到测速包（UDP 不通？）").into();
             } else {
                 row.mbps = Some(top.iter().sum::<u32>() as f32 / top.len() as f32 / 1000.0);
             }
         }
-        None => row.note = "服务器没回结果".into(),
+        None => row.note = tr("服务器没回结果").into(),
     }
     row
 }
@@ -161,7 +162,7 @@ fn test_cloudflare() -> Row {
         }
     }
     if lat == u32::MAX {
-        row.note = format!("连不上（{err}）");
+        row.note = voc_i18n::tr!("连不上（{err}）", "err" => err);
         return row;
     }
     row.latency_ms = Some(lat);
@@ -182,7 +183,7 @@ fn test_cloudflare() -> Row {
     if best > 0.0 {
         row.mbps = Some(best);
     } else {
-        row.note = "上传失败".into();
+        row.note = tr("上传失败").into();
     }
     row
 }
@@ -201,7 +202,7 @@ const IPERF_ACCESS_DENIED: u8 = 0xFF;
 
 fn test_iperf3(name: &str, host: &str, ports: &[u16]) -> Row {
     let mut row = Row { name: name.into(), ..Default::default() };
-    let mut last = String::from("连不上");
+    let mut last = tr("连不上").to_string();
     for &port in ports {
         match iperf3_upload(host, port, 4) {
             Ok((lat, mbps)) => {
@@ -218,7 +219,7 @@ fn test_iperf3(name: &str, host: &str, ports: &[u16]) -> Row {
 
 fn read_state(c: &mut TcpStream) -> Result<u8, String> {
     let mut b = [0u8; 1];
-    c.read_exact(&mut b).map_err(|_| "连接断了".to_string())?;
+    c.read_exact(&mut b).map_err(|_| tr("连接断了").to_string())?;
     Ok(b[0])
 }
 
@@ -232,7 +233,7 @@ fn read_json(c: &mut TcpStream) -> Result<serde_json::Value, String> {
     c.read_exact(&mut l).map_err(|e| e.to_string())?;
     let n = u32::from_be_bytes(l) as usize;
     if n > 1 << 20 {
-        return Err("回复太大".into());
+        return Err(tr("回复太大").into());
     }
     let mut b = vec![0u8; n];
     c.read_exact(&mut b).map_err(|e| e.to_string())?;
@@ -241,9 +242,9 @@ fn read_json(c: &mut TcpStream) -> Result<serde_json::Value, String> {
 
 /// 返回 (建连用时 ms, 上行 Mbps)
 fn iperf3_upload(host: &str, port: u16, secs: u64) -> Result<(u32, f32), String> {
-    let addr = (host, port).to_socket_addrs().map_err(|_| "解析不了地址".to_string())?.next().ok_or("解析不了地址")?;
+    let addr = (host, port).to_socket_addrs().map_err(|_| tr("解析不了地址").to_string())?.next().ok_or(tr("解析不了地址"))?;
     let t = Instant::now();
-    let mut c = TcpStream::connect_timeout(&addr, Duration::from_secs(4)).map_err(|_| "连不上".to_string())?;
+    let mut c = TcpStream::connect_timeout(&addr, Duration::from_secs(4)).map_err(|_| tr("连不上").to_string())?;
     let lat = t.elapsed().as_millis() as u32;
     c.set_read_timeout(Some(Duration::from_secs(6))).ok();
     c.set_write_timeout(Some(Duration::from_secs(6))).ok();
@@ -265,7 +266,7 @@ fn iperf3_upload(host: &str, port: u16, secs: u64) -> Result<(u32, f32), String>
                 &serde_json::json!({"tcp": true, "omit": 0, "time": secs, "num": 0, "blockcount": 0, "parallel": 1, "len": 131072, "pacing_timer": 1000, "client_version": "3.9"}),
             )?,
             IPERF_CREATE_STREAMS => {
-                let mut d = TcpStream::connect_timeout(&addr, Duration::from_secs(4)).map_err(|_| "数据连接连不上".to_string())?;
+                let mut d = TcpStream::connect_timeout(&addr, Duration::from_secs(4)).map_err(|_| tr("数据连接连不上").to_string())?;
                 d.set_write_timeout(Some(Duration::from_secs(2))).ok();
                 d.write_all(&cookie).map_err(|e| e.to_string())?;
                 // 等服务器说开始
@@ -273,8 +274,8 @@ fn iperf3_upload(host: &str, port: u16, secs: u64) -> Result<(u32, f32), String>
                     match read_state(&mut c)? {
                         IPERF_TEST_START => continue,
                         IPERF_TEST_RUNNING => break,
-                        IPERF_ACCESS_DENIED => return Err("节点忙（一次只让一个人测）".into()),
-                        s => return Err(format!("节点回了意外的状态 {s}")),
+                        IPERF_ACCESS_DENIED => return Err(tr("节点忙（一次只让一个人测）").into()),
+                        s => return Err(tr!("节点回了意外的状态 {s}", "s" => s)),
                     }
                 }
                 let buf = vec![0u8; 131072];
@@ -302,13 +303,13 @@ fn iperf3_upload(host: &str, port: u16, secs: u64) -> Result<(u32, f32), String>
                 let _ = read_state(&mut c); // DISPLAY_RESULTS
                 let _ = c.write_all(&[IPERF_DONE]);
                 if got == 0 {
-                    return Err("节点没收到数据".into());
+                    return Err(tr("节点没收到数据").into());
                 }
                 return Ok((lat, (got as f64 * 8.0 / end / 1e6) as f32));
             }
             IPERF_DISPLAY_RESULTS => {}
-            IPERF_ACCESS_DENIED => return Err("节点忙（一次只让一个人测）".into()),
-            s if s >= 0xFD => return Err("节点出错".into()),
+            IPERF_ACCESS_DENIED => return Err(tr("节点忙（一次只让一个人测）").into()),
+            s if s >= 0xFD => return Err(tr("节点出错").into()),
             _ => {}
         }
     }

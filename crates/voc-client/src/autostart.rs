@@ -3,6 +3,7 @@
 //! - 绿色版：写当前用户的「Run」注册表项，带 `--tray` 参数。
 //! 开机启动时直接缩到托盘。
 
+use voc_i18n::tr;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AutoStart {
     On,
@@ -100,7 +101,7 @@ pub fn set(on: bool) -> AutoStart {
     }
     unsafe {
         if on {
-            let Some(cmd) = run_command() else { return AutoStart::Unsupported("找不到程序路径".into()) };
+            let Some(cmd) = run_command() else { return AutoStart::Unsupported(tr("找不到程序路径").into()) };
             let data: Vec<u16> = cmd.encode_utf16().chain(Some(0)).collect();
             let r = RegSetKeyValueW(
                 HKEY_CURRENT_USER,
@@ -111,7 +112,7 @@ pub fn set(on: bool) -> AutoStart {
                 (data.len() * 2) as u32,
             );
             if r.is_err() {
-                return AutoStart::Unsupported(format!("写注册表失败（{}）", r.0));
+                return AutoStart::Unsupported(tr!("写注册表失败（{0}）", "0" => r.0));
             }
         } else {
             let _ = RegDeleteKeyValueW(HKEY_CURRENT_USER, &HSTRING::from(RUN_KEY), &HSTRING::from(RUN_VALUE));
@@ -137,7 +138,7 @@ pub fn launched_at_startup() -> bool {
 
 #[cfg(not(windows))]
 pub fn state() -> AutoStart {
-    AutoStart::Unsupported("只支持 Windows".into())
+    AutoStart::Unsupported(tr("只支持 Windows").into())
 }
 #[cfg(not(windows))]
 pub fn set(_: bool) -> AutoStart {

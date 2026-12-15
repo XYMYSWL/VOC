@@ -6,6 +6,7 @@
 //! - P2P：同频道成员可以 UDP 打洞直连语音，见 [`p2p`]。
 //! - 端到端加密：语音和聊天服务器都看不到，见 [`e2e`]。
 
+use voc_i18n::tr;
 use serde::{Deserialize, Serialize};
 
 pub mod auth;
@@ -23,9 +24,9 @@ pub const PROTOCOL_VERSION: u32 = 7;
 /// 服务器拒绝协议版本不对的客户端时说的话（旧客户端照原样显示）
 pub fn version_mismatch_text(server: u32, client: u32) -> String {
     if client < server {
-        format!("服务器已经升级（协议 {server}），你的 VOC 太旧（协议 {client}），请点「检查更新」或到 GitHub 下载新版")
+        tr!("服务器已经升级（协议 {server}），你的 VOC 太旧（协议 {client}），请点「检查更新」或到 GitHub 下载新版", "server" => server, "client" => client)
     } else {
-        format!("服务器版本太旧（协议 {server}，你的 VOC 是 {client}），请管理员在服务器上运行 sudo voc upgrade")
+        tr!("服务器版本太旧（协议 {server}，你的 VOC 是 {client}），请管理员在服务器上运行 sudo voc upgrade", "server" => server, "client" => client)
     }
 }
 

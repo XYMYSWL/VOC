@@ -1,5 +1,6 @@
 //! 界面绘制（登录页、主界面、设置、屏幕共享、观看窗口）。逻辑在 `app.rs`，配色和组件在 `theme.rs`。
 
+use voc_i18n::{tn, tr};
 use super::*;
 use crate::icons::Icon;
 use crate::theme::{self as th, Tone};
@@ -17,7 +18,7 @@ impl App {
         egui::CentralPanel::default().frame(egui::Frame::new().fill(th::BG_BASE())).show(ui, |ui| {
             ui.vertical_centered(|ui| {
                 ui.add_space((ui.available_height() * 0.28).max(40.0));
-                let title = if restart { "服务器正在重启" } else { "与服务器的连接断开了" };
+                let title = if restart { tr("服务器正在重启") } else { tr("与服务器的连接断开了") };
                 ui.label(RichText::new(title).size(22.0).strong().color(th::TEXT()));
                 ui.add_space(6.0);
                 ui.label(RichText::new(&reason).size(13.0).color(th::TEXT_DIM()));
@@ -26,16 +27,16 @@ impl App {
                     ui.add_space((ui.available_width() - 220.0).max(0.0) / 2.0);
                     ui.spinner();
                     let text = if busy {
-                        format!("正在重连…（第 {} 次）", attempt + 1)
+                        tr!("正在重连…（第 {0} 次）", "0" => attempt + 1)
                     } else {
-                        format!("{wait} 秒后重连（已失败 {attempt} 次）")
+                        tr!("{wait} 秒后重连（已失败 {attempt} 次）", "wait" => wait, "attempt" => attempt)
                     };
                     ui.label(RichText::new(text).color(th::TEXT()));
                 });
                 ui.add_space(8.0);
-                ui.label(RichText::new("连上后会自动回到原来的语音频道，聊天记录还在。").size(12.0).color(th::TEXT_FAINT()));
+                ui.label(RichText::new(tr("连上后会自动回到原来的语音频道，聊天记录还在。")).size(12.0).color(th::TEXT_FAINT()));
                 ui.add_space(16.0);
-                if ui.button("取消，回到登录页").clicked() {
+                if ui.button(tr("取消，回到登录页")).clicked() {
                     cancel = true;
                 }
             });
@@ -47,25 +48,30 @@ impl App {
 
     fn ui_login(&mut self, ui: &mut egui::Ui, error: Option<String>, connecting: bool) {
         egui::CentralPanel::default().frame(egui::Frame::new().fill(th::BG_BASE())).show(ui, |ui| {
+            // 右上角：界面语言（第 94 项）
+            let corner = ui.max_rect().right_top() + Vec2::new(-14.0, 12.0);
+            egui::Area::new(egui::Id::unique("login_lang")).pivot(egui::Align2::RIGHT_TOP).fixed_pos(corner).show(ui.ctx(), |ui| {
+                self.lang_combo(ui);
+            });
             egui::ScrollArea::vertical().show(ui, |ui| {
                 ui.vertical_centered(|ui| {
                     ui.add_space((ui.available_height() * 0.10).max(28.0));
                     ui.label(RichText::new("VOC").size(46.0).strong().color(th::ACCENT_HOVER()));
-                    ui.label(RichText::new("加密语音开黑 · 屏幕共享 · P2P 直连").size(14.0).color(th::TEXT_DIM()));
+                    ui.label(RichText::new(tr("加密语音开黑 · 屏幕共享 · P2P 直连")).size(14.0).color(th::TEXT_DIM()));
                     match self.updater.get() {
                         crate::update::UpdateState::Available { version, url, .. } => {
                             ui.add_space(6.0);
                             if self.updater.can_auto_install() {
-                                if ui.link(RichText::new(format!("⬆ 发现新版本 v{version}，点此一键更新")).color(th::ACCENT_HOVER())).clicked() {
+                                if ui.link(RichText::new(tr!("⬆ 发现新版本 v{version}，点此一键更新", "version" => version)).color(th::ACCENT_HOVER())).clicked() {
                                     self.updater.install(ui.ctx().clone());
                                 }
                             } else {
-                                ui.hyperlink_to(RichText::new(format!("⬆ 发现新版本 v{version}，点此下载")).color(th::ACCENT_HOVER()), url);
+                                ui.hyperlink_to(RichText::new(tr!("⬆ 发现新版本 v{version}，点此下载", "version" => version)).color(th::ACCENT_HOVER()), url);
                             }
                         }
                         crate::update::UpdateState::Downloading { version, percent } => {
                             ui.add_space(6.0);
-                            ui.label(RichText::new(format!("正在下载 v{version}… {percent}%")).color(th::TEXT_DIM()));
+                            ui.label(RichText::new(tr!("正在下载 v{version}… {percent}%", "version" => version, "percent" => percent)).color(th::TEXT_DIM()));
                         }
                         _ => {}
                     }
@@ -78,7 +84,7 @@ impl App {
                             ui.with_layout(Layout::top_down(Align::Min), |ui| {
                             // 已保存的服务器
                             if !self.cfg.servers.is_empty() {
-                                th::section(ui, "我的服务器");
+                                th::section(ui, tr("我的服务器"));
                                 let mut remove = None;
                                 ui.horizontal_wrapped(|ui| {
                                     for (i, sv) in self.cfg.servers.iter().enumerate() {
@@ -90,7 +96,7 @@ impl App {
                                         .fill(if active { th::ACCENT_SOFT() } else { th::BG_HOVER() })
                                         .stroke(if active { Stroke::new(1.0, th::ACCENT()) } else { Stroke::NONE })
                                         .corner_radius(CornerRadius::same(10));
-                                        let r = ui.add(btn).on_hover_text(format!("{} · {}（右键删除）", sv.addr, sv.name));
+                                        let r = ui.add(btn).on_hover_text(tr!("{0} · {1}（右键删除）", "0" => sv.addr, "1" => sv.name));
                                         if r.clicked() {
                                             self.cfg.server = sv.addr.clone();
                                             self.cfg.name = sv.name.clone();
@@ -98,7 +104,7 @@ impl App {
                                             self.server_label = sv.label.clone();
                                         }
                                         r.context_menu(|ui| {
-                                            if ui.button("从列表删除").clicked() {
+                                            if ui.button(tr("从列表删除")).clicked() {
                                                 remove = Some(i);
                                                 ui.close();
                                             }
@@ -115,35 +121,35 @@ impl App {
                             let field = |ui: &mut egui::Ui, label: &str| {
                                 ui.label(RichText::new(label).size(12.5).color(th::TEXT_DIM()));
                             };
-                            field(ui, "服务器地址");
+                            field(ui, tr("服务器地址"));
                             ui.add(
                                 egui::TextEdit::singleline(&mut self.cfg.server)
-                                    .hint_text("IP 或域名，例如 voc.example.com")
+                                    .hint_text(tr("IP 或域名，例如 voc.example.com"))
                                     .desired_width(f32::INFINITY)
                                     .margin(Margin::symmetric(10, 8)),
                             );
                             ui.add_space(6.0);
-                            field(ui, "昵称");
+                            field(ui, tr("昵称"));
                             ui.add(
                                 egui::TextEdit::singleline(&mut self.cfg.name)
-                                    .hint_text("你的名字")
+                                    .hint_text(tr("你的名字"))
                                     .char_limit(32)
                                     .desired_width(f32::INFINITY)
                                     .margin(Margin::symmetric(10, 8)),
                             );
                             ui.add_space(6.0);
-                            field(ui, "授权码");
+                            field(ui, tr("授权码"));
                             ui.horizontal(|ui| {
                                 let r = ui.add(
                                     egui::TextEdit::singleline(&mut self.code_input)
                                         .password(!self.show_code)
-                                        .hint_text("KH-XXXXXXXX-…（向服务器管理员索取）")
+                                        .hint_text(tr("KH-XXXXXXXX-…（向服务器管理员索取）"))
                                         .desired_width(ui.available_width() - 42.0)
                                         .margin(Margin::symmetric(10, 8)),
                                 );
                                 enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                                 let eye = if self.show_code { "🙈" } else { "👁" };
-                                if th::glyph_button(ui, eye, "显示 / 隐藏授权码", Tone::Normal).clicked() {
+                                if th::glyph_button(ui, eye, tr("显示 / 隐藏授权码"), Tone::Normal).clicked() {
                                     self.show_code = !self.show_code;
                                 }
                             });
@@ -153,11 +159,11 @@ impl App {
                                     ui.label(RichText::new(e).size(12.0).color(th::RED()));
                                 }
                             }
-                            ui.checkbox(&mut self.cfg.remember_code, RichText::new("在本机记住授权码").color(th::TEXT_DIM()));
+                            ui.checkbox(&mut self.cfg.remember_code, RichText::new(tr("在本机记住授权码")).color(th::TEXT_DIM()));
                             ui.add_space(8.0);
 
                             let can = !connecting && !self.cfg.name.trim().is_empty() && code_ok.is_ok();
-                            let label = if connecting { "连接中…" } else { "进入服务器" };
+                            let label = if connecting { tr("连接中…") } else { tr("进入服务器") };
                             if (th::primary_button(ui, label, ui.available_width(), can).clicked() || enter) && can {
                                 let ctx = ui.ctx().clone();
                                 self.start_connect(&ctx);
@@ -177,10 +183,10 @@ impl App {
                             ui.horizontal(|ui| {
                                 ui.add(
                                     egui::TextEdit::singleline(&mut self.server_label)
-                                        .hint_text("备注名（可选）")
+                                        .hint_text(tr("备注名（可选）"))
                                         .desired_width(ui.available_width() - 110.0),
                                 );
-                                if ui.button("💾 保存服务器").clicked() && !self.cfg.server.trim().is_empty() {
+                                if ui.button(tr("💾 保存服务器")).clicked() && !self.cfg.server.trim().is_empty() {
                                     let sv = SavedServer {
                                         label: self.server_label.trim().to_string(),
                                         addr: self.cfg.server.trim().to_string(),
@@ -199,10 +205,10 @@ impl App {
 
                     ui.add_space(14.0);
                     ui.label(
-                        RichText::new("🔒 ML-KEM-768 抗量子加密 · 端到端加密 · 流量随机化抗 DPI").size(12.0).color(th::TEXT_FAINT()),
+                        RichText::new(tr("🔒 ML-KEM-768 抗量子加密 · 端到端加密 · 流量随机化抗 DPI")).size(12.0).color(th::TEXT_FAINT()),
                     );
                     ui.add_space(4.0);
-                    if ui.link("🎙 音频设置 / 麦克风测试").clicked() {
+                    if ui.link(tr("🎙 音频设置 / 麦克风测试")).clicked() {
                         self.show_settings = true;
                     }
                 });
@@ -354,7 +360,7 @@ impl App {
                             let bar = egui::Rect::from_min_size(egui::pos2(r.left() - 10.0, r.top() + 10.0), Vec2::new(4.0, 24.0));
                             p.rect_filled(bar, CornerRadius::same(2), th::ACCENT());
                         }
-                        let resp = resp.on_hover_text(if *active { format!("{label}（当前）\n{tip}") } else { format!("切换到 {label}（会断开现在的语音）\n{tip}") });
+                        let resp = resp.on_hover_text(if *active { tr!("{label}（当前）\n{tip}", "label" => label, "tip" => tip) } else { tr!("切换到 {label}（会断开现在的语音）\n{tip}", "label" => label, "tip" => tip) });
                         if resp.clicked() && !*active {
                             switch_server = Some(i);
                         }
@@ -365,7 +371,7 @@ impl App {
                     let p = ui.painter();
                     p.rect_stroke(r, CornerRadius::same(22), Stroke::new(1.0, if resp.hovered() { th::ACCENT() } else { th::BORDER() }), egui::StrokeKind::Inside);
                     crate::icons::paint(p, r.shrink(13.0), Icon::Plus, th::TEXT_DIM());
-                    if resp.on_hover_text("添加 / 管理服务器（会断开现在的连接，回到登录页）").clicked() {
+                    if resp.on_hover_text(tr("添加 / 管理服务器（会断开现在的连接，回到登录页）")).clicked() {
                         disconnect = true;
                     }
                 });
@@ -378,7 +384,7 @@ impl App {
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     if narrow {
-                        if th::icon_button(ui, Icon::Menu, if self.narrow_channels { "收起频道栏" } else { "打开频道栏：频道、成员、自己的设置" }, if self.narrow_channels { Tone::Accent } else { Tone::Normal }).clicked() {
+                        if th::icon_button(ui, Icon::Menu, if self.narrow_channels { tr("收起频道栏") } else { tr("打开频道栏：频道、成员、自己的设置") }, if self.narrow_channels { Tone::Accent } else { Tone::Normal }).clicked() {
                             self.narrow_channels = !self.narrow_channels;
                         }
                     }
@@ -394,11 +400,11 @@ impl App {
                     let transport = self.voice.transport_udp().or(self.demo.transport);
                     if !narrow {
                     match transport {
-                        Some(true) => th::pill(ui, "🔒 UDP 直连", th::GREEN(), th::GREEN_SOFT())
-                            .on_hover_text("ML-KEM-768 抗量子加密 + 端到端加密，流量随机化"),
-                        Some(false) => th::pill(ui, "🔒 TCP 隧道", th::YELLOW(), th::YELLOW_SOFT())
-                            .on_hover_text("UDP 不通或被限速，语音暂时走加密 TCP；UDP 恢复后自动切回"),
-                        None => th::pill(ui, "🔒 连接中", th::TEXT_DIM(), th::BG_ELEVATED()),
+                        Some(true) => th::pill(ui, tr("🔒 UDP 直连"), th::GREEN(), th::GREEN_SOFT())
+                            .on_hover_text(tr("ML-KEM-768 抗量子加密 + 端到端加密，流量随机化")),
+                        Some(false) => th::pill(ui, tr("🔒 TCP 隧道"), th::YELLOW(), th::YELLOW_SOFT())
+                            .on_hover_text(tr("UDP 不通或被限速，语音暂时走加密 TCP；UDP 恢复后自动切回")),
+                        None => th::pill(ui, tr("🔒 连接中"), th::TEXT_DIM(), th::BG_ELEVATED()),
                     };
                     }
                     let ping = match self.voice.ping_ms.load(Ordering::Relaxed) {
@@ -413,16 +419,16 @@ impl App {
                         } else {
                             (th::RED(), th::RED_SOFT())
                         };
-                        th::pill(ui, format!("{ping} ms"), fg, bg).on_hover_text("到服务器的往返延迟");
+                        th::pill(ui, format!("{ping} ms"), fg, bg).on_hover_text(tr("到服务器的往返延迟"));
                     }
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         match self.updater.get() {
                             crate::update::UpdateState::Available { version, url, .. } => {
                                 let auto = self.updater.can_auto_install();
-                                let b = egui::Button::new(RichText::new(format!("⬆ 新版本 v{version}")).size(12.0).color(Color32::WHITE))
+                                let b = egui::Button::new(RichText::new(tr!("⬆ 新版本 v{version}", "version" => version)).size(12.0).color(Color32::WHITE))
                                     .fill(th::ACCENT())
                                     .corner_radius(CornerRadius::same(10));
-                                let hint = if auto { "一键更新：下载并安装后自动重新打开（会断开当前语音）" } else { "打开下载页" };
+                                let hint = if auto { tr("一键更新：下载并安装后自动重新打开（会断开当前语音）") } else { tr("打开下载页") };
                                 if ui.add(b).on_hover_text(hint).clicked() {
                                     if auto {
                                         self.updater.install(ui.ctx().clone());
@@ -432,25 +438,25 @@ impl App {
                                 }
                             }
                             crate::update::UpdateState::Downloading { percent, .. } => {
-                                th::pill(ui, format!("⬇ 更新 {percent}%"), th::TEXT(), th::BG_HOVER());
+                                th::pill(ui, tr!("⬇ 更新 {percent}%", "percent" => percent), th::TEXT(), th::BG_HOVER());
                             }
                             _ => {}
                         }
-                        if ui.button(RichText::new("断开").color(th::TEXT_DIM())).on_hover_text("断开连接").clicked() {
+                        if ui.button(RichText::new(tr("断开")).color(th::TEXT_DIM())).on_hover_text(tr("断开连接")).clicked() {
                             disconnect = true;
                         }
-                        if th::icon_button(ui, Icon::Settings, "设置", Tone::Normal).clicked() {
+                        if th::icon_button(ui, Icon::Settings, tr("设置"), Tone::Normal).clicked() {
                             self.show_settings = !self.show_settings;
                         }
                         // 单栏时频道栏（左下角的闭麦 / 静音）收起来了：顶栏放两个
                         if narrow && !self.narrow_channels {
                             let deaf = self.settings.deafened.load(Ordering::Relaxed);
-                            if th::icon_button(ui, if deaf { Icon::HeadphonesOff } else { Icon::Headphones }, if deaf { "取消静音" } else { "静音：听不到别人" }, if deaf { Tone::Danger } else { Tone::Normal }).clicked() {
+                            if th::icon_button(ui, if deaf { Icon::HeadphonesOff } else { Icon::Headphones }, if deaf { tr("取消静音") } else { tr("静音：听不到别人") }, if deaf { Tone::Danger } else { Tone::Normal }).clicked() {
                                 self.settings.deafened.store(!deaf, Ordering::Relaxed);
                                 toggled_state = true;
                             }
                             let muted = self.settings.muted.load(Ordering::Relaxed);
-                            if th::icon_button(ui, if muted { Icon::MicOff } else { Icon::Mic }, if muted { "取消闭麦" } else { "闭麦" }, if muted { Tone::Danger } else { Tone::Normal }).clicked() {
+                            if th::icon_button(ui, if muted { Icon::MicOff } else { Icon::Mic }, if muted { tr("取消闭麦") } else { tr("闭麦") }, if muted { Tone::Danger } else { Tone::Normal }).clicked() {
                                 self.settings.muted.store(!muted, Ordering::Relaxed);
                                 toggled_state = true;
                             }
@@ -471,17 +477,17 @@ impl App {
                         egui::Frame::new().fill(th::GREEN_SOFT()).corner_radius(CornerRadius::same(12)).inner_margin(Margin::symmetric(12, 8)).show(ui, |ui| {
                             ui.horizontal(|ui| {
                                 ui.vertical(|ui| {
-                                    ui.label(RichText::new("语音已连接").strong().color(th::GREEN()));
+                                    ui.label(RichText::new(tr("语音已连接")).strong().color(th::GREEN()));
                                     let ch = s.channels.iter().find(|x| x.id == c).map(|x| x.name.clone()).unwrap_or_default();
                                     let ping = match self.voice.ping_ms.load(Ordering::Relaxed) {
                                         0 => self.demo.ping,
                                         p => p,
                                     };
-                                    let t = if ping > 0 { format!("{ch} · 到服务器 {ping} ms") } else { ch };
+                                    let t = if ping > 0 { tr!("{ch} · 到服务器 {ping} ms", "ch" => ch, "ping" => ping) } else { ch };
                                     ui.label(RichText::new(t).size(12.0).color(th::TEXT_DIM()));
                                 });
                                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                    if th::icon_button(ui, Icon::Leave, "离开语音频道", Tone::Danger).clicked() {
+                                    if th::icon_button(ui, Icon::Leave, tr("离开语音频道"), Tone::Danger).clicked() {
                                         s.send(ClientMsg::LeaveChannel);
                                     }
                                 });
@@ -501,10 +507,10 @@ impl App {
                                 ui.add_space(1.0);
                                 ui.add(egui::Label::new(RichText::new(name).strong()).truncate());
                                 let status = match (my_channel, &self.sharer) {
-                                    (Some(_), Some(sh)) => format!("正在共享 {}", sh.cfg.desc()),
-                                    (Some(_), None) if talking => "正在说话".into(),
-                                    (Some(_), None) => "在语音频道里".into(),
-                                    _ => "未进入语音频道".into(),
+                                    (Some(_), Some(sh)) => tr!("正在共享 {0}", "0" => video::localize_desc(&sh.cfg.desc())),
+                                    (Some(_), None) if talking => tr("正在说话").into(),
+                                    (Some(_), None) => tr("在语音频道里").into(),
+                                    _ => tr("未进入语音频道").into(),
                                 };
                                 // 自己在服务器里的编号（第 60-6 项：服务器日志里只写编号）
                                 let status = format!("{status} · #{}", s.user_id);
@@ -513,50 +519,50 @@ impl App {
                             });
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                 ui.spacing_mut().item_spacing.x = 2.0;
-                                if th::icon_button(ui, Icon::Settings, "设置", Tone::Normal).clicked() {
+                                if th::icon_button(ui, Icon::Settings, tr("设置"), Tone::Normal).clicked() {
                                     self.show_settings = !self.show_settings;
                                 }
                                 let muted = self.settings.muted.load(Ordering::Relaxed);
                                 let deaf = self.settings.deafened.load(Ordering::Relaxed);
                                 let (mk, dk) = (self.cfg.mute_key.label(), self.cfg.deafen_key.label());
-                                let dt = if deaf { format!("取消静音（{dk}）") } else { format!("静音：听不到别人（{dk}）") };
+                                let dt = if deaf { tr!("取消静音（{dk}）", "dk" => dk) } else { tr!("静音：听不到别人（{dk}）", "dk" => dk) };
                                 // 耳机旁边的小菜单（第 86 项，像 Discord）：输出设备、所有人的音量
                                 ui.menu_button(RichText::new("⌃").size(12.0).color(th::TEXT_DIM()), |ui| {
                                     ui.set_min_width(270.0);
                                     if self.output_devices.is_empty() {
                                         dev_refresh_req = true;
                                     }
-                                    ui.label(RichText::new("输出设备").size(12.0).color(th::TEXT_DIM()));
+                                    ui.label(RichText::new(tr("输出设备")).size(12.0).color(th::TEXT_DIM()));
                                     restart_audio_req |= device_combo_w(ui, "pop_out", &mut self.cfg.output_device, &self.output_devices, 250.0);
                                     ui.add_space(6.0);
-                                    ui.label(RichText::new("输出音量（所有人）").size(12.0).color(th::TEXT_DIM()));
+                                    ui.label(RichText::new(tr("输出音量（所有人）")).size(12.0).color(th::TEXT_DIM()));
                                     if th::vol_slider(ui, &mut self.cfg.output_volume, "", 190.0).changed() {
                                         self.settings.output_volume.set(self.cfg.output_volume);
                                     }
                                     ui.separator();
-                                    if ui.button("语音设置 →").clicked() {
+                                    if ui.button(tr("语音设置 →")).clicked() {
                                         self.show_settings = true;
                                         self.settings_tab = 0;
                                         ui.close();
                                     }
                                 })
                                 .response
-                                .on_hover_text("输出设备、所有人的音量");
+                                .on_hover_text(tr("输出设备、所有人的音量"));
                                 if th::icon_button(ui, if deaf { Icon::HeadphonesOff } else { Icon::Headphones }, &dt, if deaf { Tone::Danger } else { Tone::Normal }).clicked() {
                                     self.settings.deafened.store(!deaf, Ordering::Relaxed);
                                     toggled_state = true;
                                 }
-                                let mt = if muted { format!("取消闭麦（{mk}）") } else { format!("闭麦（{mk}）") };
+                                let mt = if muted { tr!("取消闭麦（{mk}）", "mk" => mk) } else { tr!("闭麦（{mk}）", "mk" => mk) };
                                 // 麦克风旁边的小菜单：输入设备、麦克风音量（带实时电平）
                                 ui.menu_button(RichText::new("⌃").size(12.0).color(th::TEXT_DIM()), |ui| {
                                     ui.set_min_width(270.0);
                                     if self.input_devices.is_empty() {
                                         dev_refresh_req = true;
                                     }
-                                    ui.label(RichText::new("输入设备").size(12.0).color(th::TEXT_DIM()));
+                                    ui.label(RichText::new(tr("输入设备")).size(12.0).color(th::TEXT_DIM()));
                                     restart_audio_req |= device_combo_w(ui, "pop_in", &mut self.cfg.input_device, &self.input_devices, 250.0);
                                     ui.add_space(6.0);
-                                    ui.label(RichText::new("麦克风音量").size(12.0).color(th::TEXT_DIM()));
+                                    ui.label(RichText::new(tr("麦克风音量")).size(12.0).color(th::TEXT_DIM()));
                                     if th::vol_slider(ui, &mut self.cfg.input_gain, "", 190.0).changed() {
                                         self.settings.input_gain.set(self.cfg.input_gain);
                                     }
@@ -564,14 +570,14 @@ impl App {
                                     level_meter(ui, self.settings.input_level_db.get(), self.cfg.vad_threshold_db, self.settings.transmitting.load(Ordering::Relaxed));
                                     ui.ctx().request_repaint_after(std::time::Duration::from_millis(50));
                                     ui.separator();
-                                    if ui.button("语音设置 →").clicked() {
+                                    if ui.button(tr("语音设置 →")).clicked() {
                                         self.show_settings = true;
                                         self.settings_tab = 0;
                                         ui.close();
                                     }
                                 })
                                 .response
-                                .on_hover_text("输入设备、麦克风音量");
+                                .on_hover_text(tr("输入设备、麦克风音量"));
                                 if th::icon_button(ui, if muted { Icon::MicOff } else { Icon::Mic }, &mt, if muted { Tone::Danger } else { Tone::Normal }).clicked() {
                                     self.settings.muted.store(!muted, Ordering::Relaxed);
                                     toggled_state = true;
@@ -583,11 +589,11 @@ impl App {
 
                 egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
                     ui.horizontal(|ui| {
-                        th::section(ui, "语音频道");
+                        th::section(ui, tr("语音频道"));
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                             if ui
-                                .add(egui::Button::new(RichText::new("＋").color(th::TEXT_DIM())).frame(false))
-                                .on_hover_text("新建语音频道")
+                                .add(egui::Button::new(RichText::new(tr("＋")).color(th::TEXT_DIM())).frame(false))
+                                .on_hover_text(tr("新建语音频道"))
                                 .clicked()
                             {
                                 self.adding_channel = !self.adding_channel;
@@ -598,7 +604,7 @@ impl App {
                         ui.horizontal(|ui| {
                             let r = ui.add(
                                 egui::TextEdit::singleline(&mut s.new_channel)
-                                    .hint_text("新频道名，回车创建")
+                                    .hint_text(tr("新频道名，回车创建"))
                                     .char_limit(32)
                                     .desired_width(ui.available_width()),
                             );
@@ -623,20 +629,20 @@ impl App {
                             // 第一行：头像 + 名字 + 闭麦 / 静音 / 身份警告
                             let resp = member_row(ui, u, speaking(u.id), |ui| {
                                 if u.deafened {
-                                    th::pill(ui, "静音", th::RED(), th::RED_SOFT()).on_hover_text("听不到别人");
+                                    th::pill(ui, voc_i18n::trc("静音@@状态"), th::RED(), th::RED_SOFT()).on_hover_text(tr("听不到别人"));
                                 } else if u.muted {
-                                    th::pill(ui, "闭麦", th::RED(), th::RED_SOFT());
+                                    th::pill(ui, voc_i18n::trc("闭麦@@状态"), th::RED(), th::RED_SOFT());
                                 }
                                 if !is_me && matches!(info, Some((Trust::Changed, _, _))) {
                                     ui.label(RichText::new("⚠").color(th::RED()))
-                                        .on_hover_text("加密身份和上次不一样，已暂停加密通信。右键核对安全码后信任。");
+                                        .on_hover_text(tr("加密身份和上次不一样，已暂停加密通信。右键核对安全码后信任。"));
                                 }
                             });
                             let e2e_tip = match info {
-                                _ if is_me => "这是你",
-                                Some((Trust::Changed, _, _)) => "⚠ 加密身份已变化，暂停加密通信",
-                                Some((_, _, true)) => "🔒 端到端加密已建立",
-                                _ => "正在建立端到端加密…",
+                                _ if is_me => tr("这是你"),
+                                Some((Trust::Changed, _, _)) => tr("⚠ 加密身份已变化，暂停加密通信"),
+                                Some((_, _, true)) => tr("🔒 端到端加密已建立"),
+                                _ => tr("正在建立端到端加密…"),
                             };
                             let resp = resp.on_hover_text(e2e_tip);
                             // 第二行：直连质量、屏幕共享
@@ -676,14 +682,14 @@ impl App {
                                     let pref = if is_me { voice::PeerRoute::default() } else { routes_by_name.get(&u.name).cloned().unwrap_or_default() };
                                     let fallback = !is_me && lnk.as_ref().is_some_and(|l| l.in_server_fallback(u.id));
                                     if pref.hide_ip {
-                                        th::pill(ui, "🔒 不透露 IP（手动）", th::TEXT_DIM(), th::BG_ELEVATED())
-                                            .on_hover_text("你选了不和他直连、互相不透露 IP：语音、画面都经服务器（语音可以经队友中转）。右键他的名字可以改");
+                                        th::pill(ui, tr("🔒 不透露 IP（手动）"), th::TEXT_DIM(), th::BG_ELEVATED())
+                                            .on_hover_text(tr("你选了不和他直连、互相不透露 IP：语音、画面都经服务器（语音可以经队友中转）。右键他的名字可以改"));
                                     } else if pref.voice == voice::VoiceRoute::Server {
-                                        th::pill(ui, "⇄ 语音走服务器（手动）", th::TEXT_DIM(), th::BG_ELEVATED())
-                                            .on_hover_text("你选了和他之间的语音走服务器（画面照常）；右键他的名字可以改回自动");
+                                        th::pill(ui, tr("⇄ 语音走服务器（手动）"), th::TEXT_DIM(), th::BG_ELEVATED())
+                                            .on_hover_text(tr("你选了和他之间的语音走服务器（画面照常）；右键他的名字可以改回自动"));
                                     } else if fallback {
-                                        th::pill(ui, "⇄ 语音暂走服务器", th::YELLOW(), th::BG_ELEVATED())
-                                            .on_hover_text("语音优先：你说话时他没听到（直连 / 中转那条路不通），先改经服务器发给他，一分钟后再试回直连");
+                                        th::pill(ui, tr("⇄ 语音暂走服务器"), th::YELLOW(), th::BG_ELEVATED())
+                                            .on_hover_text(tr("语音优先：你说话时他没听到（直连 / 中转那条路不通），先改经服务器发给他，一分钟后再试回直连"));
                                     } else {
                                         match (via, q) {
                                             (Some(r), q) if !q.is_some_and(|q| voice_direct && !q.unstable) => {
@@ -698,15 +704,13 @@ impl App {
                                         }
                                     }
                                     if !pref.hide_ip && (pref.voice == voice::VoiceRoute::Direct || pref.video == voice::RoutePref::Direct) {
-                                        th::pill(ui, "手动直连", th::ACCENT_HOVER(), th::ACCENT_SOFT())
-                                            .on_hover_text(format!("你选了：{}。打通了就一直直连；打不通时仍走服务器。右键可以改回自动", pref.label()));
+                                        th::pill(ui, tr("手动直连"), th::ACCENT_HOVER(), th::ACCENT_SOFT())
+                                            .on_hover_text(tr!("你选了：{0}。打通了就一直直连；打不通时仍走服务器。右键可以改回自动", "0" => pref.label()));
                                     }
                                     if let voice::VoiceRoute::Via(n) = &pref.voice {
                                         if !pref.hide_ip && lnk.as_ref().is_some_and(|l| l.manual_via_unmet(u.id).is_some()) {
-                                            th::pill(ui, format!("经 {n} 中转暂不可用"), th::YELLOW(), th::BG_ELEVATED()).on_hover_text(format!(
-                                                "你选了语音经 {n} 中转，但现在安排不了：{n} 不在频道、关了「帮队友中转」、和你们俩没打通，\
-                                                 或者对方选了走服务器 / 选了别的中转人。冲突时按更保守的，现在先走服务器"
-                                            ));
+                                            th::pill(ui, tr!("经 {n} 中转暂不可用", "n" => n), th::YELLOW(), th::BG_ELEVATED()).on_hover_text(tr!("你选了语音经 {n} 中转，但现在安排不了：{n} 不在频道、关了「帮队友中转」、和你们俩没打通，\
+                                                 或者对方选了走服务器 / 选了别的中转人。冲突时按更保守的，现在先走服务器", "n" => n));
                                         }
                                     }
                                     if relaying > 0 {
@@ -715,14 +719,7 @@ impl App {
                                         let lines: Vec<String> = mine
                                             .iter()
                                             .map(|r| {
-                                                format!(
-                                                    "{} → {}：{} ms（服务器 {} ms，快 {} ms）",
-                                                    name_of(r.from),
-                                                    name_of(r.to),
-                                                    r.ms,
-                                                    r.server_ms,
-                                                    r.server_ms.saturating_sub(r.ms)
-                                                )
+                                                tr!("{0} → {1}：{2} ms（服务器 {3} ms，快 {4} ms）", "0" => name_of(r.from), "1" => name_of(r.to), "2" => r.ms, "3" => r.server_ms, "4" => r.server_ms.saturating_sub(r.ms))
                                             })
                                             .collect();
                                         let mut pairs: Vec<(u32, u32)> = mine.iter().map(|r| (r.from.min(r.to), r.from.max(r.to))).collect();
@@ -732,52 +729,48 @@ impl App {
                                         people.sort();
                                         people.dedup();
                                         let label = match pairs.as_slice() {
-                                            [(a, b)] => format!("🔁 帮 {} ↔ {} 中转", name_of(*a), name_of(*b)),
-                                            _ => format!("🔁 帮 {} 人中转", people.len()),
+                                            [(a, b)] => tr!("🔁 帮 {0} ↔ {1} 中转", "0" => name_of(*a), "1" => name_of(*b)),
+                                            _ => tr!("🔁 帮 {0} 人中转", "0" => people.len()),
                                         };
-                                        th::pill(ui, label, th::GREEN(), th::GREEN_SOFT()).on_hover_text(format!(
-                                            "你和队友的直连又快又稳，服务器安排你帮他们转发语音（约占上行 {:.2} Mbps）：\n{}\n可以在 设置 → 网络 里关闭。",
-                                            mine.len() as f64 * voice::VOICE_COST_BPS as f64 / 1e6,
-                                            lines.join("\n")
-                                        ));
+                                        th::pill(ui, label, th::GREEN(), th::GREEN_SOFT()).on_hover_text(tr!("你和队友的直连又快又稳，服务器安排你帮他们转发语音（约占上行 {0} Mbps）：\n{1}\n可以在 设置 → 网络 里关闭。", "0" => format!("{:.2}", mine.len() as f64 * voice::VOICE_COST_BPS as f64 / 1e6), "1" => lines.join("\n")));
                                     }
                                     if let Some(name) = &u.music {
-                                        let tip = if is_me { "你正在放伴奏" } else { "伴奏中。右键名字可以单独调伴奏音量" };
+                                        let tip = if is_me { tr("你正在放伴奏") } else { tr("伴奏中。右键名字可以单独调伴奏音量") };
                                         // 程序名是端到端发来的（服务器只知道在放伴奏）；自己的直接用本地的
                                         let real = if is_me {
                                             self.music.as_ref().map(|m| m.name.clone())
                                         } else {
                                             s.e2e.as_ref().and_then(|e| e.lock().unwrap().profiles.get(&u.id).and_then(|p| p.music.clone()))
                                         };
-                                        let name = real.unwrap_or_else(|| name.clone());
+                                        let name = real.unwrap_or_else(|| voc_i18n::tr_dyn(name)); // 旧版本 / 还没收到端到端资料时是占位的「伴奏」
                                         th::pill(ui, format!("🎵 {name}"), th::ACCENT_HOVER(), th::ACCENT_SOFT()).on_hover_text(tip);
                                     }
-                                    if let Some(desc) = &u.sharing {
+                                    if let Some(desc) = &u.sharing.as_deref().map(video::localize_desc) {
                                         if is_me {
-                                            th::pill(ui, format!("🖥 共享中 {desc}"), th::ACCENT_HOVER(), th::ACCENT_SOFT());
+                                            th::pill(ui, tr!("🖥 共享中 {desc}", "desc" => desc), th::ACCENT_HOVER(), th::ACCENT_SOFT());
                                         } else if here && video::av1_only(desc) && !video::can_decode_av1() && !self.views.contains_key(&u.id) {
                                             // 共享者强制 AV1、本机解不了：看不了，写原因（第 61 项）
-                                            th::pill(ui, format!("🖥 共享中 {desc} · 你看不了"), th::TEXT_DIM(), th::BG_ELEVATED()).on_hover_text(
-                                                "共享者设置了「强制 AV1 编码」，你这台电脑解不了 AV1。\n\
+                                            th::pill(ui, tr!("🖥 共享中 {desc} · 你看不了", "desc" => desc), th::TEXT_DIM(), th::BG_ELEVATED()).on_hover_text(
+                                                tr("共享者设置了「强制 AV1 编码」，你这台电脑解不了 AV1。\n\
                                                  能解 AV1 需要支持 AV1 解码的显卡（NVIDIA RTX 30 系、AMD RX 6000、Intel Arc / 11 代酷睿核显及以后），\n\
-                                                 并装好 Windows 的「AV1 视频扩展」。也可以请共享者关掉「强制 AV1」。",
+                                                 并装好 Windows 的「AV1 视频扩展」。也可以请共享者关掉「强制 AV1」。"),
                                             );
                                         } else if here {
                                             let watching = self.views.contains_key(&u.id);
                                             let (txt, fg, bg) = if watching {
-                                                ("📺 观看中".to_string(), Color32::WHITE, th::ACCENT())
+                                                (tr("📺 观看中").to_string(), Color32::WHITE, th::ACCENT())
                                             } else {
-                                                (format!("📺 观看 {desc}"), th::ACCENT_HOVER(), th::ACCENT_SOFT())
+                                                (tr!("📺 观看 {desc}", "desc" => desc), th::ACCENT_HOVER(), th::ACCENT_SOFT())
                                             };
                                             let b = egui::Button::new(RichText::new(txt).size(12.0).color(fg))
                                                 .fill(bg)
                                                 .corner_radius(CornerRadius::same(10))
                                                 .min_size(Vec2::new(0.0, 22.0));
-                                            if ui.add(b).on_hover_text(if watching { "关闭画面" } else { "观看屏幕共享" }).clicked() {
+                                            if ui.add(b).on_hover_text(if watching { tr("关闭画面") } else { tr("观看屏幕共享") }).clicked() {
                                                 watch_toggle = Some((u.id, !watching));
                                             }
                                         } else {
-                                            th::pill(ui, "🖥 共享中", th::TEXT_DIM(), th::BG_ELEVATED());
+                                            th::pill(ui, tr("🖥 共享中"), th::TEXT_DIM(), th::BG_ELEVATED());
                                         }
                                     }
                                 });
@@ -786,7 +779,7 @@ impl App {
                                 resp.context_menu(|ui| {
                                     ui.set_min_width(240.0);
                                     ui.label(RichText::new(&u.name).strong());
-                                    if ui.button("💬 私聊").on_hover_text("只有你们两个看得到，端到端加密，关闭标签或关掉 VOC 后清除").clicked() {
+                                    if ui.button(tr("💬 私聊")).on_hover_text(tr("只有你们两个看得到，端到端加密，关闭标签或关掉 VOC 后清除")).clicked() {
                                         open_dm = Some(u.name.clone());
                                         ui.close();
                                     }
@@ -800,39 +793,39 @@ impl App {
                                         let mut r = cur.clone();
                                         ui.separator();
                                         ui.add_enabled_ui(!r.hide_ip, |ui| {
-                                            ui.label(RichText::new("语音线路（两个方向都按这个）").size(12.0).color(th::TEXT_DIM()));
-                                            ui.radio_value(&mut r.voice, V::Auto, "自动（推荐）")
-                                                .on_hover_text("能直连就直连；不稳、绕远或超出上行预算时自动走服务器或队友中转。\n你说话他却没听到时会自动先改走服务器");
-                                            ui.radio_value(&mut r.voice, V::Direct, "强制 P2P 直连")
-                                                .on_hover_text("打通了就一直直连，不因丢包、绕远或上行预算切走；打不通时仍走服务器，保证听得到");
-                                            ui.radio_value(&mut r.voice, V::Server, "走服务器")
-                                                .on_hover_text("语音不直连、也不经队友中转（画面照常）。「我能听到他、他听不到我」时可以先试这个");
+                                            ui.label(RichText::new(tr("语音线路（两个方向都按这个）")).size(12.0).color(th::TEXT_DIM()));
+                                            ui.radio_value(&mut r.voice, V::Auto, tr("自动（推荐）"))
+                                                .on_hover_text(tr("能直连就直连；不稳、绕远或超出上行预算时自动走服务器或队友中转。\n你说话他却没听到时会自动先改走服务器"));
+                                            ui.radio_value(&mut r.voice, V::Direct, tr("强制 P2P 直连"))
+                                                .on_hover_text(tr("打通了就一直直连，不因丢包、绕远或上行预算切走；打不通时仍走服务器，保证听得到"));
+                                            ui.radio_value(&mut r.voice, V::Server, tr("走服务器"))
+                                                .on_hover_text(tr("语音不直连、也不经队友中转（画面照常）。「我能听到他、他听不到我」时可以先试这个"));
                                             let others: Vec<&String> = relay_choices.iter().filter(|n| **n != u.name).collect();
                                             if !others.is_empty() {
                                                 ui.horizontal(|ui| {
                                                     let via_now = matches!(r.voice, V::Via(_));
                                                     let label = match &r.voice {
-                                                        V::Via(n) => format!("经 {n} 中转"),
-                                                        _ => "经某个队友中转…".into(),
+                                                        V::Via(n) => tr!("经 {n} 中转", "n" => n),
+                                                        _ => tr("经某个队友中转…").into(),
                                                     };
                                                     egui::ComboBox::from_id_salt(("via", u.id)).selected_text(RichText::new(label).color(if via_now { th::ACCENT_HOVER() } else { th::TEXT_DIM() })).show_ui(ui, |ui| {
                                                         for n in others {
-                                                            ui.selectable_value(&mut r.voice, V::Via(n.clone()), format!("经 {n} 中转"));
+                                                            ui.selectable_value(&mut r.voice, V::Via(n.clone()), tr!("经 {n} 中转", "n" => n));
                                                         }
                                                     })
                                                     .response
-                                                    .on_hover_text("你说给他、他说给你都经这个队友转（他要开着「帮队友中转」、和你们俩都打通）。\n安排不了时走服务器，不会换别人");
+                                                    .on_hover_text(tr("你说给他、他说给你都经这个队友转（他要开着「帮队友中转」、和你们俩都打通）。\n安排不了时走服务器，不会换别人"));
                                                 });
                                             }
-                                            ui.label(RichText::new("画面线路（共享 / 观看）").size(12.0).color(th::TEXT_DIM()));
+                                            ui.label(RichText::new(tr("画面线路（共享 / 观看）")).size(12.0).color(th::TEXT_DIM()));
                                             ui.horizontal(|ui| {
-                                                ui.radio_value(&mut r.video, R::Auto, "自动");
-                                                ui.radio_value(&mut r.video, R::Direct, "强制直连");
-                                                ui.radio_value(&mut r.video, R::Server, "走服务器");
+                                                ui.radio_value(&mut r.video, R::Auto, tr("自动"));
+                                                ui.radio_value(&mut r.video, R::Direct, tr("强制直连"));
+                                                ui.radio_value(&mut r.video, R::Server, tr("走服务器"));
                                             });
                                         });
-                                        ui.checkbox(&mut r.hide_ip, "完全不透露 IP（不和他直连）").on_hover_text(
-                                            "你们俩互相看不到对方的 IP：不打洞，语音、画面都不直连（语音可以经队友中转）。\n改语音或画面线路只影响那一项，不会断开其他人",
+                                        ui.checkbox(&mut r.hide_ip, tr("完全不透露 IP（不和他直连）")).on_hover_text(
+                                            tr("你们俩互相看不到对方的 IP：不打洞，语音、画面都不直连（语音可以经队友中转）。\n改语音或画面线路只影响那一项，不会断开其他人"),
                                         );
                                         if r != cur {
                                             route_change = Some((u.name.clone(), r));
@@ -842,7 +835,7 @@ impl App {
                                     {
                                         let mut m = self.mixer.lock().unwrap();
                                         let mut v = m.volume(u.id);
-                                        if th::vol_slider(ui, &mut v, "音量", 130.0).changed() {
+                                        if th::vol_slider(ui, &mut v, tr("音量"), 130.0).changed() {
                                             m.set_volume(u.id, v);
                                         }
                                     }
@@ -850,7 +843,7 @@ impl App {
                                         let sid = crate::audio::stream_mixer_id(voc_proto::udp::SHARE_AUDIO, u.id);
                                         let mut m = self.mixer.lock().unwrap();
                                         let mut v = m.volume(sid);
-                                        if th::vol_slider(ui, &mut v, "共享声音", 130.0).changed() {
+                                        if th::vol_slider(ui, &mut v, tr("共享声音"), 130.0).changed() {
                                             m.set_volume(sid, v);
                                         }
                                     }
@@ -860,16 +853,8 @@ impl App {
                                         let mut v = m.volume(mid);
                                         // 伴奏的播放情况（第 90 项）：卡的时候看是网络（补音 / 播空多）还是对方那边
                                         let a = m.stream_stats(mid).unwrap_or_default();
-                                        let tip = format!(
-                                            "只调你自己听到的伴奏大小\n\n缓冲 {} ms（目标 {}）· 丢了补出来 {} 帧 · 播空 {} 次 · 积压丢弃 {} 次 · 播放速度 {:+.1}%",
-                                            a.buffered_ms,
-                                            a.target_ms,
-                                            a.concealed,
-                                            a.underruns,
-                                            a.drops,
-                                            a.rate_permille as f32 / 10.0
-                                        );
-                                        if th::vol_slider(ui, &mut v, "伴奏", 130.0).on_hover_text(tip).changed() {
+                                        let tip = tr!("只调你自己听到的伴奏大小\n\n缓冲 {0} ms（目标 {1}）· 丢了补出来 {2} 帧 · 播空 {3} 次 · 积压丢弃 {4} 次 · 播放速度 {5}%", "0" => a.buffered_ms, "1" => a.target_ms, "2" => a.concealed, "3" => a.underruns, "4" => a.drops, "5" => format!("{:+.1}", a.rate_permille as f32 / 10.0));
+                                        if th::vol_slider(ui, &mut v, tr("伴奏"), 130.0).on_hover_text(tip).changed() {
                                             m.set_volume(mid, v);
                                         }
                                     }
@@ -880,7 +865,7 @@ impl App {
                                         _ => self.voice.ping_ms.load(Ordering::Relaxed).max(1),
                                     };
                                     let (m2e, parts) = latency.mouth_to_ear(u.id, one_way);
-                                    ui.label(RichText::new(format!("听他说话的延迟：约 {m2e} ms")).size(12.5).color(th::TEXT()));
+                                    ui.label(RichText::new(tr!("听他说话的延迟：约 {m2e} ms", "m2e" => m2e)).size(12.5).color(th::TEXT()));
                                     ui.label(RichText::new(parts).size(12.0).color(th::TEXT_FAINT()));
                                     if let Some(r) = via {
                                         ui.label(
@@ -890,19 +875,16 @@ impl App {
                                         );
                                     } else if let Some(q) = direct.get(&u.id) {
                                         ui.label(
-                                            RichText::new(format!(
-                                                "P2P：延迟 {} ms · 丢包 {}% · 抖动 {} ms",
-                                                q.rtt_ms, q.loss_pct, q.jitter_ms
-                                            ))
+                                            RichText::new(tr!("P2P：延迟 {0} ms · 丢包 {1}% · 抖动 {2} ms", "0" => q.rtt_ms, "1" => q.loss_pct, "2" => q.jitter_ms))
                                             .size(12.0)
                                             .color(th::TEXT_DIM()),
                                         );
                                     }
                                     if let Some((trust, code, _)) = info {
                                         ui.separator();
-                                        ui.label(RichText::new("对方的安全码").size(12.0).color(th::TEXT_DIM()));
+                                        ui.label(RichText::new(tr("对方的安全码")).size(12.0).color(th::TEXT_DIM()));
                                         ui.label(RichText::new(code).monospace());
-                                        if *trust == Trust::Changed && ui.button("✅ 已核对，信任新身份").clicked() {
+                                        if *trust == Trust::Changed && ui.button(tr("✅ 已核对，信任新身份")).clicked() {
                                             trust_id = Some(u.id);
                                             ui.close();
                                         }
@@ -915,12 +897,12 @@ impl App {
                     let idle: Vec<&UserInfo> = s.users.iter().filter(|u| u.channel_id.is_none()).collect();
                     if !idle.is_empty() {
                         ui.add_space(12.0);
-                        th::section(ui, &format!("在线 — {}", idle.len()));
+                        th::section(ui, &tr!("在线 — {0}", "0" => idle.len()));
                         for u in idle {
                             let resp = member_row(ui, u, false, |_| {});
                             if u.id != s.user_id {
                                 resp.context_menu(|ui| {
-                                    if ui.button("💬 私聊").clicked() {
+                                    if ui.button(tr("💬 私聊")).clicked() {
                                         open_dm = Some(u.name.clone());
                                         ui.close();
                                     }
@@ -953,10 +935,10 @@ impl App {
                 if !s.dms.is_empty() || my_channel.is_some() {
                     egui::Panel::top("chat_tabs").frame(egui::Frame::new().inner_margin(Margin::symmetric(0, 4))).show(ui, |ui| {
                         ui.horizontal_wrapped(|ui| {
-                            if my_channel.is_some() && th::tab(ui, Icon::Grid, "语音房间", room_on, 0).on_hover_text("频道里的人、屏幕共享和控制栏").clicked() {
+                            if my_channel.is_some() && th::tab(ui, Icon::Grid, tr("语音房间"), room_on, 0).on_hover_text(tr("频道里的人、屏幕共享和控制栏")).clicked() {
                                 self.room_view = true;
                             }
-                            if th::tab(ui, Icon::Hash, "频道聊天", !room_on && s.chat_tab.is_none(), 0).clicked() {
+                            if th::tab(ui, Icon::Hash, tr("频道聊天"), !room_on && s.chat_tab.is_none(), 0).clicked() {
                                 self.room_view = false;
                                 switch_tab = Some(None);
                             }
@@ -966,7 +948,7 @@ impl App {
                                     self.room_view = false;
                                     switch_tab = Some(Some(t.peer.clone()));
                                 }
-                                if sel && ui.small_button("✕").on_hover_text("关闭并清除这段私聊（阅后即焚）").clicked() {
+                                if sel && ui.small_button("✕").on_hover_text(tr("关闭并清除这段私聊（阅后即焚）")).clicked() {
                                     close_dm = Some(t.peer.clone());
                                 }
                             }
@@ -992,20 +974,20 @@ impl App {
                                 .show(ui, |ui| {
                                     ui.horizontal(|ui| {
                                         ui.spacing_mut().item_spacing.x = 6.0;
-                                        if th::tool_button(ui, if muted { Icon::MicOff } else { Icon::Mic }, if muted { "已闭麦" } else { "闭麦" }, muted, false).clicked() {
+                                        if th::tool_button(ui, if muted { Icon::MicOff } else { Icon::Mic }, if muted { tr("已闭麦") } else { tr("闭麦") }, muted, false).clicked() {
                                             self.settings.muted.store(!muted, Ordering::Relaxed);
                                             toggled_state = true;
                                         }
-                                        if th::tool_button(ui, if deaf { Icon::HeadphonesOff } else { Icon::Headphones }, if deaf { "已静音" } else { "静音" }, deaf, false).clicked() {
+                                        if th::tool_button(ui, if deaf { Icon::HeadphonesOff } else { Icon::Headphones }, if deaf { tr("已静音") } else { tr("静音") }, deaf, false).clicked() {
                                             self.settings.deafened.store(!deaf, Ordering::Relaxed);
                                             toggled_state = true;
                                         }
                                         let sharing = self.sharer.is_some();
-                                        if th::tool_button(ui, Icon::Screen, if sharing { "共享中" } else { "共享屏幕" }, sharing, false).clicked() {
+                                        if th::tool_button(ui, Icon::Screen, if sharing { tr("共享中") } else { tr("共享屏幕") }, sharing, false).clicked() {
                                             self.show_share = true;
                                         }
-                                        if th::tool_button(ui, Icon::Music, "伴奏", self.music.is_some(), false)
-                                            .on_hover_text("把某个程序的声音放给频道里的人")
+                                        if th::tool_button(ui, Icon::Music, tr("伴奏"), self.music.is_some(), false)
+                                            .on_hover_text(tr("把某个程序的声音放给频道里的人"))
                                             .clicked()
                                         {
                                             self.music_window = !self.music_window;
@@ -1015,7 +997,7 @@ impl App {
                                         }
                                         let (r, _) = ui.allocate_exact_size(Vec2::new(1.0, 36.0), Sense::hover());
                                         ui.painter().rect_filled(r, CornerRadius::ZERO, th::BORDER());
-                                        if th::tool_button(ui, Icon::Leave, "离开", false, true).clicked() {
+                                        if th::tool_button(ui, Icon::Leave, tr("离开"), false, true).clicked() {
                                             s.send(ClientMsg::LeaveChannel);
                                         }
                                     });
@@ -1027,7 +1009,7 @@ impl App {
                         ui.horizontal(|ui| {
                             crate::icons::show(ui, Icon::Speaker, 18.0, th::TEXT_FAINT());
                             ui.label(RichText::new(&ch_name).size(16.0).strong());
-                            ui.label(RichText::new(format!("{} 人", members.len())).color(th::TEXT_FAINT()));
+                            ui.label(RichText::new(tr!("{0} 人", "0" => members.len())).color(th::TEXT_FAINT()));
                         });
                         ui.add_space(8.0);
                         // 屏幕共享卡片；正在看、没弹出、没全屏的直接把画面嵌在这里（第 59 项效果图），不再浮一个窗口
@@ -1059,7 +1041,7 @@ impl App {
                                     continue;
                                 }
                             }
-                            let desc = u.sharing.clone().unwrap_or_default();
+                            let desc = video::localize_desc(&u.sharing.clone().unwrap_or_default());
                             let is_me = u.id == s.user_id;
                             egui::Frame::new()
                                 .fill(th::BG_BASE())
@@ -1071,26 +1053,26 @@ impl App {
                                     ui.horizontal(|ui| {
                                         crate::icons::show(ui, Icon::Screen, 22.0, th::ACCENT_HOVER());
                                         ui.vertical(|ui| {
-                                            let title = if is_me { "你正在共享屏幕".to_string() } else { format!("{} 的屏幕", u.name) };
+                                            let title = if is_me { tr("你正在共享屏幕").to_string() } else { tr!("{0} 的屏幕", "0" => u.name) };
                                             ui.label(RichText::new(title).strong());
-                                            let audio = if u.share_audio { " · 带声音" } else { "" };
+                                            let audio = if u.share_audio { tr(" · 带声音") } else { "" };
                                             ui.label(RichText::new(format!("{desc}{audio}")).size(12.0).color(th::TEXT_FAINT()));
                                         });
                                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                             if is_me {
-                                                if ui.button("详情 / 停止").clicked() {
+                                                if ui.button(tr("详情 / 停止")).clicked() {
                                                     self.show_share = true;
                                                 }
                                             } else if video::av1_only(&desc) && !video::can_decode_av1() && !self.views.contains_key(&u.id) {
-                                                ui.label(RichText::new("你看不了：共享者强制 AV1，这台电脑解不了 AV1").size(12.0).color(th::YELLOW()));
+                                                ui.label(RichText::new(tr("你看不了：共享者强制 AV1，这台电脑解不了 AV1")).size(12.0).color(th::YELLOW()));
                                             } else {
                                                 let watching = self.views.contains_key(&u.id);
                                                 if watching {
-                                                    if ui.button("关闭画面").clicked() {
+                                                    if ui.button(tr("关闭画面")).clicked() {
                                                         watch_toggle = Some((u.id, false));
                                                     }
-                                                    ui.label(RichText::new("观看中").color(th::ACCENT_HOVER()));
-                                                } else if th::primary_button(ui, "观看", 88.0, true).clicked() {
+                                                    ui.label(RichText::new(tr("观看中")).color(th::ACCENT_HOVER()));
+                                                } else if th::primary_button(ui, tr("观看"), 88.0, true).clicked() {
                                                     watch_toggle = Some((u.id, true));
                                                 }
                                             }
@@ -1116,13 +1098,13 @@ impl App {
                                             0 => self.demo.ping,
                                             p => p,
                                         };
-                                        (format!("到服务器 {ping} ms"), th::TEXT_FAINT())
+                                        (tr!("到服务器 {ping} ms", "ping" => ping), th::TEXT_FAINT())
                                     } else {
                                         let via = me_id.and_then(|me| relay_routes.iter().find(|r| (r.from == u.id && r.to == me) || (r.from == me && r.to == u.id)).copied());
                                         match (via, direct.get(&u.id)) {
-                                            (Some(r), _) => (format!("经 {} {} ms", name_of(r.via), r.ms), th::YELLOW()),
-                                            (None, Some(q)) if alloc_voice.contains(&u.id) && !q.unstable => (format!("直连 {} ms", q.rtt_ms), th::GREEN()),
-                                            _ => ("经服务器".to_string(), th::TEXT_FAINT()),
+                                            (Some(r), _) => (tr!("经 {0} {1} ms", "0" => name_of(r.via), "1" => r.ms), th::YELLOW()),
+                                            (None, Some(q)) if alloc_voice.contains(&u.id) && !q.unstable => (tr!("直连 {0} ms", "0" => q.rtt_ms), th::GREEN()),
+                                            _ => (tr("经服务器").to_string(), th::TEXT_FAINT()),
                                         }
                                     };
                                     let (rect, resp) = ui.allocate_exact_size(Vec2::new(tw, tile_h), Sense::hover());
@@ -1147,7 +1129,7 @@ impl App {
                                             p.rect_filled(r, CornerRadius::same(2), th::GREEN());
                                         }
                                     }
-                                    let name = if is_me { format!("{}（我）", u.name) } else { u.name.clone() };
+                                    let name = if is_me { tr!("{0}（我）", "0" => u.name) } else { u.name.clone() };
                                     if compact {
                                         // 矮卡片：头像右边上面名字、下面线路
                                         let room = (rect.right() - 36.0 - (c.x + rad + 10.0)).max(20.0);
@@ -1199,13 +1181,13 @@ impl App {
                                         crate::icons::paint(p, b.shrink(5.0), if u.deafened { Icon::HeadphonesOff } else { Icon::MicOff }, th::RED());
                                     }
                                     resp.on_hover_text(if u.deafened {
-                                        "静音中（听不到别人）"
+                                        tr("静音中（听不到别人）")
                                     } else if u.muted {
-                                        "闭麦中"
+                                        tr("闭麦中")
                                     } else if talking {
-                                        "正在说话"
+                                        tr("正在说话")
                                     } else {
-                                        "鼠标放在卡片上可以调他的音量（拖滑块或滚轮）；右键左侧名单里的名字可以调线路、私聊"
+                                        tr("鼠标放在卡片上可以调他的音量（拖滑块或滚轮）；右键左侧名单里的名字可以调线路、私聊")
                                     });
                                 }
                             });
@@ -1243,7 +1225,7 @@ impl App {
                 egui::Panel::top("chat_search").frame(egui::Frame::new().inner_margin(Margin::symmetric(0, 4))).show(ui, |ui| {
                     ui.horizontal(|ui| {
                         crate::icons::show(ui, Icon::Search, 16.0, th::TEXT_FAINT());
-                        let r = ui.add(egui::TextEdit::singleline(&mut self.chat_search).hint_text("搜索聊天（只在本机的记录里搜）").desired_width(220.0));
+                        let r = ui.add(egui::TextEdit::singleline(&mut self.chat_search).hint_text(tr("搜索聊天（只在本机的记录里搜）")).desired_width(220.0));
                         if r.changed() {
                             self.chat_search_hit = usize::MAX; // 新的搜索：跳到最近的一条
                             self.chat_search_jump = true;
@@ -1251,22 +1233,22 @@ impl App {
                         if !search_q.is_empty() {
                             let n = search_hits.len();
                             if n == 0 {
-                                ui.label(RichText::new("没找到").size(12.0).color(th::TEXT_FAINT()));
+                                ui.label(RichText::new(tr("没找到")).size(12.0).color(th::TEXT_FAINT()));
                             } else {
                                 if self.chat_search_hit == usize::MAX {
                                     self.chat_search_hit = n - 1;
                                 }
                                 ui.label(RichText::new(format!("{} / {n}", self.chat_search_hit + 1)).size(12.0).color(th::TEXT_DIM()));
-                                if ui.small_button("▲").on_hover_text("上一条").clicked() || (r.has_focus() && ui.input(|i| i.key_pressed(egui::Key::ArrowUp))) {
+                                if ui.small_button("▲").on_hover_text(tr("上一条")).clicked() || (r.has_focus() && ui.input(|i| i.key_pressed(egui::Key::ArrowUp))) {
                                     self.chat_search_hit = self.chat_search_hit.saturating_sub(1);
                                     self.chat_search_jump = true;
                                 }
-                                if ui.small_button("▼").on_hover_text("下一条").clicked() || (r.has_focus() && ui.input(|i| i.key_pressed(egui::Key::ArrowDown))) {
+                                if ui.small_button("▼").on_hover_text(tr("下一条")).clicked() || (r.has_focus() && ui.input(|i| i.key_pressed(egui::Key::ArrowDown))) {
                                     self.chat_search_hit = (self.chat_search_hit + 1).min(n - 1);
                                     self.chat_search_jump = true;
                                 }
                             }
-                            if ui.small_button("✕").on_hover_text("清除搜索").clicked() {
+                            if ui.small_button("✕").on_hover_text(tr("清除搜索")).clicked() {
                                 self.chat_search.clear();
                             }
                         }
@@ -1277,7 +1259,7 @@ impl App {
                 egui::Panel::bottom("chat_input").frame(egui::Frame::new().inner_margin(Margin::symmetric(0, 8))).show(ui, |ui| {
                     if mic_silent {
                         ui.label(
-                            RichText::new("⚠ 你的麦克风一直完全没有声音，别人听不到你。请检查 Windows 设置 → 隐私和安全性 → 麦克风（「允许桌面应用访问麦克风」要打开），或在 设置 → 音频 换一个麦克风。")
+                            RichText::new(tr("⚠ 你的麦克风一直完全没有声音，别人听不到你。请检查 Windows 设置 → 隐私和安全性 → 麦克风（「允许桌面应用访问麦克风」要打开），或在 设置 → 音频 换一个麦克风。"))
                                 .size(12.0)
                                 .color(th::YELLOW()),
                         );
@@ -1294,7 +1276,7 @@ impl App {
                             .collect();
                         if !names.is_empty() {
                             ui.horizontal_wrapped(|ui| {
-                                ui.label(RichText::new("提及：").size(12.0).color(th::TEXT_DIM()));
+                                ui.label(RichText::new(tr("提及：")).size(12.0).color(th::TEXT_DIM()));
                                 for n in names {
                                     if ui.small_button(format!("@{n}")).clicked() {
                                         let at = s.chat_input.rfind('@').unwrap_or(s.chat_input.len());
@@ -1313,8 +1295,8 @@ impl App {
                     if let Some((_, r)) = &self.reply_to {
                         let mut cancel = false;
                         ui.horizontal(|ui| {
-                            ui.label(RichText::new(format!("↪ 回复 {}：{}", r.name, r.text)).size(12.5).color(th::TEXT_DIM()));
-                            if ui.small_button("✕").on_hover_text("不回复了").clicked() {
+                            ui.label(RichText::new(tr!("↪ 回复 {0}：{1}", "0" => r.name, "1" => r.text)).size(12.5).color(th::TEXT_DIM()));
+                            if ui.small_button("✕").on_hover_text(tr("不回复了")).clicked() {
                                 cancel = true;
                             }
                         });
@@ -1331,7 +1313,7 @@ impl App {
                           ui.horizontal(|ui| {
                             if ui
                                 .add(egui::Button::new(RichText::new("🖼").size(16.0)).frame(false))
-                                .on_hover_text("发送图片（只发给同频道的人，最大 20 MB，端到端加密）\n也可以 Ctrl+V 粘贴截图，或把图片拖进窗口")
+                                .on_hover_text(tr("发送图片（只发给同频道的人，最大 20 MB，端到端加密）\n也可以 Ctrl+V 粘贴截图，或把图片拖进窗口"))
                                 .clicked()
                             {
                                 pick_image = true;
@@ -1339,19 +1321,19 @@ impl App {
                             if let Some(p) = s.chat_tab.clone() {
                                 if ui
                                     .add(egui::Button::new(RichText::new("📎").size(16.0)).frame(false))
-                                    .on_hover_text("发送文件（最大 500 MB，一次一个）\n只走你们之间的 P2P 直连，不经过服务器；对方点「接收」选好保存位置才开始传\n也可以把文件拖进这个私聊，或在资源管理器里复制文件后在这里按 Ctrl+V")
+                                    .on_hover_text(tr("发送文件（最大 500 MB，一次一个）\n只走你们之间的 P2P 直连，不经过服务器；对方点「接收」选好保存位置才开始传\n也可以把文件拖进这个私聊，或在资源管理器里复制文件后在这里按 Ctrl+V"))
                                     .clicked()
                                 {
                                     if let Some(id) = s.id_by_name(&p) {
                                         send_file = Some((id, p.clone(), None));
                                     } else {
-                                        s.dm(&p).lines.push(ChatLine::System("对方不在线，不能发文件".into()));
+                                        s.dm(&p).lines.push(ChatLine::System(tr("对方不在线，不能发文件").into()));
                                     }
                                 }
                             }
                             let hint = match &s.chat_tab {
-                                Some(p) => format!("私聊 {p}…（只有对方看得到 · 端到端加密）"),
-                                None => "发送消息…（回车发送 · @ 提及某人 · 端到端加密）".to_string(),
+                                Some(p) => tr!("私聊 {p}…（只有对方看得到 · 端到端加密）", "p" => p),
+                                None => tr("发送消息…（回车发送 · @ 提及某人 · 端到端加密）").to_string(),
                             };
                             let r = ui.add(
                                 egui::TextEdit::singleline(&mut s.chat_input)
@@ -1384,7 +1366,7 @@ impl App {
                                         });
                                     } else {
                                         t.lines.push(ChatLine::System(
-                                            if id.is_none() { "对方不在线，消息没有发出" } else { "和对方的加密尚未建立（或身份待核对），消息没有发出" }.into(),
+                                            if id.is_none() { tr("对方不在线，消息没有发出") } else { tr("和对方的加密尚未建立（或身份待核对），消息没有发出") }.into(),
                                         ));
                                         s.chat_input = text;
                                     }
@@ -1398,10 +1380,7 @@ impl App {
                                         drop(e);
                                         mid = Some((my_id, id));
                                         if !missing.is_empty() {
-                                            s.chat.push(ChatLine::System(format!(
-                                                "以下成员暂时收不到这条消息（加密尚未建立或身份待核对）：{}",
-                                                missing.join("、")
-                                            )));
+                                            s.chat.push(ChatLine::System(tr!("以下成员暂时收不到这条消息（加密尚未建立或身份待核对）：{0}", "0" => missing.join(tr("、")))));
                                         }
                                     }
                                     let me = s.me().map(|u| u.name.clone()).unwrap_or_default();
@@ -1443,14 +1422,14 @@ impl App {
                             ui.label(RichText::new("💬").size(32.0));
                             match &s.chat_tab {
                                 Some(p) => {
-                                    ui.label(RichText::new(format!("和 {p} 的私聊")).color(th::TEXT_DIM()));
+                                    ui.label(RichText::new(tr!("和 {p} 的私聊", "p" => p)).color(th::TEXT_DIM()));
                                     ui.label(
-                                        RichText::new("只有你们两个看得到 · 端到端加密 · 关闭标签或关掉 VOC 后清除").size(12.0).color(th::TEXT_FAINT()),
+                                        RichText::new(tr("只有你们两个看得到 · 端到端加密 · 关闭标签或关掉 VOC 后清除")).size(12.0).color(th::TEXT_FAINT()),
                                     );
                                 }
                                 None => {
-                                    ui.label(RichText::new("还没有消息").color(th::TEXT_DIM()));
-                                    ui.label(RichText::new("聊天内容端到端加密，服务器看不到").size(12.0).color(th::TEXT_FAINT()));
+                                    ui.label(RichText::new(tr("还没有消息")).color(th::TEXT_DIM()));
+                                    ui.label(RichText::new(tr("聊天内容端到端加密，服务器看不到")).size(12.0).color(th::TEXT_FAINT()));
                                 }
                             }
                         });
@@ -1470,11 +1449,11 @@ impl App {
                                     if let Some(r) = &ext.reply {
                                         let q = ui
                                             .add(
-                                                egui::Label::new(RichText::new(format!("↪ {}：{}", r.name, r.text)).size(12.0).color(th::TEXT_FAINT()))
+                                                egui::Label::new(RichText::new(tr!("↪ {0}：{1}", "0" => r.name, "1" => r.text)).size(12.0).color(th::TEXT_FAINT()))
                                                     .truncate()
                                                     .sense(Sense::click()),
                                             )
-                                            .on_hover_text("点击跳到原消息");
+                                            .on_hover_text(tr("点击跳到原消息"));
                                         if q.clicked() {
                                             msg_act = Some(MsgAct::Jump((r.from, r.id)));
                                         }
@@ -1506,7 +1485,7 @@ impl App {
                                                 if *link {
                                                     let r = ui
                                                         .add(egui::Link::new(RichText::new(*t).color(th::ACCENT_HOVER())))
-                                                        .on_hover_text(format!("{t}\n点击后会先问你要不要用浏览器打开"));
+                                                        .on_hover_text(tr!("{t}\n点击后会先问你要不要用浏览器打开", "t" => t));
                                                     if r.clicked() {
                                                         msg_act = Some(MsgAct::Link(t.to_string()));
                                                     }
@@ -1526,7 +1505,7 @@ impl App {
                                         scroll_msg = false;
                                     }
                                     for r in resps {
-                                        let r = if id.is_some() { r.on_hover_text("右键：表情回应 / 复制 / 回复") } else { r.on_hover_text("右键：复制") };
+                                        let r = if id.is_some() { r.on_hover_text(tr("右键：表情回应 / 复制 / 回复")) } else { r.on_hover_text(tr("右键：复制")) };
                                         r.context_menu(|ui| {
                                             if let Some(mid) = id {
                                                 ui.horizontal(|ui| {
@@ -1539,17 +1518,17 @@ impl App {
                                                 });
                                                 ui.separator();
                                             }
-                                            if ui.button("📋 复制").clicked() {
+                                            if ui.button(tr("📋 复制")).clicked() {
                                                 msg_act = Some(MsgAct::Copy(text.clone()));
                                                 ui.close();
                                             }
                                             if let Some(mid) = id {
-                                                if ui.button("↪ 回复").clicked() {
+                                                if ui.button(tr("↪ 回复")).clicked() {
                                                     let snippet: String = text.chars().take(voc_proto::e2e::REPLY_SNIPPET).collect();
                                                     msg_act = Some(MsgAct::Reply(voc_proto::e2e::ReplyRef { from: mid.0, id: mid.1, name: from.clone(), text: snippet }));
                                                     ui.close();
                                                 }
-                                                if *mine && ui.button("↩ 撤回").on_hover_text("从大家的 VOC 里删掉这条消息（对方是旧版本时删不掉）").clicked() {
+                                                if *mine && ui.button(tr("↩ 撤回")).on_hover_text(tr("从大家的 VOC 里删掉这条消息（对方是旧版本时删不掉）")).clicked() {
                                                     msg_act = Some(MsgAct::Recall(mid.1));
                                                     ui.close();
                                                 }
@@ -1564,7 +1543,7 @@ impl App {
                                                 let b = egui::Button::new(RichText::new(format!("{e} {}", who.len())).size(12.5))
                                                     .selected(mine_r)
                                                     .corner_radius(CornerRadius::same(10));
-                                                if ui.add(b).on_hover_text(names.join("、")).clicked() {
+                                                if ui.add(b).on_hover_text(names.join(tr("、"))).clicked() {
                                                     if let Some(mid) = id {
                                                         *react = Some((*mid, e.clone()));
                                                     }
@@ -1576,14 +1555,14 @@ impl App {
                                     if *mine && read_on && !ext.read_by.is_empty() {
                                         let names: Vec<String> = ext.read_by.iter().map(|w| s.name_of(*w)).collect();
                                         let label = if dm_view {
-                                            (Some(li) == last_read_mine).then(|| "已读".to_string())
+                                            (Some(li) == last_read_mine).then(|| tr("已读").to_string())
                                         } else if !ext.readers.is_empty() && ext.readers.iter().all(|r| ext.read_by.contains(r)) {
-                                            Some("全部已读".to_string())
+                                            Some(tr("全部已读").to_string())
                                         } else {
-                                            Some(format!("{} 人已读", ext.read_by.len()))
+                                            Some(tr!("{0} 人已读", "0" => ext.read_by.len()))
                                         };
                                         if let Some(l) = label {
-                                            ui.label(RichText::new(l).size(12.0).color(th::TEXT_FAINT())).on_hover_text(format!("{} 已读", names.join("、")));
+                                            ui.label(RichText::new(l).size(12.0).color(th::TEXT_FAINT())).on_hover_text(tr!("{0} 已读", "0" => names.join(tr("、"))));
                                         }
                                     }
                                 };
@@ -1603,7 +1582,7 @@ impl App {
                                                 ui.label(RichText::new(from).strong().color(c));
                                                 ui.label(RichText::new(th::fmt_time(*ts)).size(12.0).color(th::TEXT_FAINT()));
                                                 if at_me {
-                                                    th::pill(ui, "@你", th::YELLOW(), th::BG_ELEVATED());
+                                                    th::pill(ui, tr("@你"), th::YELLOW(), th::BG_ELEVATED());
                                                 }
                                             });
                                             body(ui, &mut react);
@@ -1626,7 +1605,7 @@ impl App {
                                         if let Some(tex) = &img.tex {
                                             let r = ui
                                                 .add(egui::Image::new(tex).max_size(Vec2::new(360.0, 260.0)).corner_radius(8).sense(Sense::click()))
-                                                .on_hover_text("点击查看大图");
+                                                .on_hover_text(tr("点击查看大图"));
                                             if r.clicked() {
                                                 open_image = Some(tex.clone());
                                             }
@@ -1634,10 +1613,10 @@ impl App {
                                         let status = if let Some(e) = &img.error {
                                             Some((format!("⚠ {e}"), th::RED()))
                                         } else if let Some((got, total)) = img.receiving {
-                                            Some((format!("🖼 接收中 {}%", got * 100 / total.max(1)), th::TEXT_DIM()))
+                                            Some((tr!("🖼 接收中 {0}%", "0" => got * 100 / total.max(1)), th::TEXT_DIM()))
                                         } else if let Some((p, total)) = &img.sending {
                                             let sent = p.load(Ordering::Relaxed);
-                                            (sent < *total).then(|| (format!("发送中 {}%", sent * 100 / (*total).max(1)), th::TEXT_DIM()))
+                                            (sent < *total).then(|| (tr!("发送中 {0}%", "0" => sent * 100 / (*total).max(1)), th::TEXT_DIM()))
                                         } else {
                                             None
                                         };
@@ -1712,7 +1691,7 @@ impl App {
                 if let Some(e2e) = &s.e2e {
                     e2e.lock().unwrap().send_msg_ctl(&to, &voc_proto::e2e::MsgCtl::Recall { id: mid, dm: peer.is_some() });
                 }
-                crate::app::recall_line(s.lines_for(peer.as_deref()), (my_id, mid), "你撤回了一条消息");
+                crate::app::recall_line(s.lines_for(peer.as_deref()), (my_id, mid), tr("你撤回了一条消息"));
             }
             None => {}
         }
@@ -1762,10 +1741,10 @@ impl App {
         if pick_image {
             crate::app::queue_image(&jobs_tx, &ectx, || {
                 let path = rfd::FileDialog::new()
-                    .set_title("选择要发送的图片")
-                    .add_filter("图片", &["png", "jpg", "jpeg", "gif", "webp", "bmp"])
+                    .set_title(tr("选择要发送的图片"))
+                    .add_filter(tr("图片"), &["png", "jpg", "jpeg", "gif", "webp", "bmp"])
                     .pick_file()
-                    .ok_or("没有选择图片")?;
+                    .ok_or(tr("没有选择图片"))?;
                 crate::images::prepare_file(&path)
             });
         }
@@ -1805,7 +1784,7 @@ impl App {
                     if file_drops == 1 {
                         match s.id_by_name(p) {
                             Some(id) => send_file = Some((id, p.clone(), Some(path))),
-                            None => s.dm(p).lines.push(ChatLine::System("对方不在线，不能发文件".into())),
+                            None => s.dm(p).lines.push(ChatLine::System(tr("对方不在线，不能发文件").into())),
                         }
                     }
                 }
@@ -1814,7 +1793,7 @@ impl App {
         }
         if file_drops > 1 {
             if let Some(p) = &dm_peer {
-                s.dm(p).lines.push(ChatLine::System(format!("一次只能发一个文件，只发了第一个（拖进 / 粘贴了 {file_drops} 个）")));
+                s.dm(p).lines.push(ChatLine::System(tr!("一次只能发一个文件，只发了第一个（拖进 / 粘贴了 {file_drops} 个）", "file_drops" => file_drops)));
             }
         }
         if send_file.is_some() {
@@ -1856,7 +1835,7 @@ impl App {
             e.trust(id);
             let name = e.members.get(&id).map(|m| m.name.clone()).unwrap_or_default();
             drop(e);
-            s.chat.push(ChatLine::System(format!("已信任 {name} 的新身份，恢复加密通信")));
+            s.chat.push(ChatLine::System(tr!("已信任 {name} 的新身份，恢复加密通信", "name" => name)));
         }
         if toggled_state {
             self.sync_voice_state();
@@ -1894,7 +1873,7 @@ impl App {
         let mut open = true;
         let mut restart = false;
         let mut apply_dn = false;
-        egui::Window::new(RichText::new("设置").size(17.0).strong())
+        egui::Window::new(RichText::new(tr("设置")).size(17.0).strong())
             .id(egui::Id::unique("settings"))
             .open(&mut open)
             .resizable(false)
@@ -1906,20 +1885,20 @@ impl App {
             .show(ctx, |ui| {
                 // 左侧分类导航、右侧内容（第 59 项）
                 const NAV: [(u8, Icon, &str); 8] = [
-                    (0, Icon::Speaker, "音频"),
-                    (6, Icon::Keyboard, "按键"),
-                    (1, Icon::Wave, "降噪"),
-                    (4, Icon::Screen, "视频"),
-                    (2, Icon::Wifi, "网络"),
-                    (3, Icon::Lock, "加密"),
-                    (7, Icon::Palette, "外观"),
-                    (5, Icon::Info, "关于"),
+                    (0, Icon::Speaker, tn!("音频")),
+                    (6, Icon::Keyboard, tn!("按键")),
+                    (1, Icon::Wave, tn!("降噪")),
+                    (4, Icon::Screen, tn!("视频")),
+                    (2, Icon::Wifi, tn!("网络")),
+                    (3, Icon::Lock, tn!("加密")),
+                    (7, Icon::Palette, tn!("外观")),
+                    (5, Icon::Info, tn!("关于")),
                 ];
                 let h = (ctx.content_rect().height() - 140.0).clamp(320.0, 640.0);
                 ui.horizontal_top(|ui| {
                     ui.vertical(|ui| {
                         ui.set_width(140.0);
-                        for (id, icon, label) in NAV {
+                        for (id, icon, label) in NAV.map(|(i, c, l)| (i, c, tr(l))) {
                             if th::tab(ui, icon, label, self.settings_tab == id, 0).clicked() {
                                 self.settings_tab = id;
                             }
@@ -1933,7 +1912,7 @@ impl App {
                     // 第 93-2 项：内容区宽度固定（以前每页宽度不一样，切标签时窗口忽宽忽窄、第一次打开也不居中）
                     ui.set_width(SETTINGS_W);
                     ui.set_max_width(SETTINGS_W);
-                    let title = NAV.iter().find(|n| n.0 == self.settings_tab).map(|n| n.2).unwrap_or("");
+                    let title = NAV.iter().find(|n| n.0 == self.settings_tab).map(|n| tr(n.2)).unwrap_or("");
                     ui.label(RichText::new(title).size(20.0).strong());
                     ui.add_space(6.0);
                 egui::ScrollArea::vertical().max_height(h - 40.0).auto_shrink([false, false]).show(ui, |ui| {
@@ -1942,39 +1921,39 @@ impl App {
                         self.ui_appearance_page(ui);
                     }
                     if self.settings_tab == 0 {
-                    th::section(ui, "音频设备");
+                    th::section(ui, tr("音频设备"));
                     egui::Grid::new("audio").num_columns(2).spacing([12.0, 8.0]).show(ui, |ui| {
-                        ui.label("麦克风");
+                        ui.label(tr("麦克风"));
                         restart |= device_combo(ui, "in", &mut self.cfg.input_device, &self.input_devices);
                         ui.end_row();
-                        ui.label("扬声器");
+                        ui.label(tr("扬声器"));
                         restart |= device_combo(ui, "out", &mut self.cfg.output_device, &self.output_devices);
                         ui.end_row();
                     });
                     if let Some(st) = &self.streams {
                         // 两行分开写（一个标签里换行时行距太挤，第 93-1 项）
-                        ui.label(RichText::new(format!("输入：{}", st.input_desc)).size(12.0).color(th::TEXT_FAINT()));
-                        ui.label(RichText::new(format!("输出：{}", st.output_desc)).size(12.0).color(th::TEXT_FAINT()));
+                        ui.label(RichText::new(tr!("输入：{0}", "0" => st.input_desc)).size(12.0).color(th::TEXT_FAINT()));
+                        ui.label(RichText::new(tr!("输出：{0}", "0" => st.output_desc)).size(12.0).color(th::TEXT_FAINT()));
                         ui.add_space(4.0);
                     }
                     for e in &self.audio_errors {
                         ui.label(RichText::new(e).color(th::RED()));
                     }
-                    if ui.small_button("🔄 刷新设备").clicked() {
+                    if ui.small_button(tr("🔄 刷新设备")).clicked() {
                         self.refresh_devices();
                         restart = true;
                     }
 
                     ui.add_space(8.0);
-                    th::section(ui, "说话方式");
+                    th::section(ui, tr("说话方式"));
                     ui.horizontal(|ui| {
                         let mode = if self.cfg.ptt_on && self.cfg.ptt_key.is_set() {
-                            format!("按键说话（{}）", self.cfg.ptt_key.label())
+                            tr!("按键说话（{0}）", "0" => self.cfg.ptt_key.label())
                         } else {
-                            "语音激活".to_string()
+                            tr("语音激活").to_string()
                         };
                         ui.label(RichText::new(mode).strong());
-                        if ui.small_button("按键设置 →").on_hover_text("说话方式、按键说话的键、闭麦 / 静音等快捷键都在「按键」页").clicked() {
+                        if ui.small_button(tr("按键设置 →")).on_hover_text(tr("说话方式、按键说话的键、闭麦 / 静音等快捷键都在「按键」页")).clicked() {
                             self.settings_tab = 6;
                         }
                     });
@@ -1982,64 +1961,64 @@ impl App {
                     level_meter(ui, level, self.cfg.vad_threshold_db, self.settings.transmitting.load(Ordering::Relaxed));
                     if !self.cfg.ptt_on {
                         if ui
-                            .add(egui::Slider::new(&mut self.cfg.vad_threshold_db, -80.0..=-10.0).suffix(" dB").text("灵敏度阈值"))
+                            .add(egui::Slider::new(&mut self.cfg.vad_threshold_db, -80.0..=-10.0).suffix(" dB").text(tr("灵敏度阈值")))
                             .changed()
                         {
                             self.settings.vad_threshold_db.set(self.cfg.vad_threshold_db);
                         }
-                        ui.label(RichText::new("说话时电平条要超过白线、不说话时低于白线；背景噪音大就把阈值调高。").size(12.0).color(th::TEXT_FAINT()));
+                        ui.label(RichText::new(tr("说话时电平条要超过白线、不说话时低于白线；背景噪音大就把阈值调高。")).size(12.0).color(th::TEXT_FAINT()));
                     }
                     // 语音音质（第 68 项）：码率越高越清楚、越费流量（每个人说话时每路都按这个发）
                     ui.horizontal(|ui| {
-                        ui.label("语音音质");
+                        ui.label(tr("语音音质"));
                         if th::segmented(ui, &mut self.cfg.voice_kbps, &[(32u32, "32 kbps"), (64, "64 kbps"), (96, "96 kbps"), (128, "128 kbps")]) {
                             crate::audio::VOICE_BITRATE.store(self.cfg.voice_kbps * 1000, Ordering::Relaxed);
                         }
                     });
                     ui.label(
                         RichText::new(if self.cfg.low_bandwidth {
-                            "现在开着「低带宽模式」：语音固定 12 kbps，这里的选择不生效。"
+                            tr("现在开着「低带宽模式」：语音固定 12 kbps，这里的选择不生效。")
                         } else {
-                            "码率越高人声越清楚、细节越多，流量也越大（96 kbps 说话时每分钟约 0.7 MB）。网差时可以调低。"
+                            tr("码率越高人声越清楚、细节越多，流量也越大（96 kbps 说话时每分钟约 0.7 MB）。网差时可以调低。")
                         })
                         .size(12.0)
                         .color(th::TEXT_FAINT()),
                     );
                     if ui
-                        .checkbox(&mut self.cfg.aec, "回声消除（不戴耳机、用扬声器外放时开）")
-                        .on_hover_text("外放时，扬声器里队友的声音会被麦克风收进去，队友会听到自己的回声。开着它可以消掉。戴耳机时开着也没关系。")
+                        .checkbox(&mut self.cfg.aec, tr("回声消除（不戴耳机、用扬声器外放时开）"))
+                        .on_hover_text(tr("外放时，扬声器里队友的声音会被麦克风收进去，队友会听到自己的回声。开着它可以消掉。戴耳机时开着也没关系。"))
                         .changed()
                     {
                         self.settings.aec.store(self.cfg.aec, Ordering::Relaxed);
                     }
                     if ui
-                        .checkbox(&mut self.cfg.low_latency_device, "声卡低延迟模式（实验）")
-                        .on_hover_text("声卡驱动支持时，麦克风和扬声器按约 3 ms 一次处理（普通方式约 10 ms），来回少十几毫秒。\n驱动不支持时自动用普通方式（下方「输入 / 输出」会写明用的是哪种）。")
+                        .checkbox(&mut self.cfg.low_latency_device, tr("声卡低延迟模式（实验）"))
+                        .on_hover_text(tr("声卡驱动支持时，麦克风和扬声器按约 3 ms 一次处理（普通方式约 10 ms），来回少十几毫秒。\n驱动不支持时自动用普通方式（下方「输入 / 输出」会写明用的是哪种）。"))
                         .changed()
                     {
                         crate::audio::LOW_LATENCY_DEVICE.store(self.cfg.low_latency_device, Ordering::Relaxed);
                         restart = true;
                     }
-                    ui.checkbox(&mut self.cfg.voice_10ms, "低延迟语音（10 ms 一包）").on_hover_text(
-                        "语音少 10 ms 延迟；每条线路多占约 30 kbps 上行。\n频道里有人用旧版本时自动按 20 ms 一包发（他那边才听得顺）",
+                    ui.checkbox(&mut self.cfg.voice_10ms, tr("低延迟语音（10 ms 一包）")).on_hover_text(
+                        tr("语音少 10 ms 延迟；每条线路多占约 30 kbps 上行。\n频道里有人用旧版本时自动按 20 ms 一包发（他那边才听得顺）"),
                     );
                     // 第 80 / 86 项：按人耳感觉走，最高 200%（和左下角麦克风 / 耳机菜单里的是同一个值）
-                    if th::vol_slider(ui, &mut self.cfg.input_gain, "麦克风音量", 200.0).changed() {
+                    if th::vol_slider(ui, &mut self.cfg.input_gain, tr("麦克风音量"), 200.0).changed() {
                         self.settings.input_gain.set(self.cfg.input_gain);
                     }
-                    if th::vol_slider(ui, &mut self.cfg.output_volume, "输出音量（所有人）", 200.0).changed() {
+                    if th::vol_slider(ui, &mut self.cfg.output_volume, tr("输出音量（所有人）"), 200.0).changed() {
                         self.settings.output_volume.set(self.cfg.output_volume);
                     }
-                    ui.checkbox(&mut self.cfg.notify, "被 @ 或收到私聊时弹出 Windows 通知（VOC 不在前台时）")
-                        .on_hover_text("安装版才能弹通知；绿色版只会让任务栏图标闪烁、托盘图标显示红点");
+                    ui.checkbox(&mut self.cfg.notify, tr("被 @ 或收到私聊时弹出 Windows 通知（VOC 不在前台时）"))
+                        .on_hover_text(tr("安装版才能弹通知；绿色版只会让任务栏图标闪烁、托盘图标显示红点"));
                     ui.horizontal(|ui| {
-                        ui.checkbox(&mut self.cfg.sfx, "进出频道 / 快捷键提示音");
+                        ui.checkbox(&mut self.cfg.sfx, tr("进出频道 / 快捷键提示音"));
                         if self.cfg.sfx {
                             let mut v = self.cfg.sfx_volume * 100.0;
                             if ui.add(egui::Slider::new(&mut v, 0.0..=100.0).suffix("%").show_value(false)).changed() {
                                 self.cfg.sfx_volume = v / 100.0;
                             }
-                            if ui.small_button("▶ 试听").clicked() {
+                            if ui.small_button(tr("▶ 试听")).clicked() {
                                 let mut m = self.mixer.lock().unwrap();
                                 m.set_volume(SFX_ID, self.cfg.sfx_volume);
                                 for f in audio::chime(Chime::Join).chunks(voc_proto::FRAME_SAMPLES) {
@@ -2050,7 +2029,7 @@ impl App {
                         }
                     });
                     let mut lb = self.settings.loopback.load(Ordering::Relaxed);
-                    if ui.checkbox(&mut lb, "麦克风测试（回放自己的声音，建议戴耳机）").changed() {
+                    if ui.checkbox(&mut lb, tr("麦克风测试（回放自己的声音，建议戴耳机）")).changed() {
                         self.settings.loopback.store(lb, Ordering::Relaxed);
                         if !lb {
                             self.mixer.lock().unwrap().retain_users(|id| id != LOOPBACK_ID);
@@ -2062,23 +2041,23 @@ impl App {
                         self.ui_keys_page(ui);
                     }
                     if self.settings_tab == 1 {
-                    th::section(ui, "AI 降噪");
+                    th::section(ui, tr("AI 降噪"));
                     apply_dn |= th::segmented(
                         ui,
                         &mut self.cfg.denoise,
                         &[
-                            (DenoiseMode::Off, "关闭"),
-                            (DenoiseMode::Rnnoise2, "RNNoise 新版"),
+                            (DenoiseMode::Off, tr("关闭")),
+                            (DenoiseMode::Rnnoise2, tr("RNNoise 新版")),
                             (DenoiseMode::Dfn3, "DeepFilterNet3"),
-                            (DenoiseMode::Rnnoise, "RNNoise 旧版"),
-                            (DenoiseMode::Plugin, "Krisp / 插件"),
+                            (DenoiseMode::Rnnoise, tr("RNNoise 旧版")),
+                            (DenoiseMode::Plugin, tr("Krisp / 插件")),
                         ],
                     );
                     // DeepFilterNet3 的降噪强度（第 67 项）；选「暴力」弹个提示
                     if self.cfg.denoise == DenoiseMode::Dfn3 {
                         ui.horizontal(|ui| {
-                            ui.label("降噪强度");
-                            let opts: Vec<(u8, &str)> = crate::denoise::DFN_LEVELS.iter().enumerate().map(|(i, l)| (i as u8, l.0)).collect();
+                            ui.label(tr("降噪强度"));
+                            let opts: Vec<(u8, &str)> = crate::denoise::DFN_LEVELS.iter().enumerate().map(|(i, l)| (i as u8, tr(l.0))).collect();
                             if th::segmented(ui, &mut self.cfg.dfn_level, &opts) {
                                 apply_dn = true;
                                 if self.cfg.dfn_level as usize == crate::denoise::DFN_LEVELS.len() - 1 {
@@ -2087,27 +2066,27 @@ impl App {
                             }
                         });
                         ui.label(
-                            RichText::new("标准：噪音最多压低 12 dB（保留一点环境声，人声最自然）；高：24 dB；极高：不设上限；暴力：不设上限再加后置滤波，残留噪音压得最狠，人声可能发闷一点。比 RNNoise 多占一些 CPU、多约 20 ms 延迟；电脑跑不过来时自动退回 RNNoise 新版。")
+                            RichText::new(tr("标准：噪音最多压低 12 dB（保留一点环境声，人声最自然）；高：24 dB；极高：不设上限；暴力：不设上限再加后置滤波，残留噪音压得最狠，人声可能发闷一点。比 RNNoise 多占一些 CPU、多约 20 ms 延迟；电脑跑不过来时自动退回 RNNoise 新版。"))
                                 .size(12.0)
                                 .color(th::TEXT_FAINT()),
                         );
                     }
                     if self.cfg.denoise == DenoiseMode::Plugin {
                         egui::Grid::new("plugin").num_columns(2).spacing([8.0, 6.0]).show(ui, |ui| {
-                            ui.label("插件 DLL");
+                            ui.label(tr("插件 DLL"));
                             ui.add(egui::TextEdit::singleline(&mut self.cfg.denoise_plugin).hint_text("D:\\krisp\\voc_krisp.dll").desired_width(320.0));
                             ui.end_row();
-                            ui.label("模型文件");
-                            ui.add(egui::TextEdit::singleline(&mut self.cfg.denoise_model).hint_text("Krisp 模型文件路径").desired_width(320.0));
+                            ui.label(tr("模型文件"));
+                            ui.add(egui::TextEdit::singleline(&mut self.cfg.denoise_model).hint_text(tr("Krisp 模型文件路径")).desired_width(320.0));
                             ui.end_row();
                         });
-                        apply_dn |= ui.button("加载插件").clicked();
+                        apply_dn |= ui.button(tr("加载插件")).clicked();
                     }
                     // 降噪器的名字随时读（第 82 项：DeepFilterNet3 加载好以前是「加载中」，以前这里停在选它那一刻）；
                     // 编码线程正拿着锁时用上次的
                     if let (Ok(_), Ok(slot)) = (&self.denoise_status, self.denoise.try_lock()) {
                         if let Some(d) = slot.as_ref() {
-                            self.denoise_status = Ok(format!("已启用：{}", d.name()));
+                            self.denoise_status = Ok(tr!("已启用：{0}", "0" => d.name()));
                         }
                     }
                     match &self.denoise_status {
@@ -2116,25 +2095,25 @@ impl App {
                     };
 
                     ui.label(
-                        RichText::new("RNNoise 免费内置，对风扇、空调、键盘声效果好；Krisp 需要向 Krisp 申请 SDK 授权后编译插件。")
+                        RichText::new(tr("RNNoise 免费内置，对风扇、空调、键盘声效果好；Krisp 需要向 Krisp 申请 SDK 授权后编译插件。"))
                             .size(12.0)
                             .color(th::TEXT_FAINT()),
                     );
                     }
                     if self.settings_tab == 2 {
                     self.ui_speedtest(ui);
-                    th::section(ui, "网络");
+                    th::section(ui, tr("网络"));
                     if ui
-                        .checkbox(&mut self.cfg.low_bandwidth, "低带宽模式（手机热点、流量少或很卡的网络）")
-                        .on_hover_text("语音 24→12 kbps、伴奏和共享声音 64→32 kbps、屏幕共享最高 480P 30 帧、看别人共享时默认低画质。\n语音每人每小时约 5 MB。")
+                        .checkbox(&mut self.cfg.low_bandwidth, tr("低带宽模式（手机热点、流量少或很卡的网络）"))
+                        .on_hover_text(tr("语音 24→12 kbps、伴奏和共享声音 64→32 kbps、屏幕共享最高 480P 30 帧、看别人共享时默认低画质。\n语音每人每小时约 5 MB。"))
                         .changed()
                     {
                         crate::audio::LOW_BANDWIDTH.store(self.cfg.low_bandwidth, Ordering::Relaxed);
                     }
                     if ui
-                        .checkbox(&mut self.cfg.p2p, "P2P 直连（省服务器带宽、延迟更低）")
-                        .on_hover_text("能直连的队友之间语音不经过服务器。代价：同频道开启了 P2P 的成员能拿到你的公网 IP（局域网地址只给同一个局域网的人）。
-关掉 = 不暴露 IP，所有声音和画面都经服务器。也可以右键某个人选「走服务器」，只对他隐藏。")
+                        .checkbox(&mut self.cfg.p2p, tr("P2P 直连（省服务器带宽、延迟更低）"))
+                        .on_hover_text(tr("能直连的队友之间语音不经过服务器。代价：同频道开启了 P2P 的成员能拿到你的公网 IP（局域网地址只给同一个局域网的人）。
+关掉 = 不暴露 IP，所有声音和画面都经服务器。也可以右键某个人选「走服务器」，只对他隐藏。"))
                         .changed()
                     {
                         if let Some(l) = self.voice.current_link() {
@@ -2143,8 +2122,8 @@ impl App {
                     }
                     if self.cfg.p2p {
                         if ui
-                            .add(egui::Slider::new(&mut self.cfg.p2p_budget_mbps, 1..=100).suffix(" Mbps").text("直连上行预算"))
-                            .on_hover_text("直连要给每个人各发一份。语音优先（约 0.06 Mbps/人），剩下的给屏幕共享画面；超出预算的人走服务器中转。")
+                            .add(egui::Slider::new(&mut self.cfg.p2p_budget_mbps, 1..=100).suffix(" Mbps").text(tr("直连上行预算")))
+                            .on_hover_text(tr("直连要给每个人各发一份。语音优先（约 0.06 Mbps/人），剩下的给屏幕共享画面；超出预算的人走服务器中转。"))
                             .changed()
                         {
                             if let Some(l) = self.voice.current_link() {
@@ -2152,10 +2131,10 @@ impl App {
                             }
                         }
                         if ui
-                            .checkbox(&mut self.cfg.relay, "帮队友中转语音（成员中继）")
+                            .checkbox(&mut self.cfg.relay, tr("帮队友中转语音（成员中继）"))
                             .on_hover_text(
-                                "两个队友之间打不通直连时，服务器会挑一个和双方都直连良好、延迟最低的人帮忙转发语音，比服务器中转更快。\n\
-                                 每路约占 0.06 Mbps 上行，只用直连上行预算里剩下的部分，最多 8 路。转发的是端到端加密后的包。",
+                                tr("两个队友之间打不通直连时，服务器会挑一个和双方都直连良好、延迟最低的人帮忙转发语音，比服务器中转更快。\n\
+                                 每路约占 0.06 Mbps 上行，只用直连上行预算里剩下的部分，最多 8 路。转发的是端到端加密后的包。"),
                             )
                             .changed()
                         {
@@ -2163,15 +2142,15 @@ impl App {
                                 l.set_relay_enabled(self.cfg.relay);
                             }
                         }
-                        ui.label(RichText::new(format!("本次流量（从登录起）：{}", crate::traffic::summary())).size(12.0).color(th::TEXT_DIM()))
-                            .on_hover_text("按量计费的校园网、手机流量可以参考。按收发的包计（含包头估算），不额外发包；退出重新登录后从 0 算");
+                        ui.label(RichText::new(tr!("本次流量（从登录起）：{0}", "0" => crate::traffic::summary_ui())).size(12.0).color(th::TEXT_DIM()))
+                            .on_hover_text(tr("按量计费的校园网、手机流量可以参考。按收发的包计（含包头估算），不额外发包；退出重新登录后从 0 算"));
                         ui.horizontal(|ui| {
                             let n = crate::pathcache::count();
-                            ui.label(RichText::new(format!("记住的直连地址：{n} 位队友")).size(12.0).color(th::TEXT_DIM())).on_hover_text(
-                                "和队友打通直连后，把用过的地址加密存在本机（Windows 凭据保护，只有你的 Windows 账户能解开），\n\
-                                 下次上线先试这些地址，打洞更快。按队友的身份指纹记，30 天没用自动删。",
+                            ui.label(RichText::new(tr!("记住的直连地址：{n} 位队友", "n" => n)).size(12.0).color(th::TEXT_DIM())).on_hover_text(
+                                tr("和队友打通直连后，把用过的地址加密存在本机（Windows 凭据保护，只有你的 Windows 账户能解开），\n\
+                                 下次上线先试这些地址，打洞更快。按队友的身份指纹记，30 天没用自动删。"),
                             );
-                            if n > 0 && ui.small_button("清除").clicked() {
+                            if n > 0 && ui.small_button(tr("清除")).clicked() {
                                 crate::pathcache::clear();
                             }
                         });
@@ -2187,28 +2166,20 @@ impl App {
                                 helped.dedup();
                                 let relaying = helped.len();
                                 let via_others = routes.iter().filter(|r| r.to == me).count();
-                                format!(
-                                    "已打通 {} 人 · 语音直连 {} 人 · 画面直连 {} 人 · 不稳改中转 {} 人 · 经队友中继收听 {} 人 · 我在帮 {} 人中转",
-                                    all.len(),
-                                    v.len(),
-                                    d.len(),
-                                    bad,
-                                    via_others,
-                                    relaying
-                                )
+                                tr!("已打通 {0} 人 · 语音直连 {1} 人 · 画面直连 {2} 人 · 不稳改中转 {3} 人 · 经队友中继收听 {4} 人 · 我在帮 {5} 人中转", "0" => all.len(), "1" => v.len(), "2" => d.len(), "3" => bad, "4" => via_others, "5" => relaying)
                             }
-                            None => "未连接".into(),
+                            None => tr("未连接").into(),
                         };
                         ui.label(RichText::new(summary).size(12.0).color(th::TEXT_DIM()));
                         ui.label(
-                            RichText::new("⚠ 会向同频道成员暴露你的 IP。直连丢包 ≥15%、延迟 >350 ms 或抖动 >80 ms 时自动改走服务器中转。")
+                            RichText::new(tr("⚠ 会向同频道成员暴露你的 IP。直连丢包 ≥15%、延迟 >350 ms 或抖动 >80 ms 时自动改走服务器中转。"))
                                 .size(12.0)
                                 .color(th::TEXT_FAINT()),
                         );
                     }
 
                     ui.add_space(8.0);
-                    th::section(ui, "网络自检");
+                    th::section(ui, tr("网络自检"));
                     match self.voice.current_link() {
                         Some(l) => {
                             let rep = crate::netcheck::analyze(&l.netcheck_snapshot());
@@ -2229,7 +2200,7 @@ impl App {
                             });
                             let (now, avg, peak) = l.upload_kbps();
                             ui.label(
-                                RichText::new(format!("VOC 上行：当前 {now} kbps · 30 秒平均 {avg} · 峰值 {peak}（丢包多时先看是不是共享屏幕或别的程序占满了上传）"))
+                                RichText::new(tr!("VOC 上行：当前 {now} kbps · 30 秒平均 {avg} · 峰值 {peak}（丢包多时先看是不是共享屏幕或别的程序占满了上传）", "now" => now, "avg" => avg, "peak" => peak))
                                     .size(12.0)
                                     .color(th::TEXT_DIM()),
                             );
@@ -2238,108 +2209,108 @@ impl App {
                                 ui.label(RichText::new(format!("👉 {a}")).size(12.0).color(th::TEXT_DIM()));
                             }
                             ui.label(
-                                RichText::new("只用连接时已有的测量，不额外发包；这里显示的 IP 只有你自己看得到。")
+                                RichText::new(tr("只用连接时已有的测量，不额外发包；这里显示的 IP 只有你自己看得到。"))
                                     .size(12.0)
                                     .color(th::TEXT_FAINT()),
                             );
                             ui.ctx().request_repaint_after(std::time::Duration::from_secs(1));
                         }
                         None => {
-                            ui.label(RichText::new("登录服务器后显示").size(12.0).color(th::TEXT_DIM()));
+                            ui.label(RichText::new(tr("登录服务器后显示")).size(12.0).color(th::TEXT_DIM()));
                         }
                     }
                     }
                     if self.settings_tab == 5 {
                     th::section(ui, "VOC");
-                    ui.label(format!("版本 {}", crate::update::VERSION));
+                    ui.label(tr!("版本 {0}", "0" => crate::update::VERSION));
                     ui.hyperlink_to(
                         format!("github.com/{}", crate::update::REPO),
                         format!("https://github.com/{}", crate::update::REPO),
                     );
-                    ui.label(RichText::new("开源协议：MIT").size(12.0).color(th::TEXT_DIM()));
+                    ui.label(RichText::new(tr("开源协议：MIT")).size(12.0).color(th::TEXT_DIM()));
                     ui.add_space(8.0);
-                    th::section(ui, "启动与托盘");
-                    ui.checkbox(&mut self.cfg.close_to_tray, "关闭窗口时缩到托盘（语音不断）")
-                        .on_hover_text("点右上角 ✕ 后 VOC 留在右下角托盘里继续语音；右键托盘图标可以闭麦、静音或退出。");
+                    th::section(ui, tr("启动与托盘"));
+                    ui.checkbox(&mut self.cfg.close_to_tray, tr("关闭窗口时缩到托盘（语音不断）"))
+                        .on_hover_text(tr("点右上角 ✕ 后 VOC 留在右下角托盘里继续语音；右键托盘图标可以闭麦、静音或退出。"));
                     if self.tray.is_none() && !self.demo.active {
-                        ui.label(RichText::new("托盘图标没能创建，关闭窗口会直接退出。").size(12.0).color(th::YELLOW()));
+                        ui.label(RichText::new(tr("托盘图标没能创建，关闭窗口会直接退出。")).size(12.0).color(th::YELLOW()));
                     }
                     let mut on = self.autostart == crate::autostart::AutoStart::On;
                     let blocked = self.autostart == crate::autostart::AutoStart::BlockedByUser;
                     if ui
-                        .add_enabled(!blocked, egui::Checkbox::new(&mut on, "开机自动启动"))
-                        .on_hover_text("开机后自动登录上次的服务器、回到上次的语音频道，窗口缩在托盘里。需要记住授权码。")
+                        .add_enabled(!blocked, egui::Checkbox::new(&mut on, tr("开机自动启动")))
+                        .on_hover_text(tr("开机后自动登录上次的服务器、回到上次的语音频道，窗口缩在托盘里。需要记住授权码。"))
                         .changed()
                     {
                         self.autostart = crate::autostart::set(on);
                     }
                     match &self.autostart {
                         crate::autostart::AutoStart::BlockedByUser => {
-                            ui.label(RichText::new("已在任务管理器「启动应用」里被禁用，请在那里重新启用。").size(12.0).color(th::YELLOW()));
+                            ui.label(RichText::new(tr("已在任务管理器「启动应用」里被禁用，请在那里重新启用。")).size(12.0).color(th::YELLOW()));
                         }
                         crate::autostart::AutoStart::Unsupported(e) => {
-                            ui.label(RichText::new(format!("无法设置开机自启：{e}")).size(12.0).color(th::RED()));
+                            ui.label(RichText::new(tr!("无法设置开机自启：{e}", "e" => e)).size(12.0).color(th::RED()));
                         }
                         _ => {}
                     }
                     ui.add_space(8.0);
-                    th::section(ui, "诊断");
+                    th::section(ui, tr("诊断"));
                     ui.horizontal(|ui| {
-                        if ui.button("📋 复制诊断信息").on_hover_text("复制到剪贴板，可以直接粘贴发给帮你排查问题的人").clicked() {
+                        if ui.button(tr("📋 复制诊断信息")).on_hover_text(tr("复制到剪贴板，可以直接粘贴发给帮你排查问题的人")).clicked() {
                             ctx.copy_text(self.diagnostics());
                             self.diag_copied = Some(std::time::Instant::now());
                         }
                         if self.diag_copied.is_some_and(|t| t.elapsed() < std::time::Duration::from_secs(3)) {
-                            ui.label(RichText::new("已复制").color(th::GREEN()));
+                            ui.label(RichText::new(tr("已复制")).color(th::GREEN()));
                         }
                     });
                     // 第 93-6 项：从「视频」页第一项挪到这里（排查用的开关不放在最显眼的位置）
-                    ui.checkbox(&mut self.cfg.view_diag_log, "记录观看诊断（看共享时每秒写一行进日志）").on_hover_text(
-                        "看共享卡顿、掉帧时打开：每秒把收到 / 解码 / 显示的帧数、丢包、冗余和补发救回多少、往返时间写进日志（下面「打开日志文件夹」）。
-                         只记数字，不记画面内容；排查完可以关掉。",
+                    ui.checkbox(&mut self.cfg.view_diag_log, tr("记录观看诊断（看共享时每秒写一行进日志）")).on_hover_text(
+                        tr("看共享卡顿、掉帧时打开：每秒把收到 / 解码 / 显示的帧数、丢包、冗余和补发救回多少、往返时间写进日志（下面「打开日志文件夹」）。
+                         只记数字，不记画面内容；排查完可以关掉。"),
                     );
-                    ui.checkbox(&mut self.diag_names, "附上编号 ↔ 昵称对照")
-                        .on_hover_text("诊断信息和运行日志里队友都写成编号（例如 #12），不写昵称。\n勾上后会在诊断信息末尾附一份「编号是谁」的对照，方便对方看懂；不勾就不带。");
+                    ui.checkbox(&mut self.diag_names, tr("附上编号 ↔ 昵称对照"))
+                        .on_hover_text(tr("诊断信息和运行日志里队友都写成编号（例如 #12），不写昵称。\n勾上后会在诊断信息末尾附一份「编号是谁」的对照，方便对方看懂；不勾就不带。"));
                     ui.label(
-                        RichText::new("包含版本、系统、网络质量、声卡和编解码器信息、最近的运行日志；不含聊天、密钥、授权码、服务器地址和任何人的 IP，队友只写编号。")
+                        RichText::new(tr("包含版本、系统、网络质量、声卡和编解码器信息、最近的运行日志；不含聊天、密钥、授权码、服务器地址和任何人的 IP，队友只写编号。"))
                             .size(12.0)
                             .color(th::TEXT_FAINT()),
                     );
                     match crate::applog::path() {
                         Some(p) => {
                             ui.horizontal_wrapped(|ui| {
-                                ui.label(RichText::new("运行日志：").size(12.0).color(th::TEXT_DIM()));
+                                ui.label(RichText::new(tr("运行日志：")).size(12.0).color(th::TEXT_DIM()));
                                 ui.label(RichText::new(p.display().to_string()).size(12.0).monospace());
                             });
                             ui.horizontal(|ui| {
-                                if ui.button("📂 打开日志文件夹").on_hover_text("在资源管理器里打开，选中日志文件").clicked() {
+                                if ui.button(tr("📂 打开日志文件夹")).on_hover_text(tr("在资源管理器里打开，选中日志文件")).clicked() {
                                     let _ = std::process::Command::new("explorer").arg(format!("/select,{}", p.display())).spawn();
                                 }
-                                if ui.button("📋 复制日志路径").clicked() {
+                                if ui.button(tr("📋 复制日志路径")).clicked() {
                                     ctx.copy_text(p.display().to_string());
                                     self.log_path_copied = Some(std::time::Instant::now());
                                 }
                                 if self.log_path_copied.is_some_and(|t| t.elapsed() < std::time::Duration::from_secs(3)) {
-                                    ui.label(RichText::new("已复制").color(th::GREEN()));
+                                    ui.label(RichText::new(tr("已复制")).color(th::GREEN()));
                                 }
                             });
                         }
                         None => {
-                            ui.label(RichText::new("运行日志没有开（设置了 VOC_NO_LOG，或者没有可写的位置）").size(12.0).color(th::TEXT_DIM()));
+                            ui.label(RichText::new(tr("运行日志没有开（设置了 VOC_NO_LOG，或者没有可写的位置）")).size(12.0).color(th::TEXT_DIM()));
                         }
                     }
                     ui.add_space(8.0);
-                    th::section(ui, "更新");
-                    ui.checkbox(&mut self.cfg.auto_update, "启动时自动检查更新");
+                    th::section(ui, tr("更新"));
+                    ui.checkbox(&mut self.cfg.auto_update, tr("启动时自动检查更新"));
                     if ui
-                        .checkbox(&mut self.cfg.update_accel, "中国大陆加速更新")
-                        .on_hover_text("打开后一键更新优先从国内的 GitHub 加速镜像下载（一个不行自动换下一个），在中国大陆更快。\n不打开也会在连不上 GitHub 时自动改走镜像。\n版本号和 SHA-256 仍从 GitHub 官方取，下载的文件对不上就丢掉，镜像改不了安装包。")
+                        .checkbox(&mut self.cfg.update_accel, tr("中国大陆加速更新"))
+                        .on_hover_text(tr("打开后一键更新优先从国内的 GitHub 加速镜像下载（一个不行自动换下一个），在中国大陆更快。\n不打开也会在连不上 GitHub 时自动改走镜像。\n版本号和 SHA-256 仍从 GitHub 官方取，下载的文件对不上就丢掉，镜像改不了安装包。"))
                         .changed()
                     {
                         self.updater.accel.store(self.cfg.update_accel, Ordering::Relaxed);
                     }
                     ui.horizontal(|ui| {
-                        if ui.button("🔄 检查更新").clicked() {
+                        if ui.button(tr("🔄 检查更新")).clicked() {
                             self.updater.check(ctx.clone());
                         }
                         match self.updater.get() {
@@ -2348,40 +2319,40 @@ impl App {
                                 ui.spinner();
                             }
                             crate::update::UpdateState::UpToDate => {
-                                ui.label(RichText::new("已是最新版本").color(th::GREEN()));
+                                ui.label(RichText::new(tr("已是最新版本")).color(th::GREEN()));
                             }
                             crate::update::UpdateState::Available { version, url, .. } => {
                                 if self.updater.can_auto_install() {
-                                    if ui.button(RichText::new(format!("⬆ 一键更新到 v{version}")).color(th::ACCENT_HOVER())).clicked() {
+                                    if ui.button(RichText::new(tr!("⬆ 一键更新到 v{version}", "version" => version)).color(th::ACCENT_HOVER())).clicked() {
                                         self.updater.install(ctx.clone());
                                     }
                                 } else {
-                                    ui.hyperlink_to(RichText::new(format!("发现新版本 v{version}，点此下载")).color(th::ACCENT_HOVER()), url);
+                                    ui.hyperlink_to(RichText::new(tr!("发现新版本 v{version}，点此下载", "version" => version)).color(th::ACCENT_HOVER()), url);
                                 }
                                 let asset = if crate::update::is_packaged() { crate::update::SETUP_ASSET } else { crate::update::PORTABLE_ASSET };
-                                ui.hyperlink_to(RichText::new("国内加速下载").size(12.0), crate::update::accel_link(asset))
-                                    .on_hover_text("经国内 GitHub 加速镜像下载（第三方镜像，手动下载时不会自动核对 SHA-256）");
+                                ui.hyperlink_to(RichText::new(tr("国内加速下载")).size(12.0), crate::update::accel_link(asset))
+                                    .on_hover_text(tr("经国内 GitHub 加速镜像下载（第三方镜像，手动下载时不会自动核对 SHA-256）"));
                             }
                             crate::update::UpdateState::Downloading { percent, .. } => {
                                 ui.add(egui::ProgressBar::new(percent as f32 / 100.0).desired_width(160.0).show_percentage());
                             }
                             crate::update::UpdateState::Launched => {
-                                ui.label("正在启动安装程序…");
+                                ui.label(tr("正在启动安装程序…"));
                             }
                             crate::update::UpdateState::Failed(e) => {
                                 ui.label(RichText::new(e).size(12.0).color(th::RED()));
-                                ui.label(RichText::new("GitHub 和国内镜像都没连上，可以稍后再试").size(12.0).color(th::TEXT_DIM()));
+                                ui.label(RichText::new(tr("GitHub 和国内镜像都没连上，可以稍后再试")).size(12.0).color(th::TEXT_DIM()));
                             }
                         }
                     });
                     ui.label(
-                        RichText::new("检查更新只访问 GitHub 公开的版本信息，不上传任何本机数据。安装版可以一键更新（自动下载、校验 SHA-256、安装后重新打开）；绿色版请下载新的 zip。设置和身份密钥都会保留。")
+                        RichText::new(tr("检查更新只访问 GitHub 公开的版本信息，不上传任何本机数据。安装版可以一键更新（自动下载、校验 SHA-256、安装后重新打开）；绿色版请下载新的 zip。设置和身份密钥都会保留。"))
                             .size(12.0)
                             .color(th::TEXT_FAINT()),
                     );
                     }
                     if self.settings_tab == 4 {
-                    th::section(ui, "屏幕共享编码器");
+                    th::section(ui, tr("屏幕共享编码器"));
                     let choices = video::encoder_choices();
                     let cur = choices.iter().find(|c| c.0 == self.cfg.share.encoder).map(|c| c.1.clone()).unwrap_or_else(|| choices[0].1.clone());
                     egui::ComboBox::from_id_salt("encoder").width(ui.available_width()).selected_text(cur).show_ui(ui, |ui| {
@@ -2390,41 +2361,41 @@ impl App {
                         }
                     });
                     ui.label(
-                        RichText::new("自动：按 AV1 > HEVC > H.264 挑所有观看者都能解码的最省带宽格式，优先用显卡硬件编码；AV1 同画质只要 H.264 约 60% 的码率。指定显卡后只用那块显卡；硬件编码出错会自动改用 CPU。")
+                        RichText::new(tr("自动：按 AV1 > HEVC > H.264 挑所有观看者都能解码的最省带宽格式，优先用显卡硬件编码；AV1 同画质只要 H.264 约 60% 的码率。指定显卡后只用那块显卡；硬件编码出错会自动改用 CPU。"))
                             .size(12.0)
                             .color(th::TEXT_FAINT()),
                     );
                     ui.add_space(8.0);
-                    th::section(ui, "观看时的解码方式");
-                    if th::segmented(ui, &mut self.cfg.hw_decode, &[(false, "软解（CPU）"), (true, "硬解（显卡）")]) {
+                    th::section(ui, tr("观看时的解码方式"));
+                    if th::segmented(ui, &mut self.cfg.hw_decode, &[(false, tr("软解（CPU）")), (true, tr("硬解（显卡）"))]) {
                         video::HW_DECODE.store(self.cfg.hw_decode, Ordering::Relaxed);
                     }
                     let can: Vec<&str> = video::local_decoders().iter().map(|c| c.label()).collect();
-                    ui.label(RichText::new(format!("本机可解码：{}", can.join(" · "))).size(12.0).color(th::TEXT_DIM()));
+                    ui.label(RichText::new(tr!("本机可解码：{0}", "0" => can.join(" · "))).size(12.0).color(th::TEXT_DIM()));
                     ui.label(
-                        RichText::new("对 H.264 / HEVC 生效：软解延迟更低、兼容性最好；硬解省 CPU（适合同时开游戏）。AV1 总是用显卡硬解（显卡不支持时自动改用 HEVC / H.264）。HEVC / AV1 需要系统装有「HEVC 视频扩展」「AV1 视频扩展」。")
+                        RichText::new(tr("对 H.264 / HEVC 生效：软解延迟更低、兼容性最好；硬解省 CPU（适合同时开游戏）。AV1 总是用显卡硬解（显卡不支持时自动改用 HEVC / H.264）。HEVC / AV1 需要系统装有「HEVC 视频扩展」「AV1 视频扩展」。"))
                             .size(12.0)
                             .color(th::TEXT_FAINT()),
                     );
                     }
                     if self.settings_tab == 3 {
-                    th::section(ui, "隐私");
-                    ui.checkbox(&mut self.cfg.hide_name, "对服务器隐藏昵称（重新连接后生效）").on_hover_text(
-                        "打开：服务器只知道你是「成员-XXXX」（日志、状态里也只写编号），真名只经端到端加密发给服务器上的其他人。
-                         旧版本 VOC 的人看你只能看到「成员-XXXX」。关掉：和以前一样，服务器能看到昵称。",
+                    th::section(ui, tr("隐私"));
+                    ui.checkbox(&mut self.cfg.hide_name, tr("对服务器隐藏昵称（重新连接后生效）")).on_hover_text(
+                        tr("打开：服务器只知道你是「成员-XXXX」（日志、状态里也只写编号），真名只经端到端加密发给服务器上的其他人。
+                         旧版本 VOC 的人看你只能看到「成员-XXXX」。关掉：和以前一样，服务器能看到昵称。"),
                     );
                     if let Screen::Main(s) = &self.screen {
-                        ui.label(RichText::new(format!("你在这台服务器上是 #{}（服务器日志里只写编号）", s.user_id)).size(12.0).color(th::TEXT_FAINT()));
+                        ui.label(RichText::new(tr!("你在这台服务器上是 #{0}（服务器日志里只写编号）", "0" => s.user_id)).size(12.0).color(th::TEXT_FAINT()));
                     }
                     ui.add_space(4.0);
                     // 第 93-15 项
-                    ui.checkbox(&mut self.cfg.read_receipts, "发送已读回执").on_hover_text(
-                        "打开：你看过的消息，发消息的人那边会显示「已读」（只经端到端加密告诉他本人，服务器看不到）。
-关掉：不告诉别人你读没读，你也看不到别人的已读。",
+                    ui.checkbox(&mut self.cfg.read_receipts, tr("发送已读回执")).on_hover_text(
+                        tr("打开：你看过的消息，发消息的人那边会显示「已读」（只经端到端加密告诉他本人，服务器看不到）。
+关掉：不告诉别人你读没读，你也看不到别人的已读。"),
                     );
                     ui.add_space(6.0);
-                    th::section(ui, "端到端加密");
-                    ui.label(RichText::new("我的安全码").size(12.0).color(th::TEXT_DIM()));
+                    th::section(ui, tr("端到端加密"));
+                    ui.label(RichText::new(tr("我的安全码")).size(12.0).color(th::TEXT_DIM()));
                     let code = voc_proto::e2e::safety_code(&Identity::from_seed(&self.identity_seed).public);
                     egui::Frame::new().fill(th::BG_BASE()).corner_radius(CornerRadius::same(8)).inner_margin(Margin::symmetric(10, 6)).show(
                         ui,
@@ -2433,7 +2404,7 @@ impl App {
                         },
                     );
                     ui.label(
-                        RichText::new("别人核对你的身份时，把这串数字念给对方。它来自你本机的身份密钥，换电脑或重装后会变。")
+                        RichText::new(tr("别人核对你的身份时，把这串数字念给对方。它来自你本机的身份密钥，换电脑或重装后会变。"))
                             .size(12.0)
                             .color(th::TEXT_FAINT()),
                     );
@@ -2454,7 +2425,7 @@ impl App {
         }
         // 选了「暴力」档（第 67 项）
         if self.show_violent {
-            egui::Window::new(RichText::new("降噪强度").strong())
+            egui::Window::new(RichText::new(tr("降噪强度")).strong())
                 .id(egui::Id::unique("violent"))
                 .collapsible(false)
                 .resizable(false)
@@ -2464,9 +2435,9 @@ impl App {
                     ui.set_min_width(240.0);
                     ui.vertical_centered(|ui| {
                         ui.add_space(6.0);
-                        ui.label(RichText::new("收到！暴力了嗷").size(20.0).strong());
+                        ui.label(RichText::new(tr("收到！暴力了嗷")).size(20.0).strong());
                         ui.add_space(10.0);
-                        if th::primary_button(ui, "好", 120.0, true).clicked() {
+                        if th::primary_button(ui, tr("好"), 120.0, true).clicked() {
                             self.show_violent = false;
                         }
                     });
@@ -2482,13 +2453,13 @@ impl App {
     // ============================================================ 测上行带宽（第 71 项）
 
     fn ui_speedtest(&mut self, ui: &mut egui::Ui) {
-        th::section(ui, "上行带宽");
+        th::section(ui, tr("上行带宽"));
         let running = self.speed.lock().unwrap().running;
         let link = self.voice.current_link();
         let server_ok = matches!(&self.screen, Screen::Main(s) if s.features.iter().any(|f| f == voc_proto::FEATURE_SPEEDTEST));
         ui.horizontal(|ui| {
-            let b = ui.add_enabled(!running, egui::Button::new(if running { "正在测…（约 20 秒）" } else { "测上行带宽" }));
-            if b.on_hover_text("依次测：你的 VOC 服务器、Cloudflare、Leaseweb 香港（iperf3）。测速网站会看到你的 IP；测的时候语音可能卡一下").clicked() {
+            let b = ui.add_enabled(!running, egui::Button::new(if running { tr("正在测…（约 20 秒）") } else { tr("测上行带宽") }));
+            if b.on_hover_text(tr("依次测：你的 VOC 服务器、Cloudflare、Leaseweb 香港（iperf3）。测速网站会看到你的 IP；测的时候语音可能卡一下")).clicked() {
                 let server = match (&link, server_ok) {
                     (Some(l), true) => {
                         let (l1, l2) = (l.clone(), l.clone());
@@ -2504,14 +2475,14 @@ impl App {
                 ui.spinner();
             }
         });
-        ui.label(RichText::new("只在你点按钮时测。会连：你的 VOC 服务器、speed.cloudflare.com、Leaseweb 香港测速节点（它们会看到你的 IP）。").size(12.0).color(th::TEXT_FAINT()));
+        ui.label(RichText::new(tr("只在你点按钮时测。会连：你的 VOC 服务器、speed.cloudflare.com、Leaseweb 香港测速节点（它们会看到你的 IP）。")).size(12.0).color(th::TEXT_FAINT()));
         let (rows, chosen, fresh) = {
             let s = self.speed.lock().unwrap();
             (s.rows.clone(), s.chosen, s.fresh)
         };
         if !rows.is_empty() {
             egui::Grid::new("speed").num_columns(4).spacing([14.0, 4.0]).striped(true).show(ui, |ui| {
-                for h in ["测速服务器", "延迟", "上行", ""] {
+                for h in [tr("测速服务器"), tr("延迟"), tr("上行"), ""] {
                     ui.label(RichText::new(h).size(12.0).color(th::TEXT_FAINT()));
                 }
                 ui.end_row();
@@ -2520,7 +2491,7 @@ impl App {
                     ui.label(r.latency_ms.map(|l| format!("{l} ms")).unwrap_or_else(|| "—".into()));
                     let m = r.mbps.map(|m| format!("{m:.1} Mbps")).unwrap_or_else(|| "—".into());
                     ui.label(if r.dropped { RichText::new(m).strikethrough().color(th::TEXT_FAINT()) } else { RichText::new(m).strong() });
-                    let note = if r.dropped { "比其他的低太多，没算进平均".to_string() } else { r.note.clone() };
+                    let note = if r.dropped { tr("比其他的低太多，没算进平均").to_string() } else { r.note.clone() };
                     ui.label(RichText::new(note).size(12.0).color(th::TEXT_FAINT()));
                     ui.end_row();
                 }
@@ -2537,14 +2508,14 @@ impl App {
                 }
             }
             let tip = match avg {
-                a if a < 5.0 => "共享建议 720P 30 帧「标准」",
-                a if a < 10.0 => "共享建议 1080P 60 帧「标准」",
-                a if a < 20.0 => "共享建议 1080P 60 帧「高」",
-                _ => "共享用 1080P 60 帧「极高」也够",
+                a if a < 5.0 => tr("共享建议 720P 30 帧「标准」"),
+                a if a < 10.0 => tr("共享建议 1080P 60 帧「标准」"),
+                a if a < 20.0 => tr("共享建议 1080P 60 帧「高」"),
+                _ => tr("共享用 1080P 60 帧「极高」也够"),
             };
-            ui.label(RichText::new(format!("上行约 {avg:.1} Mbps（去掉离谱的低值后平均）：已把「直连上行预算」设成 {budget} Mbps；{tip}")).color(th::GREEN()));
+            ui.label(RichText::new(tr!("上行约 {avg} Mbps（去掉离谱的低值后平均）：已把「直连上行预算」设成 {budget} Mbps；{tip}", "avg" => format!("{:.1}", avg), "budget" => budget, "tip" => tip)).color(th::GREEN()));
         } else if !running && !rows.is_empty() {
-            ui.label(RichText::new("都没测出来，上行预算没改").color(th::YELLOW()));
+            ui.label(RichText::new(tr("都没测出来，上行预算没改")).color(th::YELLOW()));
         }
         ui.add_space(8.0);
     }
@@ -2592,9 +2563,9 @@ impl App {
         egui::Frame::new().fill(th::BG_PANEL()).inner_margin(Margin::same(8)).show(ui, |ui| {
             ui.set_min_size(ui.available_size());
             let Some(ch) = my_ch else {
-                ui.label(RichText::new("没在语音频道").strong());
+                ui.label(RichText::new(tr("没在语音频道")).strong());
                 ui.label(RichText::new(&s.server_name).size(12.0).color(th::TEXT_DIM()));
-                ui.label(RichText::new("把窗口拉大可以看到完整界面").size(12.0).color(th::TEXT_FAINT()));
+                ui.label(RichText::new(tr("把窗口拉大可以看到完整界面")).size(12.0).color(th::TEXT_FAINT()));
                 return;
             };
             let ch_name = s.channels.iter().find(|c| c.id == ch).map(|c| c.name.clone()).unwrap_or_default();
@@ -2612,7 +2583,7 @@ impl App {
                     ui.horizontal(|ui| {
                         let (r, _) = ui.allocate_exact_size(Vec2::splat(10.0), Sense::hover());
                         ui.painter().circle_filled(r.center(), 4.5, if talking { th::GREEN() } else { th::BG_ACTIVE() });
-                        let name = if is_me { format!("{}（我）", u.name) } else { u.name.clone() };
+                        let name = if is_me { tr!("{0}（我）", "0" => u.name) } else { u.name.clone() };
                         ui.add(egui::Label::new(RichText::new(name).color(if talking { th::GREEN() } else { th::TEXT() })).truncate());
                         if u.deafened {
                             crate::icons::show(ui, Icon::HeadphonesOff, 13.0, th::RED());
@@ -2626,15 +2597,15 @@ impl App {
                 ui.horizontal(|ui| {
                     let muted = self.settings.muted.load(Ordering::Relaxed);
                     let deaf = self.settings.deafened.load(Ordering::Relaxed);
-                    if th::icon_button(ui, if muted { Icon::MicOff } else { Icon::Mic }, if muted { "取消闭麦" } else { "闭麦" }, if muted { Tone::Danger } else { Tone::Normal }).clicked() {
+                    if th::icon_button(ui, if muted { Icon::MicOff } else { Icon::Mic }, if muted { tr("取消闭麦") } else { tr("闭麦") }, if muted { Tone::Danger } else { Tone::Normal }).clicked() {
                         self.settings.muted.store(!muted, Ordering::Relaxed);
                         toggled = true;
                     }
-                    if th::icon_button(ui, if deaf { Icon::HeadphonesOff } else { Icon::Headphones }, if deaf { "取消静音" } else { "静音：听不到别人" }, if deaf { Tone::Danger } else { Tone::Normal }).clicked() {
+                    if th::icon_button(ui, if deaf { Icon::HeadphonesOff } else { Icon::Headphones }, if deaf { tr("取消静音") } else { tr("静音：听不到别人") }, if deaf { Tone::Danger } else { Tone::Normal }).clicked() {
                         self.settings.deafened.store(!deaf, Ordering::Relaxed);
                         toggled = true;
                     }
-                    if th::icon_button(ui, Icon::Leave, "挂断（离开语音频道）", Tone::Danger).clicked() {
+                    if th::icon_button(ui, Icon::Leave, tr("挂断（离开语音频道）"), Tone::Danger).clicked() {
                         s.send(ClientMsg::LeaveChannel);
                     }
                 });
@@ -2649,28 +2620,55 @@ impl App {
 
     // ============================================================ 外观页（第 59 项）
 
+    /// 界面语言下拉框（第 94 项）：登录页右上角和设置 → 外观里都有；改了马上生效
+    fn lang_combo(&mut self, ui: &mut egui::Ui) {
+        let before = self.cfg.lang;
+        let label = |v: u8| -> String {
+            match v {
+                1 => voc_i18n::Lang::Zh.native_name().into(),
+                2 => voc_i18n::Lang::En.native_name().into(),
+                3 => voc_i18n::Lang::Ja.native_name().into(),
+                _ => tr!("跟随系统（{0}）", "0" => voc_i18n::system().native_name()),
+            }
+        };
+        egui::ComboBox::from_id_salt("ui_lang").selected_text(format!("🌐 {}", label(before))).show_ui(ui, |ui| {
+            for v in [0u8, 1, 2, 3] {
+                ui.selectable_value(&mut self.cfg.lang, v, label(v));
+            }
+        });
+        if self.cfg.lang != before {
+            voc_i18n::set(voc_i18n::resolve(self.cfg.lang));
+            crate::setup_fonts(ui.ctx());
+            ui.ctx().request_repaint();
+        }
+    }
+
     fn ui_appearance_page(&mut self, ui: &mut egui::Ui) {
-        th::section(ui, "主题");
-        th::segmented(ui, &mut self.cfg.theme, &[(0u8, "跟随系统"), (1, "浅色"), (2, "深色")]);
-        ui.label(RichText::new("「跟随系统」按 Windows 设置 → 个性化 → 颜色里的「应用模式」。").size(12.0).color(th::TEXT_FAINT()));
+        th::section(ui, tr("语言 / Language"));
+        self.lang_combo(ui);
+        ui.label(RichText::new(tr("改了马上生效。「跟随系统」按 Windows 的显示语言：中文用中文，日文用日本語，其他用 English。托盘菜单下次打开 VOC 时换。")).size(12.0).color(th::TEXT_FAINT()));
         ui.add_space(10.0);
-        th::section(ui, "配色");
-        let opts: Vec<(u8, &str)> = th::STYLES.iter().enumerate().map(|(i, s)| (i as u8, s.0)).collect();
+        th::section(ui, tr("主题"));
+        th::segmented(ui, &mut self.cfg.theme, &[(0u8, tr("跟随系统")), (1, tr("浅色")), (2, tr("深色"))]);
+        ui.label(RichText::new(tr("「跟随系统」按 Windows 设置 → 个性化 → 颜色里的「应用模式」。")).size(12.0).color(th::TEXT_FAINT()));
+        ui.add_space(10.0);
+        th::section(ui, tr("配色"));
+        let opts: Vec<(u8, &str)> = th::STYLES.iter().enumerate().map(|(i, s)| (i as u8, tr(s.0))).collect();
         th::segmented(ui, &mut self.cfg.palette, &opts);
         ui.add_space(10.0);
         // 界面大小（第 84 项）
-        th::section(ui, "界面大小");
-        th::segmented(ui, &mut self.cfg.ui_scale, &[(0u32, "自动"), (90, "90%"), (100, "100%"), (110, "110%"), (125, "125%"), (150, "150%")]);
+        th::section(ui, tr("界面大小"));
+        th::segmented(ui, &mut self.cfg.ui_scale, &[(0u32, tr("自动")), (90, "90%"), (100, "100%"), (110, "110%"), (125, "125%"), (150, "150%")]);
         ui.label(
-            RichText::new("「自动」：窗口拉大字和按钮跟着变大，拉小跟着变小（最小 85%，字不会小到看不清）；窗口窄了把频道栏收起来（左上角 ☰ 打开），又窄又矮才换成迷你模式，只留频道里的人和闭麦 / 静音 / 挂断。")
+            RichText::new(tr("「自动」：窗口拉大字和按钮跟着变大，拉小跟着变小（最小 85%，字不会小到看不清）；窗口窄了把频道栏收起来（点左上角的菜单按钮打开），又窄又矮才换成迷你模式，只留频道里的人和闭麦 / 静音 / 挂断。"))
                 .size(12.0)
                 .color(th::TEXT_FAINT()),
         );
         ui.add_space(10.0);
-        th::section(ui, "毛玻璃效果");
-        let r = ui.checkbox(&mut self.cfg.glass, "毛玻璃效果").on_hover_text(
-            "打开后：弹出设置、共享这类窗口时，后面的界面变成模糊的磨砂玻璃。
-             只在弹框打开那一刻算一次，打游戏时也可以开。",
+        th::section(ui, tr("毛玻璃效果"));
+        let r = ui.checkbox(&mut self.cfg.glass, tr("毛玻璃效果")).on_hover_text(
+            tr("打开后：弹出设置、共享这类窗口时，后面的界面变成模糊的磨砂玻璃。
+             只在弹框打开那一刻算一次，打游戏时也可以开。"),
         );
         if r.changed() {
             self.glass_backdrop = None;
@@ -2678,7 +2676,7 @@ impl App {
             crate::glass::remember(self.cfg.glass);
         }
         // 窗口背景的云母效果先停用（第 76 项：拖动 / 放大窗口后有一块灰色方块）
-        let note = "弹框后面的模糊马上生效。（以前 Windows 11 上窗口背景的云母效果先停用了：拖动、放大窗口后会出一块灰色方块。）";
+        let note = tr("弹框后面的模糊马上生效。（以前 Windows 11 上窗口背景的云母效果先停用了：拖动、放大窗口后会出一块灰色方块。）");
         ui.label(RichText::new(note).size(12.0).color(th::TEXT_FAINT()));
     }
 
@@ -2687,9 +2685,9 @@ impl App {
     /// 设置 → 按键：说话方式、一张动作表（按键 · 范围 · 更改 / 清除 / 默认）、拖尾、冲突提示
     fn ui_keys_page(&mut self, ui: &mut egui::Ui) {
         use crate::hotkey::{self as hk, Hotkey};
-        th::section(ui, "说话方式");
+        th::section(ui, tr("说话方式"));
         let mut ptt = self.cfg.ptt_on;
-        if th::segmented(ui, &mut ptt, &[(false, "语音激活"), (true, "按键说话")]) {
+        if th::segmented(ui, &mut ptt, &[(false, tr("语音激活")), (true, tr("按键说话"))]) {
             if ptt && !self.cfg.ptt_key.is_set() {
                 // 还没设说话键：先录，录好了才切过去（取消就留在语音激活）
                 self.begin_key_edit(hk::PTT);
@@ -2700,52 +2698,53 @@ impl App {
         }
         ui.label(
             RichText::new(if self.cfg.ptt_on {
-                "按住说话键才发声，松开停；说话键可以带 Ctrl / Shift / Alt，也可以是鼠标中键、侧键。"
+                tr("按住说话键才发声，松开停；说话键可以带 Ctrl / Shift / Alt，也可以是鼠标中键、侧键。")
             } else {
-                "声音超过灵敏度阈值就发（阈值在「音频」页调）。"
+                tr("声音超过灵敏度阈值就发（阈值在「音频」页调）。")
             })
             .size(12.0)
             .color(th::TEXT_FAINT()),
         );
 
         ui.add_space(8.0);
-        th::section(ui, "按键");
+        th::section(ui, tr("按键"));
         let keys = self.cfg.keys();
         let mut clear: Option<usize> = None;
         let mut reset: Option<usize> = None;
         let mut edit: Option<usize> = None;
         let mut scope: Option<(usize, bool)> = None;
         egui::Grid::new("keys").num_columns(4).spacing([10.0, 8.0]).striped(true).show(ui, |ui| {
-            for (i, (name, tip)) in hk::ACTIONS.iter().enumerate() {
+            for (i, (name, tip)) in hk::ACTIONS.iter().map(|(n, t)| (tr(n), tr(t))).enumerate() {
+                let (name, tip) = (&name, &tip);
                 let k = keys[i];
                 let dim = i == hk::PTT && !self.cfg.ptt_on;
                 let mut n = RichText::new(*name);
                 if dim {
                     n = n.color(th::TEXT_FAINT());
                 }
-                ui.label(n).on_hover_text(if dim { "现在是语音激活：这个键不起作用，切到「按键说话」才用" } else { tip });
+                ui.label(n).on_hover_text(if dim { tr("现在是语音激活：这个键不起作用，切到「按键说话」才用") } else { tip });
                 let mut l = RichText::new(k.label()).monospace();
                 l = if k.is_set() { l.strong() } else { l.color(th::TEXT_FAINT()) };
                 ui.label(l);
                 let mut fo = k.focus_only;
                 ui.add_enabled_ui(k.is_set(), |ui| {
-                    egui::ComboBox::from_id_salt(("scope", i)).width(92.0).selected_text(if fo { "仅 VOC 前台" } else { "全局" }).show_ui(ui, |ui| {
-                        ui.selectable_value(&mut fo, false, "全局").on_hover_text("游戏、浏览器在前台时也有效");
-                        ui.selectable_value(&mut fo, true, "仅 VOC 前台").on_hover_text("只有 VOC 的窗口（含弹出的观看窗口）在最前面时才有效");
+                    egui::ComboBox::from_id_salt(("scope", i)).width(92.0).selected_text(if fo { tr("仅 VOC 前台") } else { tr("全局") }).show_ui(ui, |ui| {
+                        ui.selectable_value(&mut fo, false, tr("全局")).on_hover_text(tr("游戏、浏览器在前台时也有效"));
+                        ui.selectable_value(&mut fo, true, tr("仅 VOC 前台")).on_hover_text(tr("只有 VOC 的窗口（含弹出的观看窗口）在最前面时才有效"));
                     });
                 });
                 if fo != k.focus_only {
                     scope = Some((i, fo));
                 }
                 ui.horizontal(|ui| {
-                    if ui.small_button("更改").clicked() {
+                    if ui.small_button(tr("更改")).clicked() {
                         edit = Some(i);
                     }
-                    if k.is_set() && ui.small_button("清除").clicked() {
+                    if k.is_set() && ui.small_button(tr("清除")).clicked() {
                         clear = Some(i);
                     }
                     let d = hk::default_key(i);
-                    if d.is_set() && !d.same_combo(&k) && ui.small_button("默认").on_hover_text(format!("改回 {}", d.label())).clicked() {
+                    if d.is_set() && !d.same_combo(&k) && ui.small_button(tr("默认")).on_hover_text(tr!("改回 {0}", "0" => d.label())).clicked() {
                         reset = Some(i);
                     }
                 });
@@ -2768,7 +2767,7 @@ impl App {
             let keys = self.cfg.keys();
             match hk::check(i, &d, &keys, false) {
                 Some(hk::Problem::Dup(j)) | Some(hk::Problem::Overlap(j)) => {
-                    self.key_note = Some(format!("{} 已经用于「{}」，先改掉那个再恢复默认", d.label(), hk::ACTIONS[j].0));
+                    self.key_note = Some(tr!("{0} 已经用于「{1}」，先改掉那个再恢复默认", "0" => d.label(), "1" => tr(hk::ACTIONS[j].0)));
                 }
                 _ => {
                     let fo = self.cfg.key_mut(i).focus_only;
@@ -2786,8 +2785,8 @@ impl App {
             ui.add_space(6.0);
             let mut tail = self.cfg.ptt_tail_ms as f32;
             if ui
-                .add(egui::Slider::new(&mut tail, 0.0..=1000.0).step_by(50.0).suffix(" ms").text("松开后多发"))
-                .on_hover_text("松开说话键后再多发一会儿，句尾不会被截断。0 = 松开立刻停")
+                .add(egui::Slider::new(&mut tail, 0.0..=1000.0).step_by(50.0).suffix(" ms").text(tr("松开后多发")))
+                .on_hover_text(tr("松开说话键后再多发一会儿，句尾不会被截断。0 = 松开立刻停"))
                 .changed()
             {
                 self.cfg.ptt_tail_ms = tail as u32;
@@ -2802,13 +2801,13 @@ impl App {
                 continue;
             }
             let msg = match p {
-                hk::Problem::Dup(j) => format!("「{}」和「{}」用了同一个键 {}，请改掉一个", hk::ACTIONS[i].0, hk::ACTIONS[j].0, keys[i].label()),
+                hk::Problem::Dup(j) => tr!("「{0}」和「{1}」用了同一个键 {2}，请改掉一个", "0" => tr(hk::ACTIONS[i].0), "1" => tr(hk::ACTIONS[j].0), "2" => keys[i].label()),
                 hk::Problem::Overlap(j) => {
                     let (p, t) = if i == hk::PTT { (i, j) } else { (j, i) };
-                    format!("按「{}」（{}）时也会触发按键说话（{}）", hk::ACTIONS[t].0, keys[t].label(), keys[p].label())
+                    tr!("按「{0}」（{1}）时也会触发按键说话（{2}）", "0" => tr(hk::ACTIONS[t].0), "1" => keys[t].label(), "2" => keys[p].label())
                 }
-                hk::Problem::System(name) => format!("「{}」用的 {} 是系统的「{name}」，建议换一个", hk::ACTIONS[i].0, keys[i].label()),
-                hk::Problem::Typing => format!("「{}」用的 {} 打字时也会触发，建议加上 Ctrl 或 Alt", hk::ACTIONS[i].0, keys[i].label()),
+                hk::Problem::System(name) => tr!("「{0}」用的 {1} 是系统的「{name}」，建议换一个", "0" => tr(hk::ACTIONS[i].0), "1" => keys[i].label(), "name" => name),
+                hk::Problem::Typing => tr!("「{0}」用的 {1} 打字时也会触发，建议加上 Ctrl 或 Alt", "0" => tr(hk::ACTIONS[i].0), "1" => keys[i].label()),
                 hk::Problem::Win => continue,
             };
             ui.label(RichText::new(msg).size(12.0).color(th::YELLOW()));
@@ -2816,11 +2815,7 @@ impl App {
         for i in 1..keys.len() {
             if hk::risky_global(&keys[i]) {
                 ui.label(
-                    RichText::new(format!(
-                        "「{}」用的 {} 在浏览器、编辑器等很多软件里也有用途，在那些软件里按也会触发；建议加上 Shift，或改成「仅 VOC 前台」",
-                        hk::ACTIONS[i].0,
-                        keys[i].label()
-                    ))
+                    RichText::new(tr!("「{0}」用的 {1} 在浏览器、编辑器等很多软件里也有用途，在那些软件里按也会触发；建议加上 Shift，或改成「仅 VOC 前台」", "0" => tr(hk::ACTIONS[i].0), "1" => keys[i].label()))
                     .size(12.0)
                     .color(th::TEXT_FAINT()),
                 );
@@ -2830,12 +2825,12 @@ impl App {
             ui.label(RichText::new(n).size(12.0).color(th::YELLOW()));
         }
         ui.label(
-            RichText::new("「全局」的键在游戏里也有效：VOC 只是查按键状态，不会吃掉按键，游戏照样收得到。切换类快捷键按下时响一声（低音 = 闭麦 / 静音 / 停止共享，高音 = 恢复 / 开始共享）。")
+            RichText::new(tr("「全局」的键在游戏里也有效：VOC 只是查按键状态，不会吃掉按键，游戏照样收得到。切换类快捷键按下时响一声（低音 = 闭麦 / 静音 / 停止共享，高音 = 恢复 / 开始共享）。"))
                 .size(12.0)
                 .color(th::TEXT_FAINT()),
         );
         ui.add_space(4.0);
-        if ui.button("快捷键全部恢复默认").on_hover_text("闭麦、静音、共享、弹出窗口的键和范围恢复默认，拖尾恢复 200 ms；按键说话的键不动").clicked() {
+        if ui.button(tr("快捷键全部恢复默认")).on_hover_text(tr("闭麦、静音、共享、弹出窗口的键和范围恢复默认，拖尾恢复 200 ms；按键说话的键不动")).clicked() {
             let ptt = self.cfg.ptt_key;
             for i in 1..hk::ACTIONS.len() {
                 *self.cfg.key_mut(i) = hk::default_key(i);
@@ -2915,7 +2910,7 @@ impl App {
         let ed = self.key_edit.as_ref().unwrap();
         let got = ed.got;
         let mut act: Option<u8> = None; // 0 取消，1 重新录，2 换过来，3 仍然使用
-        egui::Window::new(RichText::new(format!("设置按键：{}", hk::ACTIONS[action].0)).size(15.0).strong())
+        egui::Window::new(RichText::new(tr!("设置按键：{0}", "0" => tr(hk::ACTIONS[action].0))).size(15.0).strong())
             .id(egui::Id::unique("key-edit"))
             .collapsible(false)
             .resizable(false)
@@ -2926,33 +2921,33 @@ impl App {
                 match got {
                     None => {
                         ui.label(if action == hk::PTT {
-                            "按下要用来说话的键：键盘键、鼠标中键或侧键，可以带 Ctrl / Shift / Alt，也可以只用一个 Ctrl / Shift / Alt。"
+                            tr("按下要用来说话的键：键盘键、鼠标中键或侧键，可以带 Ctrl / Shift / Alt，也可以只用一个 Ctrl / Shift / Alt。")
                         } else {
-                            "按下快捷键组合（建议带 Ctrl / Alt，例如 Ctrl+Shift+M、F8、鼠标侧键），全部松开后确定。"
+                            tr("按下快捷键组合（建议带 Ctrl / Alt，例如 Ctrl+Shift+M、F8、鼠标侧键），全部松开后确定。")
                         });
                         ui.add_space(10.0);
-                        let shown = if live.is_empty() { "等你按键…".to_string() } else { live.clone() };
+                        let shown = if live.is_empty() { tr("等你按键…").to_string() } else { live.clone() };
                         ui.vertical_centered(|ui| {
                             ui.label(RichText::new(shown).size(22.0).strong().color(if live.is_empty() { th::TEXT_FAINT() } else { th::ACCENT_HOVER() }));
                         });
                         ui.add_space(10.0);
-                        ui.label(RichText::new("录键时所有快捷键和按键说话都暂停。Esc 或「取消」不改。").size(12.0).color(th::TEXT_FAINT()));
-                        if ui.button("取消").clicked() {
+                        ui.label(RichText::new(tr("录键时所有快捷键和按键说话都暂停。Esc 或「取消」不改。")).size(12.0).color(th::TEXT_FAINT()));
+                        if ui.button(tr("取消")).clicked() {
                             act = Some(0);
                         }
                     }
                     Some((k, p)) => {
                         let msg = match p {
-                            Problem::Win => "带 Win 键的组合是 Windows 的系统快捷键，不能用。".to_string(),
-                            Problem::System(name) => format!("{} 是常用的「{name}」快捷键，不能用。", k.label()),
-                            Problem::Typing => format!("{} 打字时也会触发（聊天、在别的软件里打字都会），请加上 Ctrl 或 Alt。", k.label()),
-                            Problem::Dup(j) => format!("{} 已经用于「{}」。要换过来吗？（「{}」会改用原来的 {}）", k.label(), hk::ACTIONS[j].0, hk::ACTIONS[j].0, self.cfg.keys()[action].label()),
+                            Problem::Win => tr("带 Win 键的组合是 Windows 的系统快捷键，不能用。").to_string(),
+                            Problem::System(name) => tr!("{0} 是常用的「{name}」快捷键，不能用。", "0" => k.label(), "name" => name),
+                            Problem::Typing => tr!("{0} 打字时也会触发（聊天、在别的软件里打字都会），请加上 Ctrl 或 Alt。", "0" => k.label()),
+                            Problem::Dup(j) => tr!("{0} 已经用于「{1}」。要换过来吗？（「{2}」会改用原来的 {3}）", "0" => k.label(), "1" => tr(hk::ACTIONS[j].0), "2" => tr(hk::ACTIONS[j].0), "3" => self.cfg.keys()[action].label()),
                             Problem::Overlap(j) => {
                                 let other = self.cfg.keys()[j];
                                 if action == hk::PTT {
-                                    format!("按「{}」（{}）时也会让你说话。仍然使用 {} 吗？", hk::ACTIONS[j].0, other.label(), k.label())
+                                    tr!("按「{0}」（{1}）时也会让你说话。仍然使用 {2} 吗？", "0" => tr(hk::ACTIONS[j].0), "1" => other.label(), "2" => k.label())
                                 } else {
-                                    format!("按 {} 时也会触发按键说话（{}）。仍然使用吗？", k.label(), other.label())
+                                    tr!("按 {0} 时也会触发按键说话（{1}）。仍然使用吗？", "0" => k.label(), "1" => other.label())
                                 }
                             }
                         };
@@ -2960,19 +2955,19 @@ impl App {
                         ui.add_space(8.0);
                         ui.horizontal(|ui| {
                             if let Problem::Dup(_) = p {
-                                if ui.button("换过来").clicked() {
+                                if ui.button(tr("换过来")).clicked() {
                                     act = Some(2);
                                 }
                             }
                             if let Problem::Overlap(_) = p {
-                                if ui.button("仍然使用").clicked() {
+                                if ui.button(tr("仍然使用")).clicked() {
                                     act = Some(3);
                                 }
                             }
-                            if ui.button("重新录").clicked() {
+                            if ui.button(tr("重新录")).clicked() {
                                 act = Some(1);
                             }
-                            if ui.button("取消").clicked() {
+                            if ui.button(tr("取消")).clicked() {
                                 act = Some(0);
                             }
                         });
@@ -3015,7 +3010,7 @@ impl App {
         }
         let mut open = true;
         let mut start = false;
-        egui::Window::new(RichText::new("屏幕共享").size(17.0).strong())
+        egui::Window::new(RichText::new(tr("屏幕共享")).size(17.0).strong())
             .id(egui::Id::unique("share"))
             .open(&mut open)
             .resizable(false)
@@ -3031,47 +3026,44 @@ impl App {
                     // 系统不支持的截屏设置（第 79 项）：照样能共享，告诉共享者有什么不一样
                     let limits = video::capture_limits();
                     if !limits.is_empty() {
-                        let text = format!("你的 Windows 版本较旧，有几项截屏设置用不了（照样能共享）：
-· {}", limits.join("
+                        let text = tr!("你的 Windows 版本较旧，有几项截屏设置用不了（照样能共享）：
+· {0}", "0" => limits.join("
 · "));
                         ui.label(RichText::new(text).size(12.0).color(th::YELLOW()));
                         ui.add_space(6.0);
                     }
                     if let Some(sh) = &self.sharer {
                         let st = &sh.stats;
-                        th::pill(ui, format!("● 正在共享 {}", sh.cfg.desc()), th::GREEN(), th::GREEN_SOFT());
+                        th::pill(ui, tr!("● 正在共享 {0}", "0" => video::localize_desc(&sh.cfg.desc())), th::GREEN(), th::GREEN_SOFT());
                         ui.add_space(6.0);
                         let watchers = self.voice.current_link().map(|l| l.watcher_count()).unwrap_or(0);
                         if watchers == 0 {
-                            ui.label(RichText::new("还没有人在看（没人看时不编码，不占流量）").color(th::TEXT_DIM()));
+                            ui.label(RichText::new(tr("还没有人在看（没人看时不编码，不占流量）")).color(th::TEXT_DIM()));
                         } else {
                             egui::Grid::new("sharestats").num_columns(2).spacing([16.0, 4.0]).show(ui, |ui| {
-                                ui.label(RichText::new("观看").color(th::TEXT_DIM()));
-                                ui.label(format!("{watchers} 人"));
+                                ui.label(RichText::new(tr("观看")).color(th::TEXT_DIM()));
+                                ui.label(tr!("{watchers} 人", "watchers" => watchers));
                                 ui.end_row();
-                                ui.label(RichText::new("分辨率").color(th::TEXT_DIM()));
+                                ui.label(RichText::new(tr("分辨率")).color(th::TEXT_DIM()));
                                 ui.label(format!("{}×{}", st.width.load(Ordering::Relaxed), st.height.load(Ordering::Relaxed)));
                                 ui.end_row();
-                                ui.label(RichText::new("帧率").color(th::TEXT_DIM()));
-                                ui.label(format!("{} fps（采集 {}）", st.fps.load(Ordering::Relaxed), st.capture_fps.load(Ordering::Relaxed)))
-                                    .on_hover_text(format!(
-                                        "系统这一秒给了 {} 帧画面。系统只在屏幕内容变化时给帧：比所选帧率低，说明屏幕 / 游戏本身就没那么多帧，不是 VOC 丢的",
-                                        st.source_fps.load(Ordering::Relaxed)
-                                    ));
+                                ui.label(RichText::new(tr("帧率")).color(th::TEXT_DIM()));
+                                ui.label(tr!("{0} fps（采集 {1}）", "0" => st.fps.load(Ordering::Relaxed), "1" => st.capture_fps.load(Ordering::Relaxed)))
+                                    .on_hover_text(tr!("系统这一秒给了 {0} 帧画面。系统只在屏幕内容变化时给帧：比所选帧率低，说明屏幕 / 游戏本身就没那么多帧，不是 VOC 丢的", "0" => st.source_fps.load(Ordering::Relaxed)));
                                 ui.end_row();
-                                ui.label(RichText::new("码率").color(th::TEXT_DIM()));
+                                ui.label(RichText::new(tr("码率")).color(th::TEXT_DIM()));
                                 let mbps = st.kbps.load(Ordering::Relaxed) as f32 / 1000.0;
                                 let skipped = st.static_skipped.load(Ordering::Relaxed);
                                 let auto_h = st.auto_height.load(Ordering::Relaxed);
                                 let fec = match st.fec_pct.load(Ordering::Relaxed) {
                                     0 => String::new(),
-                                    p => format!(" · 有丢包，已加 {p}% 冗余"),
+                                    p => tr!(" · 有丢包，已加 {p}% 冗余", "p" => p),
                                 };
                                 let pct = st.rate_pct.load(Ordering::Relaxed);
                                 if auto_h > 0 {
-                                    ui.label(RichText::new(format!("{mbps:.1} Mbps · 网络拥堵，已自动降到 {auto_h}P{fec}")).color(th::YELLOW()));
+                                    ui.label(RichText::new(tr!("{mbps} Mbps · 网络拥堵，已自动降到 {auto_h}P{fec}", "mbps" => format!("{:.1}", mbps), "auto_h" => auto_h, "fec" => fec)).color(th::YELLOW()));
                                 } else if pct < 100 && st.low_watchers.load(Ordering::Relaxed) > 0 {
-                                    ui.label(RichText::new(format!("{mbps:.1} Mbps · 流畅层已自动降到 {pct}%{fec}")).color(th::YELLOW()));
+                                    ui.label(RichText::new(tr!("{mbps} Mbps · 流畅层已自动降到 {pct}%{fec}", "mbps" => format!("{:.1}", mbps), "pct" => pct, "fec" => fec)).color(th::YELLOW()));
                                 } else if fec.is_empty() {
                                     ui.label(format!("{mbps:.1} Mbps"));
                                 } else {
@@ -3079,19 +3071,19 @@ impl App {
                                 }
                                 ui.end_row();
                                 if skipped > 0 {
-                                    ui.label(RichText::new("省流量").color(th::TEXT_DIM()));
-                                    ui.label(format!("画面变化小，每秒少发 {skipped} 帧"));
+                                    ui.label(RichText::new(tr("省流量")).color(th::TEXT_DIM()));
+                                    ui.label(tr!("画面变化小，每秒少发 {skipped} 帧", "skipped" => skipped));
                                     ui.end_row();
                                 }
-                                ui.label(RichText::new("编码").color(th::TEXT_DIM()));
-                                ui.label(format!("{} · {} ms/帧", st.encoder.lock().unwrap(), st.encode_ms.load(Ordering::Relaxed)));
+                                ui.label(RichText::new(tr("编码")).color(th::TEXT_DIM()));
+                                ui.label(tr!("{0} · {1} ms/帧", "0" => st.encoder.lock().unwrap(), "1" => st.encode_ms.load(Ordering::Relaxed)));
                                 ui.end_row();
-                                ui.label(RichText::new("画面处理").color(th::TEXT_DIM()));
+                                ui.label(RichText::new(tr("画面处理")).color(th::TEXT_DIM()));
                                 let pipe = st.pipeline.lock().unwrap().clone();
-                                let tip = if pipe == "显卡直通" {
-                                    "画面全程在显卡上缩放、转换、编码，不拷回内存，打游戏时也不抢 CPU"
+                                let tip = if pipe == tr("显卡直通") {
+                                    tr("画面全程在显卡上缩放、转换、编码，不拷回内存，打游戏时也不抢 CPU")
                                 } else {
-                                    "画面拷回内存用 CPU 转换（编码器和显示器不在同一块显卡上、或用软件编码时）"
+                                    tr("画面拷回内存用 CPU 转换（编码器和显示器不在同一块显卡上、或用软件编码时）")
                                 };
                                 ui.label(pipe).on_hover_text(tip);
                                 ui.end_row();
@@ -3105,7 +3097,7 @@ impl App {
                         if sh.cfg.force_av1 {
                             let names = cannot_av1(s);
                             if !names.is_empty() {
-                                ui.label(RichText::new(format!("强制 AV1：{} 解不了，看不了你的共享", names.join("、"))).size(12.0).color(th::YELLOW()));
+                                ui.label(RichText::new(tr!("强制 AV1：{0} 解不了，看不了你的共享", "0" => names.join(tr("、")))).size(12.0).color(th::YELLOW()));
                             }
                         }
                         if let Some(e) = st.error.lock().unwrap().as_ref() {
@@ -3115,10 +3107,10 @@ impl App {
                             ui.add_space(4.0);
                             let p2p_only = sh.cfg.p2p_only;
                             share_audio_route_ui(ui, &mut self.cfg.share_audio_route, p2p_only);
-                            ui.checkbox(&mut self.cfg.stream_stereo, "共享声音用立体声").on_hover_text("左右声道分开发；码率 128 kbps，单声道 96 kbps");
+                            ui.checkbox(&mut self.cfg.stream_stereo, tr("共享声音用立体声")).on_hover_text(tr("左右声道分开发；码率 128 kbps，单声道 96 kbps"));
                         }
                         ui.add_space(8.0);
-                        let b = egui::Button::new(RichText::new("⏹ 停止共享").strong().color(Color32::WHITE))
+                        let b = egui::Button::new(RichText::new(tr("⏹ 停止共享")).strong().color(Color32::WHITE))
                             .fill(th::RED())
                             .corner_radius(CornerRadius::same(10))
                             .min_size(Vec2::new(ui.available_width(), 36.0));
@@ -3130,15 +3122,15 @@ impl App {
                         return;
                     }
                     // 共享什么（第 60-1 项）：整个显示器，或者只共享一个窗口（切出去的微信、浏览器不会被看到）
-                    th::section(ui, "共享什么");
+                    th::section(ui, tr("共享什么"));
                     let was = self.share_pick_window;
-                    th::segmented(ui, &mut self.share_pick_window, &[(false, "整个显示器"), (true, "一个窗口")]);
+                    th::segmented(ui, &mut self.share_pick_window, &[(false, tr("整个显示器")), (true, tr("一个窗口"))]);
                     if self.share_pick_window && (!was || self.share_windows.is_empty()) {
                         self.share_windows = video::window_list();
                     }
                     if self.share_pick_window {
                         ui.horizontal(|ui| {
-                            let cur = self.cfg.share.window.as_ref().map(|w| format!("{} — {}", w.title, w.exe)).unwrap_or_else(|| "选一个窗口…".into());
+                            let cur = self.cfg.share.window.as_ref().map(|w| format!("{} — {}", w.title, w.exe)).unwrap_or_else(|| tr("选一个窗口…").into());
                             egui::ComboBox::from_id_salt("win").width(ui.available_width() - 60.0).selected_text(cur).show_ui(ui, |ui| {
                                 for w in &self.share_windows {
                                     let label = format!("{} — {}", w.title, w.exe);
@@ -3147,14 +3139,14 @@ impl App {
                                     }
                                 }
                             });
-                            if ui.button("刷新").on_hover_text("重新列出窗口").clicked() {
+                            if ui.button(tr("刷新")).on_hover_text(tr("重新列出窗口")).clicked() {
                                 self.share_windows = video::window_list();
                             }
                         });
-                        ui.label(RichText::new("只共享这个窗口：被别的窗口挡住也照样看得到它；最小化时观看者那边会提示。").size(12.0).color(th::TEXT_FAINT()));
+                        ui.label(RichText::new(tr("只共享这个窗口：被别的窗口挡住也照样看得到它；最小化时观看者那边会提示。")).size(12.0).color(th::TEXT_FAINT()));
                     } else {
                         self.cfg.share.window = None;
-                        let cur = self.monitors.get(self.cfg.share.monitor).cloned().unwrap_or_else(|| "主显示器".into());
+                        let cur = self.monitors.get(self.cfg.share.monitor).cloned().unwrap_or_else(|| tr("主显示器").into());
                         egui::ComboBox::from_id_salt("mon").width(ui.available_width()).selected_text(cur).show_ui(ui, |ui| {
                             for (i, m) in self.monitors.iter().enumerate() {
                                 ui.selectable_value(&mut self.cfg.share.monitor, i, m);
@@ -3162,10 +3154,10 @@ impl App {
                         });
                     }
                     ui.add_space(6.0);
-                    th::section(ui, "分辨率");
+                    th::section(ui, tr("分辨率"));
                     th::segmented(ui, &mut self.cfg.share.height, &[(480, "480P"), (720, "720P"), (1080, "1080P")]);
                     ui.add_space(6.0);
-                    th::section(ui, "帧率");
+                    th::section(ui, tr("帧率"));
                     // 120 帧（试验，第 64 项）：只能 AV1；要有 AV1 硬件编码器、共享的屏幕刷新率要到 120 Hz
                     let refresh = match &self.cfg.share.window {
                         Some(w) => video::window_refresh(w.hwnd),
@@ -3173,32 +3165,32 @@ impl App {
                     };
                     let av1 = video::can_encode_av1();
                     let can120 = av1 && refresh >= 119;
-                    let opts: Vec<(u32, &str)> = if can120 { vec![(30, "30 帧"), (60, "60 帧"), (120, "120 帧（试验）")] } else { vec![(30, "30 帧"), (60, "60 帧")] };
+                    let opts: Vec<(u32, &str)> = if can120 { vec![(30, tr("30 帧")), (60, tr("60 帧")), (120, tr("120 帧（试验）"))] } else { vec![(30, tr("30 帧")), (60, tr("60 帧"))] };
                     th::segmented(ui, &mut self.cfg.share.fps, &opts);
                     if !can120 {
                         if self.cfg.share.fps > 60 {
                             self.cfg.share.fps = 60;
                         }
-                        let why = if !av1 { "显卡没有 AV1 硬件编码".to_string() } else { format!("共享的屏幕刷新率只有 {refresh} Hz（要 120 Hz 以上）") };
-                        ui.label(RichText::new(format!("120 帧（试验）用不了：{why}")).size(12.0).color(th::TEXT_FAINT()));
+                        let why = if !av1 { tr("显卡没有 AV1 硬件编码").to_string() } else { tr!("共享的屏幕刷新率只有 {refresh} Hz（要 120 Hz 以上）", "refresh" => refresh) };
+                        ui.label(RichText::new(tr!("120 帧（试验）用不了：{why}", "why" => why)).size(12.0).color(th::TEXT_FAINT()));
                     } else if self.cfg.share.fps > 60 {
                         ui.label(
-                            RichText::new("试验功能：只用 AV1（解不了 AV1 的人看不了），码率约为 60 帧的 1.6 倍；上行不够时会提醒你。观看的人屏幕也要 120 Hz 才看得出差别。")
+                            RichText::new(tr("试验功能：只用 AV1（解不了 AV1 的人看不了），码率约为 60 帧的 1.6 倍；上行不够时会提醒你。观看的人屏幕也要 120 Hz 才看得出差别。"))
                                 .size(12.0)
                                 .color(th::YELLOW()),
                         );
                     }
                     ui.add_space(6.0);
-                    th::section(ui, "画质");
-                    let q: Vec<(u8, &str)> = video::QUALITIES.iter().enumerate().map(|(i, q)| (i as u8, q.0)).collect();
+                    th::section(ui, tr("画质"));
+                    let q: Vec<(u8, &str)> = video::QUALITIES.iter().enumerate().map(|(i, q)| (i as u8, tr(q.0))).collect();
                     th::segmented(ui, &mut self.cfg.share.quality, &q);
                     ui.add_space(6.0);
-                    ui.checkbox(&mut self.cfg.share.skip_static, "画面变化小时少发（省流量）")
-                        .on_hover_text("画面只有一小块在变（时钟、打字、鼠标移动）时最多每秒发 10 帧，完全不动时每秒 1 帧；大范围变化（游戏、视频）照常满帧。\n看网页、文档、游戏菜单时能省不少带宽，代价是这时鼠标移动看起来没那么顺。\n需要较新的 Windows 11（能报告屏幕哪里变了），不支持时这个开关不起作用。");
-                    ui.checkbox(&mut self.cfg.share.auto_res, "网络差时自动降低分辨率")
-                        .on_hover_text("网络拥堵时自动把分辨率从 1080P 降到 900P、720P、540P，码率跟着降，比硬压码率清楚；网络好了自动升回来。\n打开后选「原画」的人也会跟着变。");
+                    ui.checkbox(&mut self.cfg.share.skip_static, tr("画面变化小时少发（省流量）"))
+                        .on_hover_text(tr("画面只有一小块在变（时钟、打字、鼠标移动）时最多每秒发 10 帧，完全不动时每秒 1 帧；大范围变化（游戏、视频）照常满帧。\n看网页、文档、游戏菜单时能省不少带宽，代价是这时鼠标移动看起来没那么顺。\n需要较新的 Windows 11（能报告屏幕哪里变了），不支持时这个开关不起作用。"));
+                    ui.checkbox(&mut self.cfg.share.auto_res, tr("网络差时自动降低分辨率"))
+                        .on_hover_text(tr("网络拥堵时自动把分辨率从 1080P 降到 900P、720P、540P，码率跟着降，比硬压码率清楚；网络好了自动升回来。\n打开后选「原画」的人也会跟着变。"));
                     ui.add_space(6.0);
-                    th::section(ui, "编码器");
+                    th::section(ui, tr("编码器"));
                     let choices = video::encoder_choices();
                     let cur = choices.iter().find(|c| c.0 == self.cfg.share.encoder).map(|c| c.1.clone()).unwrap_or_else(|| choices[0].1.clone());
                     egui::ComboBox::from_id_salt("share-encoder").width(ui.available_width()).selected_text(cur).show_ui(ui, |ui| {
@@ -3209,14 +3201,10 @@ impl App {
                     ui.add_space(8.0);
                     let eff = self.cfg.share.effective(self.cfg.low_bandwidth);
                     if eff != self.cfg.share {
-                        ui.label(RichText::new(format!("低带宽模式：实际按 {} 共享", eff.desc())).size(12.0).color(th::YELLOW()));
+                        ui.label(RichText::new(tr!("低带宽模式：实际按 {0} 共享", "0" => video::localize_desc(&eff.desc()))).size(12.0).color(th::YELLOW()));
                     }
                     ui.label(
-                        RichText::new(format!(
-                            "每位观看者约 {:.1} Mbps（H.264；AV1 约 {:.1}）· 端到端加密 · 能直连的不经过服务器",
-                            eff.bitrate() as f32 / 1e6,
-                            eff.bitrate_for(crate::mf::enc::Codec::Av1) as f32 / 1e6
-                        ))
+                        RichText::new(tr!("每位观看者约 {0} Mbps（H.264；AV1 约 {1}）· 端到端加密 · 能直连的不经过服务器", "0" => format!("{:.1}", eff.bitrate() as f32 / 1e6), "1" => format!("{:.1}", eff.bitrate_for(crate::mf::enc::Codec::Av1) as f32 / 1e6)))
                         .size(12.0)
                         .color(th::TEXT_DIM()),
                     );
@@ -3225,47 +3213,47 @@ impl App {
                     }
                     ui.add_space(6.0);
                     let can_audio = crate::loopback::supported();
-                    ui.add_enabled(can_audio, egui::Checkbox::new(&mut self.cfg.share_audio, "同时共享电脑声音（不含 VOC 自己的声音）"))
-                        .on_hover_text("游戏、视频的声音会一起发给正在看的人；队友的说话声、提示音不会被录进去。")
-                        .on_disabled_hover_text("共享电脑声音需要 Windows 11");
+                    ui.add_enabled(can_audio, egui::Checkbox::new(&mut self.cfg.share_audio, tr("同时共享电脑声音（不含 VOC 自己的声音）")))
+                        .on_hover_text(tr("游戏、视频的声音会一起发给正在看的人；队友的说话声、提示音不会被录进去。"))
+                        .on_disabled_hover_text(tr("共享电脑声音需要 Windows 11"));
                     if self.cfg.share_audio && can_audio {
                         if self.share_pick_window {
-                            ui.checkbox(&mut self.cfg.share.audio_app_only, "共享声音只录这个窗口的程序")
-                                .on_hover_text("只录被共享的那个程序的声音（你自己放的音乐、其他软件的提示音不会被录进去）。取消勾选 = 录除了 VOC 以外的全部声音");
+                            ui.checkbox(&mut self.cfg.share.audio_app_only, tr("共享声音只录这个窗口的程序"))
+                                .on_hover_text(tr("只录被共享的那个程序的声音（你自己放的音乐、其他软件的提示音不会被录进去）。取消勾选 = 录除了 VOC 以外的全部声音"));
                         }
                         share_audio_route_ui(ui, &mut self.cfg.share_audio_route, self.cfg.share.p2p_only);
-                        ui.checkbox(&mut self.cfg.stream_stereo, "共享声音用立体声")
-                            .on_hover_text("左右声道分开发（游戏里听方位更准）；码率 128 kbps，单声道 96 kbps。伴奏也一样。\n旧版本的观看者收到会自动混成单声道");
+                        ui.checkbox(&mut self.cfg.stream_stereo, tr("共享声音用立体声"))
+                            .on_hover_text(tr("左右声道分开发（游戏里听方位更准）；码率 128 kbps，单声道 96 kbps。伴奏也一样。\n旧版本的观看者收到会自动混成单声道"));
                     }
-                    ui.checkbox(&mut self.cfg.share.delay_bwe, "按延迟变化提前降码率").on_hover_text(
-                        "画面走的线路往返时间开始变大（排队了、还没丢包）就先降码率，线路空了再升回来，减少卡顿。\n\
-                         打开后「原画」的码率也会跟着调（默认原画固定码率、保证清楚）。",
+                    ui.checkbox(&mut self.cfg.share.delay_bwe, tr("按延迟变化提前降码率")).on_hover_text(
+                        tr("画面走的线路往返时间开始变大（排队了、还没丢包）就先降码率，线路空了再升回来，减少卡顿。\n\
+                         打开后「原画」的码率也会跟着调（默认原画固定码率、保证清楚）。"),
                     );
                     // 强制 AV1（第 61 项）：本机没有 AV1 硬件编码器就变灰
                     let av1 = video::can_encode_av1();
                     if self.cfg.share.fps > 60 {
                         self.cfg.share.force_av1 = true;
                     }
-                    ui.add_enabled(av1 && self.cfg.share.fps <= 60, egui::Checkbox::new(&mut self.cfg.share.force_av1, "强制用 AV1 编码"))
-                        .on_hover_text("不管观看者能不能解，都用 AV1（同样码率更清楚）。解不了 AV1 的人看不了，他那边会写原因")
-                        .on_disabled_hover_text("这台电脑的显卡没有 AV1 硬件编码（要 NVIDIA RTX 40 系、AMD RX 7000、Intel Arc 及以后），用不了");
+                    ui.add_enabled(av1 && self.cfg.share.fps <= 60, egui::Checkbox::new(&mut self.cfg.share.force_av1, tr("强制用 AV1 编码")))
+                        .on_hover_text(tr("不管观看者能不能解，都用 AV1（同样码率更清楚）。解不了 AV1 的人看不了，他那边会写原因"))
+                        .on_disabled_hover_text(tr("这台电脑的显卡没有 AV1 硬件编码（要 NVIDIA RTX 40 系、AMD RX 7000、Intel Arc 及以后），用不了"));
                     if !av1 {
                         self.cfg.share.force_av1 = false;
                     } else if self.cfg.share.force_av1 {
                         let names = cannot_av1(s);
                         if !names.is_empty() {
-                            ui.label(RichText::new(format!("{} 解不了 AV1，开着这项他们看不了你的共享", names.join("、"))).size(12.0).color(th::YELLOW()));
+                            ui.label(RichText::new(tr!("{0} 解不了 AV1，开着这项他们看不了你的共享", "0" => names.join(tr("、")))).size(12.0).color(th::YELLOW()));
                         }
                     }
-                    ui.checkbox(&mut self.cfg.share.p2p_only, "只通过 P2P 直连发送（不经服务器）").on_hover_text(
-                        "画面、补发、鼠标、共享声音都不发给服务器，服务器带宽小时有用。\n\
+                    ui.checkbox(&mut self.cfg.share.p2p_only, tr("只通过 P2P 直连发送（不经服务器）")).on_hover_text(
+                        tr("画面、补发、鼠标、共享声音都不发给服务器，服务器带宽小时有用。\n\
                          能打通直连的人全部直连发，不受「直连上行预算」限制：看的人多时可能占满你的上行。\n\
-                         和你打不通、也没有别的观看者能转给他的人看不了（他那边会看到原因）。",
+                         和你打不通、也没有别的观看者能转给他的人看不了（他那边会看到原因）。"),
                     );
                 });
                 if self.sharer.is_none() {
                     ui.add_space(8.0);
-                    start = th::primary_button(ui, "开始共享", ui.available_width(), true).clicked();
+                    start = th::primary_button(ui, tr("开始共享"), ui.available_width(), true).clicked();
                 }
             });
         if start && self.start_share().is_ok() {
@@ -3281,13 +3269,13 @@ impl App {
         let Some(tex) = self.image_view.clone() else { return };
         let mut open = true;
         let [w, h] = tex.size();
-        egui::Window::new("图片")
+        egui::Window::new(tr("图片"))
             .open(&mut open)
             .resizable(true)
             .collapsible(false)
             .default_size(Vec2::new((w as f32).min(1000.0), (h as f32).min(700.0) + 30.0))
             .show(ctx, |ui| {
-                ui.label(RichText::new(format!("{w} × {h} · 阅后即焚：关闭 VOC 后图片会被清除，无法保存")).size(12.0).color(th::TEXT_FAINT()));
+                ui.label(RichText::new(tr!("{w} × {h} · 阅后即焚：关闭 VOC 后图片会被清除，无法保存", "w" => w, "h" => h)).size(12.0).color(th::TEXT_FAINT()));
                 let avail = ui.available_size();
                 ui.add(egui::Image::new(&tex).max_size(avail).maintain_aspect_ratio(true));
             });
@@ -3329,7 +3317,7 @@ impl App {
                 let user = s.users.iter().find(|u| u.id == *id);
                 v.info = crate::app::ViewInfo {
                     name: user.map(|u| u.name.clone()).unwrap_or_default(),
-                    desc: user.and_then(|u| u.sharing.clone()).unwrap_or_default(),
+                    desc: video::localize_desc(&user.and_then(|u| u.sharing.clone()).unwrap_or_default()),
                     simulcast: user.is_some_and(|u| u.simulcast),
                     share_audio: user.is_some_and(|u| u.share_audio),
                     p2p_only: user.is_some_and(|u| u.share_p2p_only),
@@ -3366,9 +3354,9 @@ impl App {
                         ui.painter().rect_filled(bar, 0.0, Color32::from_black_alpha(170));
                         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(bar.shrink2(Vec2::new(16.0, 8.0))));
                         child.horizontal(|ui| {
-                            ui.label(RichText::new(format!("📺 {name} 的屏幕 · {desc} · {} fps", v.shown_stats().0)).color(Color32::WHITE));
+                            ui.label(RichText::new(tr!("📺 {name} 的屏幕 · {desc} · {0} fps", "name" => name, "desc" => desc, "0" => v.shown_stats().0)).color(Color32::WHITE));
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                if ui.button("退出全屏").clicked() {
+                                if ui.button(tr("退出全屏")).clicked() {
                                     exit_full = true;
                                 }
                                 if v.info.share_audio {
@@ -3394,7 +3382,7 @@ impl App {
                 *v.view.repaint_target.lock().unwrap() = Some(vid);
                 drop(v);
                 let (va2, voice2, mixer2, id2) = (va.clone(), voice.clone(), mixer.clone(), *id);
-                let title = format!("{name} 的屏幕 - VOC");
+                let title = tr!("{name} 的屏幕 - VOC", "name" => name);
                 ctx.show_viewport_deferred(
                     vid,
                     egui::ViewportBuilder::default().with_title(title).with_inner_size([1100.0, 680.0]).with_min_inner_size([480.0, 300.0]),
@@ -3420,7 +3408,7 @@ impl App {
                 *v.view.repaint_target.lock().unwrap() = None;
                 refresh_viewer(ctx, *id, &mut v);
                 let mut open = true;
-                egui::Window::new(RichText::new(format!("📺 {name} 的屏幕")).strong())
+                egui::Window::new(RichText::new(tr!("📺 {name} 的屏幕", "name" => name)).strong())
                     .id(egui::Id::unique(("viewer", *id)))
                     .open(&mut open)
                     .default_size([960.0, 580.0])
@@ -3492,46 +3480,46 @@ impl App {
         let mut stop = false;
         let mut music_gain: Option<f32> = None;
         let mut refresh = false;
-        egui::Window::new(RichText::new("🎵 伴奏").strong())
+        egui::Window::new(RichText::new(tr("🎵 伴奏")).strong())
             .open(&mut open)
             .resizable(false)
             .collapsible(false)
             .default_width(380.0)
             .show(ctx, |ui| {
                 if !crate::loopback::supported() {
-                    ui.label(RichText::new("伴奏需要 Windows 11（Windows 10 build 20348 以上）。").color(th::YELLOW()));
+                    ui.label(RichText::new(tr("伴奏需要 Windows 11（Windows 10 build 20348 以上）。")).color(th::YELLOW()));
                     return;
                 }
                 if !in_channel {
-                    ui.label(RichText::new("进入语音频道后才能放伴奏。").color(th::TEXT_DIM()));
+                    ui.label(RichText::new(tr("进入语音频道后才能放伴奏。")).color(th::TEXT_DIM()));
                     return;
                 }
                 if let Some(m) = &self.music {
-                    ui.label(format!("正在把「{}」的声音放给频道里的人", m.name));
+                    ui.label(tr!("正在把「{0}」的声音放给频道里的人", "0" => m.name));
                     ui.add_space(6.0);
                     let _ = m;
                     let mut v = self.cfg.music_gain;
-                    if th::vol_slider(ui, &mut v, "大家听到的音量", 180.0).changed() {
+                    if th::vol_slider(ui, &mut v, tr("大家听到的音量"), 180.0).changed() {
                         music_gain = Some(v);
                     }
                     ui.label(
-                        RichText::new("频道里所有人听到的伴奏大小（你自己听到的就是这个程序原本的声音）。每个人还可以在自己那边单独调：右键你的名字 → 伴奏。")
+                        RichText::new(tr("频道里所有人听到的伴奏大小（你自己听到的就是这个程序原本的声音）。每个人还可以在自己那边单独调：右键你的名字 → 伴奏。"))
                             .size(12.0)
                             .color(th::TEXT_FAINT()),
                     );
                     ui.add_space(8.0);
-                    if ui.button("⏹ 停止伴奏").clicked() {
+                    if ui.button(tr("⏹ 停止伴奏")).clicked() {
                         stop = true;
                     }
                 } else {
-                    ui.label(RichText::new("选一个正在出声的程序（音乐播放器等），把它的声音放给频道里的人。不经过麦克风，闭麦也照放。").size(12.0).color(th::TEXT_DIM()));
+                    ui.label(RichText::new(tr("选一个正在出声的程序（音乐播放器等），把它的声音放给频道里的人。不经过麦克风，闭麦也照放。")).size(12.0).color(th::TEXT_DIM()));
                     ui.add_space(6.0);
-                    if ui.button("🔄 刷新程序列表").clicked() {
+                    if ui.button(tr("🔄 刷新程序列表")).clicked() {
                         refresh = true;
                     }
                     ui.add_space(4.0);
                     if self.music_apps.is_empty() {
-                        ui.label(RichText::new("没有找到出声的程序：先让程序播放一下，再点刷新。").size(12.0).color(th::TEXT_FAINT()));
+                        ui.label(RichText::new(tr("没有找到出声的程序：先让程序播放一下，再点刷新。")).size(12.0).color(th::TEXT_FAINT()));
                     }
                     for (pid, name) in &self.music_apps {
                         if ui.add(egui::Button::new(format!("▶ {name}")).min_size(Vec2::new(ui.available_width(), 26.0))).clicked() {
@@ -3594,11 +3582,11 @@ fn channel_row(ui: &mut egui::Ui, name: &str, count: usize, here: bool, full: bo
         p.text(rect.right_center() - Vec2::new(10.0, 0.0), Align2::RIGHT_CENTER, txt, egui::FontId::proportional(12.0), c);
     }
     let tip = if here {
-        "当前所在频道"
+        tr("当前所在频道")
     } else if full {
-        "频道已满"
+        tr("频道已满")
     } else {
-        "点击加入"
+        tr("点击加入")
     };
     resp.on_hover_text(tip)
 }
@@ -3631,9 +3619,9 @@ fn device_combo_w(ui: &mut egui::Ui, id: &str, sel: &mut Option<String>, list: &
     let before = sel.clone();
     egui::ComboBox::from_id_salt(id)
         .width(width)
-        .selected_text(sel.clone().unwrap_or_else(|| "系统默认".into()))
+        .selected_text(sel.clone().unwrap_or_else(|| tr("系统默认").into()))
         .show_ui(ui, |ui| {
-            ui.selectable_value(sel, None, "系统默认");
+            ui.selectable_value(sel, None, tr("系统默认"));
             for d in list {
                 ui.selectable_value(sel, Some(d.clone()), d);
             }
@@ -3799,20 +3787,20 @@ fn cannot_av1(s: &crate::app::Session) -> Vec<String> {
 
 fn share_audio_route_ui(ui: &mut egui::Ui, route: &mut u8, p2p_only: bool) {
     ui.horizontal(|ui| {
-        ui.label(RichText::new("共享声音线路").size(12.5).color(th::TEXT_DIM()));
+        ui.label(RichText::new(tr("共享声音线路")).size(12.5).color(th::TEXT_DIM()));
         ui.add_enabled_ui(!p2p_only, |ui| {
-            ui.selectable_value(route, crate::voice::SHARE_AUDIO_AUTO, "自动")
-                .on_hover_text("跟你和他的语音走同一条线路：语音判成不稳、改走中转时声音也跟着改；直连有一点丢包时两条路同时发（推荐）");
-            ui.selectable_value(route, crate::voice::SHARE_AUDIO_SERVER, "服务器")
-                .on_hover_text("共享声音一律经服务器转发：多一点延迟，但不受直连丢包影响。占服务器带宽（每个观看者约 70 kbps）");
-            ui.selectable_value(route, crate::voice::SHARE_AUDIO_DIRECT, "直连")
-                .on_hover_text("能打通直连的人一律直连发，不看直连稳不稳；打不通的人还是经服务器");
+            ui.selectable_value(route, crate::voice::SHARE_AUDIO_AUTO, tr("自动"))
+                .on_hover_text(tr("跟你和他的语音走同一条线路：语音判成不稳、改走中转时声音也跟着改；直连有一点丢包时两条路同时发（推荐）"));
+            ui.selectable_value(route, crate::voice::SHARE_AUDIO_SERVER, tr("服务器"))
+                .on_hover_text(tr("共享声音一律经服务器转发：多一点延迟，但不受直连丢包影响。占服务器带宽（每个观看者约 70 kbps）"));
+            ui.selectable_value(route, crate::voice::SHARE_AUDIO_DIRECT, tr("直连"))
+                .on_hover_text(tr("能打通直连的人一律直连发，不看直连稳不稳；打不通的人还是经服务器"));
         })
         .response
-        .on_disabled_hover_text("你选了「只通过 P2P 直连发送」：共享声音也只走直连");
+        .on_disabled_hover_text(tr("你选了「只通过 P2P 直连发送」：共享声音也只走直连"));
     });
     if !crate::voice::SERVER_SHARE_AUDIO_ROUTE.load(Ordering::Relaxed) && *route != crate::voice::SHARE_AUDIO_AUTO && !p2p_only {
-        ui.label(RichText::new("服务器版本较旧：要升级到 0.6.2 这个选项才生效，现在共享声音跟着画面的线路走").size(12.0).color(th::YELLOW()));
+        ui.label(RichText::new(tr("服务器版本较旧：要升级到 0.6.2 这个选项才生效，现在共享声音跟着画面的线路走")).size(12.0).color(th::YELLOW()));
     }
 }
 
@@ -3905,125 +3893,102 @@ fn viewer_body(
     let (fg, bg) = if why.is_some() { (th::YELLOW(), th::BG_ELEVATED()) } else { (th::TEXT_DIM(), th::BG_ELEVATED()) };
     let mut tip = String::new();
     if let Some(i) = &sinfo {
-        tip.push_str(&format!(
-            "共享者：选了 {} 帧 · 屏幕 / 游戏给了 {} 帧 · 采集 {} 帧 · 编码发出 {} 帧\n  画面没变少发 {} 帧 · 码率控制跳过 {} 帧 · 每帧编码 {} ms · 码率 {:.1} Mbps（设定值的 {}%）{}\n",
-            i.target_fps, i.source_fps, i.capture_fps, i.sent_fps, i.static_skipped, i.rate_skipped, i.encode_ms,
-            i.kbps as f32 / 1000.0, i.rate_pct, if i.congested { " · 上行拥塞" } else { "" }
-        ));
+        tip.push_str(&tr!("共享者：选了 {0} 帧 · 屏幕 / 游戏给了 {1} 帧 · 采集 {2} 帧 · 编码发出 {3} 帧\n  画面没变少发 {4} 帧 · 码率控制跳过 {5} 帧 · 每帧编码 {6} ms · 码率 {7} Mbps（设定值的 {8}%）{9}\n", "0" => i.target_fps, "1" => i.source_fps, "2" => i.capture_fps, "3" => i.sent_fps, "4" => i.static_skipped, "5" => i.rate_skipped, "6" => i.encode_ms, "7" => format!("{:.1}", i.kbps as f32 / 1000.0), "8" => i.rate_pct, "9" => if i.congested { " · 上行拥塞" } else { "" }));
     } else {
-        tip.push_str("共享者是旧版本，看不到他那边的采集 / 编码帧数\n");
+        tip.push_str(tr("共享者是旧版本，看不到他那边的采集 / 编码帧数\n"));
     }
     let r = v.rates;
-    tip.push_str(&format!(
-        "你这边：收到 {} 帧 · 解码交出 {} 帧 · 实际显示 {} 帧 · 画面间隔抖动 {:.0} ms\n  原始丢包 {:.1}% · 冗余救回 {} 片 · 补发收回 {} 片 · 放弃 {} 帧",
-        r.rx_fps,
-        v.view.fps.load(Ordering::Relaxed),
-        shown_fps,
-        jitter,
-        r.loss_pct,
-        r.fec,
-        r.rtx,
-        r.gaps
-    ));
+    tip.push_str(&tr!("你这边：收到 {0} 帧 · 解码交出 {1} 帧 · 实际显示 {2} 帧 · 画面间隔抖动 {3} ms\n  原始丢包 {4}% · 冗余救回 {5} 片 · 补发收回 {6} 片 · 放弃 {7} 帧", "0" => r.rx_fps, "1" => v.view.fps.load(Ordering::Relaxed), "2" => shown_fps, "3" => format!("{:.0}", jitter), "4" => format!("{:.1}", r.loss_pct), "5" => r.fec, "6" => r.rtx, "7" => r.gaps));
     // 大概的延迟：共享者编码 + 单程网络（往返的一半）+ 本机解码 + 等着画上屏幕（第 36-6 / 56-a 项）
     let rtt = voice.video.rx_stats(id).map(|s| s.2).unwrap_or(0);
     let show = v.view.show_ms.load(Ordering::Relaxed);
     let paint = v.paint_ms.round() as u32;
     let buf_wait = v.view.av_wait_ms.load(Ordering::Relaxed);
     let lat = sinfo.map(|i| i.encode_ms as u32).unwrap_or(0) + rtt / 2 + show + paint + buf_wait;
-    tip.push_str(&format!(
-        "\n延迟大约 {lat} ms（共享者编码 + 网络单程约 {} ms + 缓冲 {buf_wait} ms + 本机解码 {show} ms + 等着画上屏幕 {paint} ms；不含截屏和显示器本身）",
-        rtt / 2
-    ));
+    tip.push_str(&tr!("\n延迟大约 {lat} ms（共享者编码 + 网络单程约 {0} ms + 缓冲 {buf_wait} ms + 本机解码 {show} ms + 等着画上屏幕 {paint} ms；不含截屏和显示器本身）", "lat" => lat, "0" => rtt / 2, "buf_wait" => buf_wait, "show" => show, "paint" => paint));
     if let Some(w) = &why {
-        tip = format!("掉帧原因：{w}\n\n{tip}");
+        tip = tr!("掉帧原因：{w}\n\n{tip}", "w" => w, "tip" => tip);
     }
     // 画面间隔忽长忽短（抖动 > 8 ms）时也标黄：平均帧数够，看着也会一顿一顿
     let (fg, bg) = if jitter > 8.0 && why.is_none() { (th::YELLOW(), th::BG_ELEVATED()) } else { (fg, bg) };
     let dec = v.view.decoder.lock().unwrap().clone();
     let route_now = voice.video_direct(id);
     let route_txt = match route_now {
-        Some(true) => "直连",
+        Some(true) => tr("直连"),
         // 经别的观看者转来的（只走 P2P 时不会经服务器）
-        Some(false) if info.p2p_only => "经队友转发",
-        Some(false) => "经服务器",
-        None => "没收到画面",
+        Some(false) if info.p2p_only => tr("经队友转发"),
+        Some(false) => tr("经服务器"),
+        None => tr("没收到画面"),
     };
     let route_tip = th::video_route_explain(route_now, voice.current_link().and_then(|l| l.direct_peers().get(&id).copied()).as_ref(), v.route, info.p2p_only);
-    let full_tip = format!(
-        "{tip}\n\n分辨率 {}×{} · 解码 {} · 🔒 端到端加密 · 画面线路：{route_txt}{}",
-        v.size.0,
-        v.size.1,
-        if dec.is_empty() { "-" } else { dec.as_str() },
-        if info.p2p_only { " · 共享者设置了只走 P2P" } else { "" }
-    );
+    let full_tip = tr!("{tip}\n\n分辨率 {0}×{1} · 解码 {2} · 🔒 端到端加密 · 画面线路：{route_txt}{3}", "tip" => tip, "0" => v.size.0, "1" => v.size.1, "2" => if dec.is_empty() { "-" } else { dec.as_str() }, "route_txt" => route_txt, "3" => if info.p2p_only { " · 共享者设置了只走 P2P" } else { "" });
     // 标题栏（第 85 项）：左边是谁的屏幕 + 一个状态小标签（详细数字在悬停提示里），右边 声音 · ⚙ · 弹出 · 全屏 · 关闭
     ui.horizontal(|ui| {
-        let title = if info.name.is_empty() { "屏幕共享".to_string() } else { format!("{} 的屏幕", info.name) };
+        let title = if info.name.is_empty() { tr("屏幕共享").to_string() } else { tr!("{0} 的屏幕", "0" => info.name) };
         ui.label(RichText::new(title).strong());
-        th::pill(ui, format!("{desc} · {shown_fps} fps · 约 {lat} ms"), fg, bg).on_hover_text(full_tip);
+        th::pill(ui, tr!("{desc} · {shown_fps} fps · 约 {lat} ms", "desc" => desc, "shown_fps" => shown_fps, "lat" => lat), fg, bg).on_hover_text(full_tip);
         if route_now.is_none() {
-            th::pill(ui, "没收到画面", th::YELLOW(), th::BG_ELEVATED()).on_hover_text(route_tip.clone());
+            th::pill(ui, tr("没收到画面"), th::YELLOW(), th::BG_ELEVATED()).on_hover_text(route_tip.clone());
         }
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             ui.spacing_mut().item_spacing.x = 4.0;
-            if th::icon_button(ui, Icon::Close, "关闭画面（不看了）", Tone::Normal).clicked() {
+            if th::icon_button(ui, Icon::Close, tr("关闭画面（不看了）"), Tone::Normal).clicked() {
                 v.out.close = true;
             }
-            if th::icon_button(ui, Icon::Fullscreen, "全屏观看（双击画面也可以；Esc 退出）", Tone::Normal).clicked() {
+            if th::icon_button(ui, Icon::Fullscreen, tr("全屏观看（双击画面也可以；Esc 退出）"), Tone::Normal).clicked() {
                 v.out.go_full = true;
             }
-            let pop_tip = if v.popped { "收回到 VOC 主窗口里" } else { "弹出成独立窗口：可以拖到另一个显示器、置顶，主窗口照常聊天" };
+            let pop_tip = if v.popped { tr("收回到 VOC 主窗口里") } else { tr("弹出成独立窗口：可以拖到另一个显示器、置顶，主窗口照常聊天") };
             if th::icon_button(ui, if v.popped { Icon::Back } else { Icon::PopOut }, pop_tip, Tone::Normal).clicked() {
                 v.out.toggle_pop = true;
             }
-            if v.popped && ui.checkbox(&mut v.on_top, "置顶").on_hover_text("这个窗口总在最前面（打游戏时也看得到）").changed() {
+            if v.popped && ui.checkbox(&mut v.on_top, tr("置顶")).on_hover_text(tr("这个窗口总在最前面（打游戏时也看得到）")).changed() {
                 let level = if v.on_top { egui::WindowLevel::AlwaysOnTop } else { egui::WindowLevel::Normal };
                 ui.ctx().send_viewport_cmd(egui::ViewportCommand::WindowLevel(level));
             }
             // 画质 / 线路 / 播放方式 / 缓冲收进「⚙」菜单（第 53-4 项）；线路状态也写在最上面
             ui.menu_button(RichText::new("⚙").size(16.0), |ui| {
                 ui.set_min_width(300.0);
-                ui.label(RichText::new(format!("画面线路：{route_txt}")).size(12.0).color(th::TEXT())).on_hover_text(route_tip.clone());
+                ui.label(RichText::new(tr!("画面线路：{route_txt}", "route_txt" => route_txt)).size(12.0).color(th::TEXT())).on_hover_text(route_tip.clone());
                 if info.p2p_only {
-                    ui.label(RichText::new("共享者设置了只走 P2P（画面不经服务器）").size(12.0).color(th::TEXT_FAINT()));
+                    ui.label(RichText::new(tr("共享者设置了只走 P2P（画面不经服务器）")).size(12.0).color(th::TEXT_FAINT()));
                 }
                 ui.separator();
 
                     if info.simulcast {
-                        ui.label(RichText::new("画质").size(12.0).color(th::TEXT_DIM()));
+                        ui.label(RichText::new(tr("画质")).size(12.0).color(th::TEXT_DIM()));
                         let before = v.low;
                         ui.horizontal(|ui| {
-                            ui.selectable_value(&mut v.low, false, "原画").on_hover_text(format!("按共享者设置的 {desc} 观看"));
-                            ui.selectable_value(&mut v.low, true, "流畅").on_hover_text("360P 低画质，省流量、网络差时更不容易卡");
+                            ui.selectable_value(&mut v.low, false, tr("原画")).on_hover_text(tr!("按共享者设置的 {desc} 观看", "desc" => desc));
+                            ui.selectable_value(&mut v.low, true, tr("流畅")).on_hover_text(tr("360P 低画质，省流量、网络差时更不容易卡"));
                         });
                         if v.low != before {
                             v.out.relayer = true;
                         }
                         ui.separator();
                     }
-                    ui.label(RichText::new("画面线路").size(12.0).color(th::TEXT_DIM()));
+                    ui.label(RichText::new(tr("画面线路")).size(12.0).color(th::TEXT_DIM()));
                     let before = v.route;
                     ui.horizontal(|ui| {
-                        ui.selectable_value(&mut v.route, 0, "自动").on_hover_text("能直连就直连，否则经服务器（推荐）");
+                        ui.selectable_value(&mut v.route, 0, tr("自动")).on_hover_text(tr("能直连就直连，否则经服务器（推荐）"));
                         ui.selectable_value(&mut v.route, 1, "P2P").on_hover_text(
-                            "画面直接从共享者发给你，不受对方上行预算限制；和对方打不通时仍经服务器。\n双方都要 0.4.2 以上，服务器也要升级",
+                            tr("画面直接从共享者发给你，不受对方上行预算限制；和对方打不通时仍经服务器。\n双方都要 0.4.2 以上，服务器也要升级"),
                         );
-                        ui.selectable_value(&mut v.route, 2, "服务器")
-                            .on_hover_text("画面经服务器转给你。直连卡顿、花屏或一直等待画面时试试\n双方都要 0.4.2 以上，服务器也要升级");
+                        ui.selectable_value(&mut v.route, 2, tr("服务器"))
+                            .on_hover_text(tr("画面经服务器转给你。直连卡顿、花屏或一直等待画面时试试\n双方都要 0.4.2 以上，服务器也要升级"));
                     });
                     if v.route != before {
                         v.out.relayer = true;
                     }
                     // 播放方式：流畅优先（匀速，默认）/ 延迟优先（到了就显示）
                     ui.separator();
-                    ui.label(RichText::new("播放方式").size(12.0).color(th::TEXT_DIM()));
+                    ui.label(RichText::new(tr("播放方式")).size(12.0).color(th::TEXT_DIM()));
                     let mut smooth = v.view.smooth.load(Ordering::Relaxed);
                     let was = smooth;
                     ui.horizontal(|ui| {
-                        ui.selectable_value(&mut smooth, true, "流畅优先")
-                            .on_hover_text("画面按共享者截屏时的节奏匀速显示，看着更顺；网络稳时只多一两帧的延迟");
-                        ui.selectable_value(&mut smooth, false, "延迟优先").on_hover_text("画面一到就显示，延迟最低；网络抖时会一顿一顿的");
+                        ui.selectable_value(&mut smooth, true, tr("流畅优先"))
+                            .on_hover_text(tr("画面按共享者截屏时的节奏匀速显示，看着更顺；网络稳时只多一两帧的延迟"));
+                        ui.selectable_value(&mut smooth, false, tr("延迟优先")).on_hover_text(tr("画面一到就显示，延迟最低；网络抖时会一顿一顿的"));
                     });
                     if smooth != was {
                         v.view.smooth.store(smooth, Ordering::Relaxed);
@@ -4031,17 +3996,17 @@ fn viewer_body(
                     }
                     // 观看缓冲（第 78 项）：先攒一点再放，网络停一下画面不停；共享声音跟着一起晚，音画对齐
                     ui.separator();
-                    ui.label(RichText::new("缓冲（防卡顿）").size(12.0).color(th::TEXT_DIM()));
+                    ui.label(RichText::new(tr("缓冲（防卡顿）")).size(12.0).color(th::TEXT_DIM()));
                     let mut mode = video::BUFFER_MODE.load(Ordering::Relaxed);
                     let mut max_ms = video::BUFFER_MAX_MS.load(Ordering::Relaxed);
                     let (m0, x0) = (mode, max_ms);
                     ui.horizontal(|ui| {
-                        ui.selectable_value(&mut mode, 0, "关").on_hover_text("不加缓冲，延迟最低（默认）");
-                        ui.selectable_value(&mut mode, 1, "自动")
-                            .on_hover_text("按你这边的网络自己调：卡过就加一点，稳了慢慢减；不超过下面设的上限");
-                        ui.selectable_value(&mut mode, 2, "固定").on_hover_text("一直缓冲下面设的这么多");
+                        ui.selectable_value(&mut mode, 0, tr("关")).on_hover_text(tr("不加缓冲，延迟最低（默认）"));
+                        ui.selectable_value(&mut mode, 1, tr("自动"))
+                            .on_hover_text(tr("按你这边的网络自己调：卡过就加一点，稳了慢慢减；不超过下面设的上限"));
+                        ui.selectable_value(&mut mode, 2, tr("固定")).on_hover_text(tr("一直缓冲下面设的这么多"));
                     });
-                    let label = if mode == 2 { "缓冲" } else { "最多缓冲" };
+                    let label = if mode == 2 { tr("缓冲") } else { tr("最多缓冲") };
                     ui.add_enabled(
                         mode != 0,
                         egui::Slider::new(&mut max_ms, video::BUFFER_RANGE_MS.0..=video::BUFFER_RANGE_MS.1).suffix(" ms").step_by(10.0).text(label),
@@ -4049,11 +4014,11 @@ fn viewer_body(
                     if mode != 0 {
                         let now_ms = v.view.buffer_ms.load(Ordering::Relaxed);
                         ui.label(
-                            RichText::new(format!("现在缓冲 {now_ms} ms：网络停顿不超过这么久，画面照常走；画面会晚这么多，共享声音跟着一起晚（音画同步）"))
+                            RichText::new(tr!("现在缓冲 {now_ms} ms：网络停顿不超过这么久，画面照常走；画面会晚这么多，共享声音跟着一起晚（音画同步）", "now_ms" => now_ms))
                                 .size(12.0)
                                 .color(th::TEXT_FAINT()),
                         );
-                        ui.label(RichText::new("开了缓冲时不用上面的「播放方式」").size(12.0).color(th::TEXT_FAINT()));
+                        ui.label(RichText::new(tr("开了缓冲时不用上面的「播放方式」")).size(12.0).color(th::TEXT_FAINT()));
                     }
                     if (mode, max_ms) != (m0, x0) {
                         video::BUFFER_MODE.store(mode, Ordering::Relaxed);
@@ -4062,7 +4027,7 @@ fn viewer_body(
                     }
             })
             .response
-            .on_hover_text("画质 · 线路 · 播放方式 · 缓冲");
+            .on_hover_text(tr("画质 · 线路 · 播放方式 · 缓冲"));
             // 共享声音：点开调音量（只影响你自己听到的，和他说话的音量分开）
             let sid = crate::audio::stream_mixer_id(voc_proto::udp::SHARE_AUDIO, id);
             let on = info.share_audio;
@@ -4076,39 +4041,30 @@ fn viewer_body(
                     // 共享声音的播放情况（第 54-d 项）：分清杂音是网络丢包、播放缓冲见底，还是共享者那边录音丢数据
                     let a = m.stream_stats(sid).unwrap_or_default();
                     let glitch = v.view.sharer_info.lock().unwrap().map(|(i, _)| i.audio_glitches).unwrap_or(0);
-                    let audio_tip = format!(
-                    "只调你听到的共享声音大小（游戏、视频的声音），不影响他说话的音量；右键他的名字也能调\n\n\
-                    共享声音：缓冲 {} ms（目标 {}）· 丢包补音 {} 帧 · 播空 {} 次 · 积压丢弃 {} 次 · 播放速度 {:+.1}%\n\
-                    音量太大、峰值被压低：{} 次\n\
+                    let audio_tip = tr!("只调你听到的共享声音大小（游戏、视频的声音），不影响他说话的音量；右键他的名字也能调\n\n\
+                    共享声音：缓冲 {0} ms（目标 {1}）· 丢包补音 {2} 帧 · 播空 {3} 次 · 积压丢弃 {4} 次 · 播放速度 {5}%\n\
+                    音量太大、峰值被压低：{6} 次\n\
                     共享者那边录音没跟上：最近一秒 {glitch} 次\n\
-                    有「咔哒」声时：补音、播空多 = 网络问题；录音没跟上 = 共享者电脑太忙",
-                    a.buffered_ms,
-                    a.target_ms,
-                    a.concealed,
-                    a.underruns,
-                    a.drops,
-                    a.rate_permille as f32 / 10.0,
-                    a.limited
-                    );
-                    ui.label(RichText::new("共享声音（游戏、视频的声音）").size(12.0).color(th::TEXT_DIM()));
+                    有「咔哒」声时：补音、播空多 = 网络问题；录音没跟上 = 共享者电脑太忙", "0" => a.buffered_ms, "1" => a.target_ms, "2" => a.concealed, "3" => a.underruns, "4" => a.drops, "5" => format!("{:+.1}", a.rate_permille as f32 / 10.0), "6" => a.limited, "glitch" => glitch);
+                    ui.label(RichText::new(tr("共享声音（游戏、视频的声音）")).size(12.0).color(th::TEXT_DIM()));
                     let mut g = m.volume(sid);
                     if th::vol_slider(ui, &mut g, "", 180.0).on_hover_text(audio_tip).changed() {
                         m.set_volume(sid, g);
                     }
                     // 第 57 项：真的在压峰值时提示（不压就不显示）
                     if a.limited_recently && g > 1.0 {
-                        ui.label(RichText::new("音量过大：响的地方正在被压低，调到 100% 左右更自然").size(12.0).color(th::YELLOW()));
+                        ui.label(RichText::new(tr("音量过大：响的地方正在被压低，调到 100% 左右更自然")).size(12.0).color(th::YELLOW()));
                     }
                     let muted = g < 0.005;
-                    if ui.button(if muted { "恢复共享声音" } else { "共享声音静音" }).clicked() {
+                    if ui.button(if muted { tr("恢复共享声音") } else { tr("共享声音静音") }).clicked() {
                         m.set_volume(sid, if muted { 1.0 } else { 0.0 });
                     }
                 })
                 .response
-                .on_hover_text("共享声音音量")
+                .on_hover_text(tr("共享声音音量"))
             })
             .response
-            .on_disabled_hover_text("对方没有勾选「同时共享电脑声音」");
+            .on_disabled_hover_text(tr("对方没有勾选「同时共享电脑声音」"));
         });
     });
 
@@ -4116,25 +4072,25 @@ fn viewer_body(
     if let Some(t) = sinfo.map(|i| i.target_fps as u32).filter(|t| *t > 60) {
         let r = video::max_refresh();
         if r + 1 < t {
-            ui.label(RichText::new(format!("对方在用 {t} 帧共享（试验），你的屏幕最多显示 {r} 帧")).size(12.0).color(th::TEXT_FAINT()));
+            ui.label(RichText::new(tr!("对方在用 {t} 帧共享（试验），你的屏幕最多显示 {r} 帧", "t" => t, "r" => r)).size(12.0).color(th::TEXT_FAINT()));
         }
     }
     // 共享的是窗口：最小化 / 关掉了（第 60-1 项）
     match sinfo.map(|i| i.window_state) {
         Some(1) => {
-            ui.label(RichText::new("共享的窗口被最小化了，对方把它恢复后画面就会回来").size(12.0).color(th::YELLOW()));
+            ui.label(RichText::new(tr("共享的窗口被最小化了，对方把它恢复后画面就会回来")).size(12.0).color(th::YELLOW()));
         }
         Some(2) => {
-            ui.label(RichText::new("共享的窗口已经关了").size(12.0).color(th::YELLOW()));
+            ui.label(RichText::new(tr("共享的窗口已经关了")).size(12.0).color(th::YELLOW()));
         }
         _ => {}
     }
     // 选项冲突时以更保守的一方为准，并说明原因（第 46 / 44 项）
     if info.p2p_only && voice.video_direct(id).is_none() {
         let why = if v.route == 2 {
-            "共享者设置了「只走 P2P」，而你选了画面「服务器」：两边都按更保守的来，这样看不了。改选「自动」或「P2P」试试。"
+            tr("共享者设置了「只走 P2P」，而你选了画面「服务器」：两边都按更保守的来，这样看不了。改选「自动」或「P2P」试试。")
         } else {
-            "共享者设置了「只走 P2P」（画面不经服务器），你和他之间还没打通直连，也没有别的观看者能转给你。打洞成功后会自动出画面。"
+            tr("共享者设置了「只走 P2P」（画面不经服务器），你和他之间还没打通直连，也没有别的观看者能转给你。打洞成功后会自动出画面。")
         };
         ui.label(RichText::new(why).size(12.0).color(th::YELLOW()));
     }
@@ -4161,7 +4117,7 @@ fn viewer_body(
             });
         }
         (None, None) => {
-            ui.centered_and_justified(|ui| ui.label(RichText::new("正在等待画面…").color(th::TEXT_DIM())));
+            ui.centered_and_justified(|ui| ui.label(RichText::new(tr("正在等待画面…")).color(th::TEXT_DIM())));
         }
     };
     match img_h {
@@ -4238,11 +4194,11 @@ const MINI_BELOW: f32 = 0.5;
 
 /// 右键菜单里的「发送文件…」（第 92 项）；对方是旧版本时灰掉
 fn file_menu_button(ui: &mut egui::Ui, supported: bool) -> bool {
-    let r = ui.add_enabled(supported, egui::Button::new("📁 发送文件…"));
+    let r = ui.add_enabled(supported, egui::Button::new(tr("📁 发送文件…")));
     if supported {
-        r.on_hover_text("最大 500 MB，一次一个。只走你们之间的 P2P 直连（不经过服务器），对方点「接收」选好保存位置才开始传").clicked()
+        r.on_hover_text(tr("最大 500 MB，一次一个。只走你们之间的 P2P 直连（不经过服务器），对方点「接收」选好保存位置才开始传")).clicked()
     } else {
-        r.on_disabled_hover_text("对方的 VOC 版本太旧（或加密还没建立），要升级到新版本才能收文件");
+        r.on_disabled_hover_text(tr("对方的 VOC 版本太旧（或加密还没建立），要升级到新版本才能收文件"));
         false
     }
 }
@@ -4273,31 +4229,31 @@ fn file_card(ui: &mut egui::Ui, f: &crate::app::FileLine) -> Option<crate::app::
             let now = std::time::Instant::now();
             match &stage {
                 Stage::Hashing => {
-                    ui.label(small("正在算校验值…".into(), th::TEXT_DIM()));
+                    ui.label(small(tr("正在算校验值…").into(), th::TEXT_DIM()));
                 }
                 Stage::Offered(d) => {
-                    ui.label(small(format!("等对方接收（还剩 {}）", fmt_secs(d.saturating_duration_since(now).as_secs())), th::TEXT_DIM()));
+                    ui.label(small(tr!("等对方接收（还剩 {0}）", "0" => fmt_secs(d.saturating_duration_since(now).as_secs())), th::TEXT_DIM()));
                 }
                 Stage::Incoming(d) => {
                     ui.label(small(
-                        format!("{} 想发给你。点「接收…」选好保存位置才开始传（还剩 {}）", f.from, fmt_secs(d.saturating_duration_since(now).as_secs())),
+                        tr!("{0} 想发给你。点「接收…」选好保存位置才开始传（还剩 {1}）", "0" => f.from, "1" => fmt_secs(d.saturating_duration_since(now).as_secs())),
                         th::TEXT_DIM(),
                     ));
                     ui.horizontal(|ui| {
-                        let accept = egui::Button::new(RichText::new("接收…").strong().color(Color32::WHITE))
+                        let accept = egui::Button::new(RichText::new(tr("接收…")).strong().color(Color32::WHITE))
                             .fill(th::ACCENT())
                             .corner_radius(CornerRadius::same(8))
                             .min_size(Vec2::new(84.0, 28.0));
-                        if ui.add(accept).on_hover_text("选择保存位置后开始传（只走你们之间的直连）").clicked() {
+                        if ui.add(accept).on_hover_text(tr("选择保存位置后开始传（只走你们之间的直连）")).clicked() {
                             act = Some(FileAct::Accept);
                         }
-                        if ui.add(egui::Button::new("拒绝").corner_radius(CornerRadius::same(8)).min_size(Vec2::new(64.0, 28.0))).clicked() {
+                        if ui.add(egui::Button::new(tr("拒绝")).corner_radius(CornerRadius::same(8)).min_size(Vec2::new(64.0, 28.0))).clicked() {
                             act = Some(FileAct::Reject);
                         }
                     });
                 }
                 Stage::Choosing(_) => {
-                    ui.label(small("请在弹出的窗口里选保存位置…".into(), th::TEXT_DIM()));
+                    ui.label(small(tr("请在弹出的窗口里选保存位置…").into(), th::TEXT_DIM()));
                 }
                 Stage::Running | Stage::Verifying => {
                     let done = sh.done.load(Ordering::Relaxed).min(f.size);
@@ -4305,26 +4261,26 @@ fn file_card(ui: &mut egui::Ui, f: &crate::app::FileLine) -> Option<crate::app::
                     ui.add(egui::ProgressBar::new(frac).desired_width(340.0).desired_height(6.0));
                     let rate = sh.rate.load(Ordering::Relaxed);
                     let line = if stage == Stage::Verifying {
-                        if f.mine { "发完了，等对方核对文件…".to_string() } else { "收完了，正在核对文件…".to_string() }
+                        if f.mine { tr("发完了，等对方核对文件…").to_string() } else { tr("收完了，正在核对文件…").to_string() }
                     } else if let Some(p) = sh.paused_for() {
-                        format!("直连断了，等它恢复（还等 {}）", fmt_secs(crate::filexfer::PAUSE_MAX.saturating_sub(p).as_secs()))
+                        tr!("直连断了，等它恢复（还等 {0}）", "0" => fmt_secs(crate::filexfer::PAUSE_MAX.saturating_sub(p).as_secs()))
                     } else if rate > 0 {
                         let left = (f.size - done) / rate.max(1);
-                        format!("{} / {} · {}/s · 还要 {}", fmt_size(done), fmt_size(f.size), fmt_size(rate), fmt_secs(left))
+                        tr!("{0} / {1} · {2}/s · 还要 {3}", "0" => fmt_size(done), "1" => fmt_size(f.size), "2" => fmt_size(rate), "3" => fmt_secs(left))
                     } else {
-                        format!("{} / {} · 正在建立传输…", fmt_size(done), fmt_size(f.size))
+                        tr!("{0} / {1} · 正在建立传输…", "0" => fmt_size(done), "1" => fmt_size(f.size))
                     };
                     ui.label(small(line, if sh.paused_for().is_some() { th::YELLOW() } else { th::TEXT_DIM() }));
                 }
                 Stage::Done(path) => {
                     let avg = sh.avg_rate();
-                    let speed = if avg > 0 { format!("（平均 {}/s）", fmt_size(avg)) } else { String::new() };
+                    let speed = if avg > 0 { tr!("（平均 {0}/s）", "0" => fmt_size(avg)) } else { String::new() };
                     if f.mine {
-                        ui.label(small(format!("✔ 对方已收到并核对无误{speed}"), th::GREEN()));
+                        ui.label(small(tr!("✔ 对方已收到并核对无误{speed}", "speed" => speed), th::GREEN()));
                     } else if let Some(p) = path {
-                        ui.label(small(format!("✔ 已保存{speed}"), th::GREEN()));
+                        ui.label(small(tr!("✔ 已保存{speed}", "speed" => speed), th::GREEN()));
                         ui.add(egui::Label::new(small(p.display().to_string(), th::TEXT_FAINT())).truncate());
-                        if ui.button("打开所在文件夹").clicked() {
+                        if ui.button(tr("打开所在文件夹")).clicked() {
                             act = Some(FileAct::OpenFolder(p.clone()));
                         }
                     }
@@ -4334,7 +4290,7 @@ fn file_card(ui: &mut egui::Ui, f: &crate::app::FileLine) -> Option<crate::app::
                 }
             }
             let cancellable = matches!(stage, Stage::Hashing | Stage::Offered(_) | Stage::Running | Stage::Verifying) && !(stage == Stage::Verifying && !f.mine);
-            if cancellable && ui.button("取消").clicked() {
+            if cancellable && ui.button(tr("取消")).clicked() {
                 act = Some(FileAct::Cancel);
             }
         });
@@ -4355,29 +4311,29 @@ impl App {
     fn ui_link_confirm(&mut self, ctx: &egui::Context) {
         let Some(url) = self.link_confirm.clone() else { return };
         let mut close = false;
-        egui::Window::new(RichText::new("打开链接？").size(16.0).strong())
+        egui::Window::new(RichText::new(tr("打开链接？")).size(16.0).strong())
             .id(egui::Id::unique("link_confirm"))
             .collapsible(false)
             .resizable(false)
             .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
             .show(ctx, |ui| {
                 ui.set_max_width(420.0);
-                ui.label("要用浏览器打开这个链接吗？看清楚地址再打开：");
+                ui.label(tr("要用浏览器打开这个链接吗？看清楚地址再打开："));
                 ui.add_space(4.0);
                 egui::Frame::new().fill(th::BG_ELEVATED()).corner_radius(CornerRadius::same(6)).inner_margin(Margin::same(8)).show(ui, |ui| {
                     ui.add(egui::Label::new(RichText::new(&url).monospace().color(th::ACCENT_HOVER())).wrap());
                 });
                 ui.add_space(8.0);
                 ui.horizontal(|ui| {
-                    if ui.add(egui::Button::new(RichText::new("用浏览器打开").color(Color32::WHITE)).fill(th::ACCENT())).clicked() {
+                    if ui.add(egui::Button::new(RichText::new(tr("用浏览器打开")).color(Color32::WHITE)).fill(th::ACCENT())).clicked() {
                         ctx.open_url(egui::OpenUrl::new_tab(&url));
                         close = true;
                     }
-                    if ui.button("复制链接").clicked() {
+                    if ui.button(tr("复制链接")).clicked() {
                         ctx.copy_text(url.clone());
                         close = true;
                     }
-                    if ui.button("取消").clicked() {
+                    if ui.button(tr("取消")).clicked() {
                         close = true;
                     }
                 });

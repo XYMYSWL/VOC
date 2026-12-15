@@ -1,6 +1,7 @@
 //! 聊天图片：选图 / 粘贴 / 拖入 → 压到 20 MB 以内 → 端到端加密分块上传；接收端拼块、解密、解码。
 //! 图片只在内存里，不写任何文件；自己的缓冲用完就覆盖清零（阅后即焚）。
 
+use voc_i18n::tr;
 use crate::net::Outgoing;
 use eframe::egui;
 use std::collections::HashMap;
@@ -51,8 +52,8 @@ fn limits() -> image::Limits {
 fn decode(bytes: &[u8]) -> Result<(image::DynamicImage, image::ImageFormat), String> {
     let mut r = image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format().map_err(|e| e.to_string())?;
     r.limits(limits());
-    let fmt = r.format().ok_or("不是支持的图片格式（支持 PNG、JPEG、GIF、WebP、BMP）")?;
-    let img = r.decode().map_err(|e| format!("图片解码失败：{e}"))?;
+    let fmt = r.format().ok_or(tr("不是支持的图片格式（支持 PNG、JPEG、GIF、WebP、BMP）"))?;
+    let img = r.decode().map_err(|e| tr!("图片解码失败：{e}", "e" => e))?;
     Ok((img, fmt))
 }
 
@@ -111,23 +112,23 @@ fn finish(mut bytes: Vec<u8>, img: image::DynamicImage, fmt: image::ImageFormat)
         }
         wipe(&mut out);
     }
-    Err("图片太大，压缩后仍超过 20 MB".into())
+    Err(tr("图片太大，压缩后仍超过 20 MB").into())
 }
 
 /// 从文件准备（选图 / 拖入）
 pub fn prepare_file(path: &std::path::Path) -> Result<Prepared, String> {
     let meta = std::fs::metadata(path).map_err(|e| e.to_string())?;
     if meta.len() > 200 * 1024 * 1024 {
-        return Err("文件太大".into());
+        return Err(tr("文件太大").into());
     }
-    let bytes = std::fs::read(path).map_err(|e| format!("读取失败：{e}"))?;
+    let bytes = std::fs::read(path).map_err(|e| tr!("读取失败：{e}", "e" => e))?;
     let (img, fmt) = decode(&bytes)?;
     finish(bytes, img, fmt)
 }
 
 /// 从剪贴板的 RGBA 像素准备（截图粘贴）：先存 PNG，太大再转 JPEG
 pub fn prepare_rgba(width: u32, height: u32, rgba: Vec<u8>) -> Result<Prepared, String> {
-    let buf = image::RgbaImage::from_raw(width, height, rgba).ok_or("剪贴板图片格式不对")?;
+    let buf = image::RgbaImage::from_raw(width, height, rgba).ok_or(tr("剪贴板图片格式不对"))?;
     let img = image::DynamicImage::ImageRgba8(buf);
     let png = encode_png(&img);
     finish(png, img, image::ImageFormat::Png)
@@ -212,7 +213,7 @@ impl ImageStore {
     pub fn on_meta(&mut self, from: u32, meta: ImageMeta) -> Vec<ImageEvent> {
         let key = (from, meta.id);
         let total = meta.chunks;
-        let Some(e) = self.entry(key, total) else { return vec![ImageEvent::Failed { key, reason: "同时接收的图片太多".into() }] };
+        let Some(e) = self.entry(key, total) else { return vec![ImageEvent::Failed { key, reason: tr("同时接收的图片太多").into() }] };
         e.meta = Some(meta);
         e.last = Instant::now();
         self.try_finish(key)
@@ -247,11 +248,11 @@ impl ImageStore {
             let r = (|| -> Result<egui::ColorImage, String> {
                 let k: [u8; 32] = voc_proto::e2e::unb64(&meta.key)
                     .and_then(|b| b.try_into().ok())
-                    .ok_or("图片密钥格式不对")?;
+                    .ok_or(tr("图片密钥格式不对"))?;
                 let mut plain = Vec::with_capacity(meta.size as usize);
                 for (seq, c) in e.chunks.iter_mut().enumerate() {
-                    let mut c = c.take().ok_or("缺块")?;
-                    let p = file::decrypt_chunk(&k, meta.id, seq as u32, &c).ok_or("图片校验失败（可能被篡改）");
+                    let mut c = c.take().ok_or(tr("缺块"))?;
+                    let p = file::decrypt_chunk(&k, meta.id, seq as u32, &c).ok_or(tr("图片校验失败（可能被篡改）"));
                     wipe(&mut c);
                     let mut p = p?;
                     plain.extend_from_slice(&p);
@@ -259,7 +260,7 @@ impl ImageStore {
                 }
                 if plain.len() != meta.size as usize {
                     wipe(&mut plain);
-                    return Err("图片大小不对".into());
+                    return Err(tr("图片大小不对").into());
                 }
                 let r = decode(&plain).map(|(img, _)| to_display(&img));
                 wipe(&mut plain);
@@ -284,7 +285,7 @@ impl ImageStore {
                 for c in e.chunks.iter_mut().flatten() {
                     wipe(c);
                 }
-                ev.push(ImageEvent::Failed { key, reason: "接收超时（对方网络太慢或已断开）".into() });
+                ev.push(ImageEvent::Failed { key, reason: tr("接收超时（对方网络太慢或已断开）").into() });
             }
         }
         ev

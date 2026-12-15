@@ -3,6 +3,7 @@
 //! 每个键可以改成「只在 VOC 窗口在前台时」。
 //! 录键（Capture）：实时显示正按着的组合，全部松开才确定；Esc 取消。录的时候所有全局按键暂停。
 
+use voc_i18n::{tn, tr};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -52,7 +53,7 @@ impl Hotkey {
     /// 显示用，例如 "Ctrl+Shift+M"、"F8"、"鼠标侧键 1"、"Ctrl"
     pub fn label(&self) -> String {
         if !self.is_set() {
-            return "未设置".into();
+            return tr("未设置").into();
         }
         let mut s = String::new();
         for (on, name) in [(self.ctrl, "Ctrl+"), (self.shift, "Shift+"), (self.alt, "Alt+")] {
@@ -143,11 +144,11 @@ pub const DEAFEN: usize = 2;
 pub const SHARE: usize = 3;
 pub const POP: usize = 4;
 pub const ACTIONS: [(&str, &str); 5] = [
-    ("按键说话", "按住说话，松开停"),
-    ("切换闭麦", "按一下闭麦，再按一下恢复（低音 = 闭麦，高音 = 恢复）"),
-    ("切换静音", "按一下听不到别人也不发声，再按一下恢复"),
-    ("开始 / 停止共享屏幕", "按共享窗口里上次的设置开始；正在共享就停止"),
-    ("弹出 / 收回观看窗口", "正在看的共享画面弹出成独立窗口 / 收回主窗口"),
+    (tn!("按键说话"), tn!("按住说话，松开停")),
+    (tn!("切换闭麦"), tn!("按一下闭麦，再按一下恢复（低音 = 闭麦，高音 = 恢复）")),
+    (tn!("切换静音"), tn!("按一下听不到别人也不发声，再按一下恢复")),
+    (tn!("开始 / 停止共享屏幕"), tn!("按共享窗口里上次的设置开始；正在共享就停止")),
+    (tn!("弹出 / 收回观看窗口"), tn!("正在看的共享画面弹出成独立窗口 / 收回主窗口")),
 ];
 
 /// 默认按键：闭麦 / 静音改成 Ctrl+Shift+M / D（Ctrl+M、Ctrl+D 是很多软件的常用快捷键，容易误触）
@@ -185,17 +186,17 @@ impl Problem {
 pub fn system_shortcut(k: &Hotkey) -> Option<&'static str> {
     let (c, s, a) = (k.ctrl, k.shift, k.alt);
     Some(match (k.vk, c, s, a) {
-        (0x43, true, false, false) => "复制",
-        (0x56, true, false, false) => "粘贴",
-        (0x58, true, false, false) => "剪切",
-        (0x5A, true, false, false) => "撤销",
-        (0x59, true, false, false) => "重做",
-        (0x41, true, false, false) => "全选",
-        (0x53, true, false, false) => "保存",
-        (0x09, _, _, true) => "切换窗口",
-        (0x73, false, false, true) => "关闭窗口",
-        (0x20, false, false, true) => "窗口菜单",
-        (0x2C, _, _, _) => "截图",
+        (0x43, true, false, false) => tr("复制"),
+        (0x56, true, false, false) => tr("粘贴"),
+        (0x58, true, false, false) => tr("剪切"),
+        (0x5A, true, false, false) => tr("撤销"),
+        (0x59, true, false, false) => tr("重做"),
+        (0x41, true, false, false) => tr("全选"),
+        (0x53, true, false, false) => tr("保存"),
+        (0x09, _, _, true) => tr("切换窗口"),
+        (0x73, false, false, true) => tr("关闭窗口"),
+        (0x20, false, false, true) => tr("窗口菜单"),
+        (0x2C, _, _, _) => tr("截图"),
         _ => return None,
     })
 }

@@ -1,0 +1,988 @@
+# 中文	English	日本語（由翻译清单生成，第 94 项）
+加密身份	encryption identity	暗号化 ID
+记住的授权码	saved access code	保存したアクセスコード
+（已撤回）	(unsent)	（取り消し済み）
+⚠ {name} 的加密身份和上次不一样（可能换了电脑，也可能有人冒充）。已暂停与其加密通信，请与对方核对安全码后在其名字上右键「信任」。	⚠ {name}'s encryption identity has changed (new computer, or someone impersonating them). Encrypted communication with them is paused. Compare safety codes with them, then right-click their name and choose "Trust".	⚠ {name} の暗号化 ID が前回と違います（PC を変えたか、なりすましの可能性があります）。暗号化通信を一時停止しました。相手と安全コードを照合してから、名前を右クリックして「信頼」を選んでください。
+对方采集与编码约 {capture} ms + 网络约 {network_one_way} ms + 抖动缓冲 {buffer} ms + 你的声卡 {device} ms	Their capture & encoding ~{capture} ms + network ~{network_one_way} ms + jitter buffer {buffer} ms + your sound card {device} ms	相手の録音・エンコード 約 {capture} ms + ネットワーク 約 {network_one_way} ms + ジッターバッファー {buffer} ms + あなたのサウンドカード {device} ms
+已启用：{0}	Active: {0}	有効：{0}
+未启用降噪	Noise suppression off	ノイズ抑制オフ
+断线了，传输中断	Disconnected, transfer interrupted	切断されたため転送が中断されました
+上行带宽不够 120 帧（现在只发得出设定码率的 {pct}%）	Not enough upload bandwidth for 120 fps (only {pct}% of the target bitrate gets out)	上り帯域が 120 fps に足りません（設定ビットレートの {pct}% しか送れていません）
+上行带宽不够 120 帧（发出去的画面在排队，延迟在涨）	Not enough upload bandwidth for 120 fps (frames are queuing and latency is rising)	上り帯域が 120 fps に足りません（送信待ちのフレームがたまり、遅延が増えています）
+观看的人那边丢包很多（冗余包已经加到 {fec}%），带宽可能撑不住 120 帧	Viewers are losing many packets (redundancy is already at {fec}%); bandwidth may not sustain 120 fps	視聴者側のパケットロスが多く（冗長パケットは {fec}% まで増加済み）、帯域が 120 fps に耐えられない可能性があります
+编码跟不上 120 帧（现在每秒只发出 {sent} 帧）	Encoder can't keep up with 120 fps (only {sent} fps sent)	エンコードが 120 fps に追いつきません（現在 毎秒 {sent} フレームのみ送信）
+{w}，建议改回 60 帧	{w}. Consider switching back to 60 fps	{w}。60 fps に戻すことをおすすめします
+VOC 屏幕共享	VOC screen share	VOC 画面共有
+屏幕共享开不了：{e}	Couldn't start screen share: {e}	画面共有を開始できません：{e}
+还没登录	Not signed in yet	まだログインしていません
+本机地址	Local address	ローカルアドレス
+公网地址	Public address	グローバルアドレス
+端口映射	Port mapping	ポートマッピング
+共享声音没能开启：{e}	Couldn't share audio: {e}	音声を共有できませんでした：{e}
+图片没有发出：{e}	Image not sent: {e}	画像を送信できませんでした：{e}
+在「{c}」	In "{c}"	「{c}」に参加中
+已连接	Connected	接続済み
+ · 已静音	 · Deafened	 · スピーカーミュート中
+ · 已闭麦	 · Muted	 · マイクミュート中
+正在重连…	Reconnecting…	再接続中…
+未连接	Not connected	未接続
+{status} · {0} 条未读	{status} · {0} unread	{status} · 未読 {0} 件
+麦克风已切换到：{0}	Microphone switched to: {0}	マイクを切り替えました：{0}
+扬声器已切换到：{0}	Speaker switched to: {0}	スピーカーを切り替えました：{0}
+没有连上服务器	Not connected to the server	サーバーに接続していません
+对方不在线	They're offline	相手はオフラインです
+和对方的加密尚未建立	Encryption with them isn't set up yet	相手との暗号化がまだ確立していません
+和对方的加密尚未建立（或身份待核对）	Encryption with them isn't set up yet (or their identity needs verifying)	相手との暗号化がまだ確立していません（または ID の確認待ち）
+对方的 VOC 版本太旧，要升级到新版本才能收文件	Their VOC is too old to receive files; they need to update	相手の VOC が古いため、ファイルを受け取るにはアップデートが必要です
+上一个文件还没传完，一次只能发一个	The previous file is still sending; only one at a time	前のファイルがまだ送信中です。一度に送れるのは 1 つだけです
+你们之间没有打通 P2P 直连，不能传（文件只走直连，不经过服务器）。要两个人在同一个语音频道、都开着 P2P 直连，并且已经连上直连（右键对方名字能看到线路）	There's no P2P direct connection between you, so the file can't be sent (files only go direct, never through the server). You both need to be in the same voice channel with P2P on and a direct link established (right-click their name to see the route)	2 人の間に P2P 直接接続がないため送信できません（ファイルは直接接続のみで、サーバーを経由しません）。同じボイスチャンネルにいて、両方とも P2P 直接接続をオンにし、直接接続が確立している必要があります（相手の名前を右クリックすると経路を確認できます）
+文件没有发出：{w}	File not sent: {w}	ファイルを送信できませんでした：{w}
+文件没有发出：{e}	File not sent: {e}	ファイルを送信できませんでした：{e}
+服务器版本较旧，私聊发图需要先升级服务器（发文字不受影响）	The server is outdated; sending images in DMs needs a server upgrade (text is fine)	サーバーが古いため、DM で画像を送るにはサーバーのアップグレードが必要です（テキストは問題なし）
+对方不在线，图片没有发出	They're offline; image not sent	相手がオフラインのため、画像を送信できませんでした
+进入语音频道后才能发图片（图片只发给同频道的人；私聊可以右键对方名字）	Join a voice channel to send images (images go only to people in your channel; for a DM, right-click their name)	画像はボイスチャンネルに参加してから送れます（同じチャンネルの人にだけ送られます。DM は相手の名前を右クリック）
+频道里没有其他人	Nobody else is in the channel	チャンネルに他の人がいません
+和对方的加密尚未建立（或身份待核对），没有发出	Encryption with them isn't set up yet (or their identity needs verifying); not sent	相手との暗号化がまだ確立していない（または ID の確認待ち）ため、送信していません
+同频道的人都还没建立加密，没有发出	Encryption isn't set up with anyone in the channel yet; not sent	同じチャンネルの誰とも暗号化がまだ確立していないため、送信していません
+以下成员收不到这张图（加密尚未建立或身份待核对）：{0}	These members won't get this image (encryption not set up or identity unverified): {0}	次のメンバーはこの画像を受け取れません（暗号化未確立または ID 確認待ち）：{0}
+连接线程异常退出	Connection thread exited unexpectedly	接続スレッドが異常終了しました
+已重新连接	Reconnected	再接続しました
+与服务器的连接断开了	Lost connection to the server	サーバーとの接続が切れました
+网络断了一下，正在恢复连接…（语音尽量不断）	Network dropped briefly; restoring the connection… (voice keeps going where possible)	ネットワークが一時的に切れました。接続を復旧しています…（通話はできるだけ維持します）
+语音通道建立失败：{e}	Couldn't set up the voice channel: {e}	音声チャンネルを確立できません：{e}
+已恢复连接	Connection restored	接続が復旧しました
+服务器正在重启，几秒后会自动重新连上	The server is restarting; you'll reconnect automatically in a few seconds	サーバーを再起動中です。数秒後に自動で再接続します
+{from} 发来私聊	{from} sent you a direct message	{from} から DM が届きました
+{from} 在频道里 @了你	{from} mentioned you in the channel	{from} がチャンネルであなたをメンションしました
+{peer} 想发文件给你	{peer} wants to send you a file	{peer} がファイルを送ろうとしています
+{name}（{0}）	{name} ({0})	{name}（{0}）
+{peer} 想发文件「{0}」：{e}	{peer} wants to send "{0}": {e}	{peer} がファイル「{0}」を送ろうとしています：{e}
+{peer} 撤回了一条消息	{peer} unsent a message	{peer} がメッセージを取り消しました
+鼠标中键	Middle mouse button	マウス中ボタン
+鼠标侧键 1	Mouse side button 1	マウスサイドボタン 1
+鼠标侧键 2	Mouse side button 2	マウスサイドボタン 2
+按键 {vk}	Key {vk}	キー {vk}
+麦克风启动失败：{e}	Microphone failed to start: {e}	マイクを起動できません：{e}
+无	None	なし
+扬声器启动失败：{e}	Speaker failed to start: {e}	スピーカーを起動できません：{e}
+{dname}（{rate} Hz, {ch} 声道，低延迟模式 {0} ms 周期）	{dname} ({rate} Hz, {ch} ch, low-latency mode {0} ms period)	{dname}（{rate} Hz、{ch} ch、低遅延モード {0} ms 周期）
+找不到输入设备	No input device found	入力デバイスが見つかりません
+不支持的采样格式 {f}	Unsupported sample format {f}	対応していないサンプル形式 {f}
+{DEVICE_BUFFER_MS} ms 缓冲	{DEVICE_BUFFER_MS} ms buffer	{DEVICE_BUFFER_MS} ms バッファー
+默认缓冲	default buffer	既定のバッファー
+{dname}（{0} Hz, {1} 声道，{buf_desc}）	{dname} ({0} Hz, {1} ch, {buf_desc})	{dname}（{0} Hz、{1} ch、{buf_desc}）
+找不到输出设备	No output device found	出力デバイスが見つかりません
+找不到程序路径	Can't find the program path	プログラムのパスが見つかりません
+写注册表失败（{0}）	Couldn't write the registry ({0})	レジストリに書き込めません（{0}）
+只支持 Windows	Windows only	Windows のみ対応
+标准	Standard	標準
+高	High	高
+极高	Ultra	最高
+暴力	Aggressive	強力
+请先填写降噪插件 DLL 路径	Enter the noise suppression plugin DLL path first	先にノイズ抑制プラグインの DLL パスを入力してください
+模型加载出错	Model failed to load	モデルの読み込みに失敗しました
+模型帧长 {0} / 采样率 {1} 不对	Wrong model frame size {0} / sample rate {1}	モデルのフレーム長 {0} / サンプルレート {1} が正しくありません
+处理出错	Processing error	処理エラー
+这台电脑跑不过来（每 10 ms 一帧要 {0} ms）	This computer is too slow for it ({0} ms per 10 ms frame)	この PC では処理が追いつきません（10 ms のフレームに {0} ms かかります）
+RNNoise 新版（DeepFilterNet3 退回了：{e}）	RNNoise v2 (fell back from DeepFilterNet3: {e})	RNNoise 新版（DeepFilterNet3 から切り替え：{e}）
+RNNoise 新版（DeepFilterNet3 加载失败：{e}）	RNNoise v2 (DeepFilterNet3 failed to load: {e})	RNNoise 新版（DeepFilterNet3 の読み込みに失敗：{e}）
+DeepFilterNet3 · {lv}（加载中，先用 RNNoise 新版）	DeepFilterNet3 · {lv} (loading; using RNNoise v2 for now)	DeepFilterNet3 · {lv}（読み込み中。それまで RNNoise 新版を使用）
+RNNoise 新版一帧 {n} 个采样，和 VOC 的 {CAPTURE_FRAME} 不一样	RNNoise v2 uses {n} samples per frame, which differs from VOC's {CAPTURE_FRAME}	RNNoise 新版の 1 フレームは {n} サンプルで、VOC の {CAPTURE_FRAME} と異なります
+RNNoise 新版初始化失败	RNNoise v2 failed to initialize	RNNoise 新版の初期化に失敗しました
+加载插件失败：{e}	Couldn't load the plugin: {e}	プラグインを読み込めません：{e}
+这不是VOC的降噪插件（缺少 voc_denoise_abi_version）	This isn't a VOC noise suppression plugin (voc_denoise_abi_version is missing)	VOC のノイズ抑制プラグインではありません（voc_denoise_abi_version がありません）
+插件接口版本 {v} 与客户端 {PLUGIN_ABI_VERSION} 不兼容	Plugin interface version {v} is incompatible with this client ({PLUGIN_ABI_VERSION})	プラグインのインターフェース バージョン {v} はクライアント（{PLUGIN_ABI_VERSION}）と互換性がありません
+插件	Plugin	プラグイン
+模型路径包含非法字符	The model path contains invalid characters	モデルのパスに使えない文字が含まれています
+{name} 初始化失败：{0}	{name} failed to initialize: {0}	{name} の初期化に失敗しました：{0}
+{0} 的加密身份格式错误	{0}'s encryption identity is malformed	{0} の暗号化 ID の形式が正しくありません
+{0} 的加密身份签名无效（可能被篡改），已忽略	{0}'s encryption identity has an invalid signature (possibly tampered); ignored	{0} の暗号化 ID の署名が無効です（改ざんの可能性）。無視しました
+打不开文件：{e}	Can't open the file: {e}	ファイルを開けません：{e}
+已取消	Canceled	キャンセルしました
+读文件出错：{e}	Error reading the file: {e}	ファイルの読み込みエラー：{e}
+直连断了超过 1 分钟	The direct connection was down for over a minute	直接接続が 1 分以上切れています
+对方 1 分钟没有回应	No response from them for a minute	相手から 1 分間応答がありません
+文件在发送过程中变短了	The file got shorter while sending	送信中にファイルが短くなりました
+建不了文件：{e}	Can't create the file: {e}	ファイルを作成できません：{e}
+磁盘空间不够或写不了：{e}	Not enough disk space, or can't write: {e}	ディスクの空き容量が足りないか、書き込めません：{e}
+写文件出错：{e}	Error writing the file: {e}	ファイルの書き込みエラー：{e}
+对方 1 分钟没有发数据过来	They haven't sent any data for a minute	相手から 1 分間データが届いていません
+收到的文件校验不对（传输出错），没有保存	The received file failed its checksum (transfer error) and wasn't saved	受信したファイルの検証に失敗しました（転送エラー）。保存していません
+改名失败：{e}	Couldn't rename: {e}	名前を変更できません：{e}
+选择要发给 {peer_name} 的文件（最大 500 MB）	Choose a file to send to {peer_name} (max 500 MB)	{peer_name} に送るファイルを選択（最大 500 MB）
+只能发文件，不能发文件夹	Only files can be sent, not folders	送れるのはファイルだけで、フォルダーは送れません
+文件是空的	The file is empty	ファイルが空です
+文件太大（{0}），最大 500 MB	File too large ({0}); max 500 MB	ファイルが大きすぎます（{0}）。最大 500 MB です
+对方发来的文件请求不对（大小超过 500 MB 或格式不对），已自动拒绝	Their file request was invalid (over 500 MB or malformed) and was declined automatically	相手からのファイル要求が不正なため（500 MB 超または形式不正）、自動で拒否しました
+同时最多收 {MAX_INCOMING} 个文件，这个已自动拒绝	You can receive at most {MAX_INCOMING} files at once; this one was declined automatically	同時に受信できるのは最大 {MAX_INCOMING} ファイルのため、自動で拒否しました
+保存 {peer_name} 发来的文件（{0}）	Save the file from {peer_name} ({0})	{peer_name} から届いたファイルを保存（{0}）
+你拒绝了	You declined	拒否しました
+你取消了	You canceled	キャンセルしました
+发送方打不开文件	The sender couldn't open the file	送信側でファイルを開けませんでした
+对方拒绝了	They declined	相手が拒否しました
+对方 2 分钟没有接收，已过期	They didn't accept within 2 minutes; expired	相手が 2 分以内に受け取らなかったため、期限切れになりました
+对方正在收别的文件（同时最多 {MAX_INCOMING} 个），没有接收	They're already receiving other files (max {MAX_INCOMING} at once); not accepted	相手は他のファイルを受信中のため（同時に最大 {MAX_INCOMING} 個）、受け取られませんでした
+对方没有接收	They didn't accept	相手は受け取りませんでした
+对方等了 2 分钟没收到回应，已取消	They got no answer for 2 minutes and canceled	相手は 2 分間応答がなかったため、キャンセルしました
+对方取消了	They canceled	相手がキャンセルしました
+对方那边出错，已取消：{w}	Error on their side; canceled: {w}	相手側でエラーが発生したため、キャンセルしました：{w}
+对方收到的文件校验不对（传输出错），没有保存	The file they received failed its checksum (transfer error) and wasn't saved	相手が受信したファイルの検証に失敗しました（転送エラー）。保存されていません
+2 分钟没有接收，已过期	Not accepted within 2 minutes; expired	2 分以内に受け取らなかったため、期限切れになりました
+发完了，但对方一直没有回报核对结果	Sent, but they never reported the verification result	送信は完了しましたが、相手から検証結果が届きませんでした
+对方下线了	They went offline	相手がオフラインになりました
+{n} 字节	{n} bytes	{n} バイト
+{0} 小时 {1} 分	{0} h {1} min	{0} 時間 {1} 分
+{0} 分 {1} 秒	{0} min {1} s	{0} 分 {1} 秒
+{s} 秒	{s} s	{s} 秒
+未设置	Not set	未設定
+按键说话	Push to talk	プッシュトゥトーク
+按住说话，松开停	Hold to talk, release to stop	押している間だけ話せます
+切换闭麦	Toggle mute	マイクミュート切替
+按一下闭麦，再按一下恢复（低音 = 闭麦，高音 = 恢复）	Press to mute, press again to unmute (low tone = muted, high tone = unmuted)	押すとマイクミュート、もう一度押すと解除（低い音 = ミュート、高い音 = 解除）
+切换静音	Toggle deafen	スピーカーミュート切替
+按一下听不到别人也不发声，再按一下恢复	Press to stop hearing and sending audio, press again to restore	押すと聞こえなくなりマイクもオフ、もう一度押すと元に戻ります
+开始 / 停止共享屏幕	Start / stop screen share	画面共有の開始 / 停止
+按共享窗口里上次的设置开始；正在共享就停止	Starts with your last share settings; stops if you're already sharing	前回の共有設定で開始。共有中なら停止します
+弹出 / 收回观看窗口	Pop out / dock viewer	視聴ウィンドウの切り離し / 戻す
+正在看的共享画面弹出成独立窗口 / 收回主窗口	Pops the stream you're watching into its own window, or docks it back into the main window	視聴中の共有画面を別ウィンドウに切り離す / メインウィンドウに戻す
+复制	Copy	コピー
+粘贴	Paste	貼り付け
+剪切	Cut	切り取り
+撤销	Undo	元に戻す
+重做	Redo	やり直し
+全选	Select all	すべて選択
+保存	Save	保存
+切换窗口	Switch windows	ウィンドウ切り替え
+关闭窗口	Close window	ウィンドウを閉じる
+窗口菜单	Window menu	ウィンドウメニュー
+截图	Screenshot	スクリーンショット
+不是支持的图片格式（支持 PNG、JPEG、GIF、WebP、BMP）	Unsupported image format (PNG, JPEG, GIF, WebP and BMP are supported)	対応していない画像形式です（PNG、JPEG、GIF、WebP、BMP に対応）
+图片解码失败：{e}	Couldn't decode the image: {e}	画像をデコードできません：{e}
+图片太大，压缩后仍超过 20 MB	Image too large: still over 20 MB after compression	画像が大きすぎます（圧縮後も 20 MB を超えています）
+文件太大	File too large	ファイルが大きすぎます
+读取失败：{e}	Couldn't read: {e}	読み込めません：{e}
+剪贴板图片格式不对	The clipboard image format is invalid	クリップボードの画像形式が正しくありません
+同时接收的图片太多	Too many images arriving at once	同時に受信している画像が多すぎます
+图片密钥格式不对	Invalid image key	画像キーの形式が正しくありません
+缺块	missing chunks	ブロック欠落
+图片校验失败（可能被篡改）	Image verification failed (possibly tampered)	画像の検証に失敗しました（改ざんの可能性）
+图片大小不对	Wrong image size	画像サイズが正しくありません
+接收超时（对方网络太慢或已断开）	Receive timed out (their network is too slow or they disconnected)	受信がタイムアウトしました（相手の回線が遅いか切断されています）
+按程序录音需要 Windows 11（Windows 10 build 20348 以上）	Capturing audio per app needs Windows 11 (Windows 10 build 20348 or later)	アプリ単位の録音には Windows 11（Windows 10 build 20348 以降）が必要です
+打开录音超时	Opening audio capture timed out	録音の開始がタイムアウトしました
+打开录音失败：{0}	Couldn't open audio capture: {0}	録音を開けません：{0}
+打开录音失败	Couldn't open audio capture	録音を開けません
+开始录音失败：{0}	Couldn't start audio capture: {0}	録音を開始できません：{0}
+请输入服务器地址	Enter the server address	サーバーアドレスを入力してください
+无法解析地址 {with_port}：{e}	Can't resolve address {with_port}: {e}	アドレス {with_port} を解決できません：{e}
+无法解析地址 {with_port}	Can't resolve address {with_port}	アドレス {with_port} を解決できません
+服务器没有响应：授权码错误或已失效、地址不对，或本机时间偏差超过 10 分钟	No response from the server: the access code is wrong or expired, the address is wrong, or this computer's clock is off by more than 10 minutes	サーバーから応答がありません：アクセスコードが間違っているか無効、アドレスが違う、またはこの PC の時刻が 10 分以上ずれています
+连接 {server_addr} 失败：{e}	Couldn't connect to {server_addr}: {e}	{server_addr} に接続できません：{e}
+登录失败：服务器断开了连接	Sign-in failed: the server closed the connection	ログイン失敗：サーバーが接続を切断しました
+服务器回复格式错误	The server sent a malformed reply	サーバーの応答形式が正しくありません
+正在问路由器	Asking the router	ルーターに問い合わせ中
+{method} 已映射	Mapped via {method}	{method} でマッピング済み
+没用：路由器的外网地址不是公网地址（运营商级 NAT，{method} 查到的）	No effect: the router's WAN address isn't public (carrier-grade NAT, found via {method})	効果なし：ルーターの WAN アドレスがグローバルアドレスではありません（キャリアグレード NAT、{method} で確認）
+不需要（本机直接有公网地址）	Not needed (this computer has a public address)	不要（この PC にグローバルアドレスがあります）
+路由器不支持或没开 UPnP / NAT-PMP / PCP	The router doesn't support or hasn't enabled UPnP / NAT-PMP / PCP	ルーターが UPnP / NAT-PMP / PCP に未対応か無効です
+通	OK	通信可
+不通，已改走 TCP 隧道	Blocked; switched to a TCP tunnel	不通のため TCP トンネルに切り替えました
+时断时续，已改走 TCP 隧道	Unstable; switched to a TCP tunnel	不安定なため TCP トンネルに切り替えました
+检测中…	Checking…	確認中…
+到服务器延迟	Latency to server	サーバーまでの遅延
+到服务器丢包	Packet loss to server	サーバーまでのパケットロス
+{p}%（最近 30 秒）	{p}% (last 30 s)	{p}%（直近 30 秒）
+统计中…	Measuring…	集計中…
+无 IPv4	No IPv4	IPv4 なし
+、	, 	、
+ · 有公网 IPv6	 · has public IPv6	 · グローバル IPv6 あり
+ · 没有公网 IPv6	 · no public IPv6	 · グローバル IPv6 なし
+{0}（服务器看到的）	{0} (as seen by the server)	{0}（サーバーから見たアドレス）
+未知（服务器版本较旧）	Unknown (server is outdated)	不明（サーバーが古いバージョンです）
+NAT 探测端口	NAT probe port	NAT 判定ポート
+通（UDP {p}）	OK (UDP {p})	通信可（UDP {p}）
+不通（UDP {p}）：多半是云服务器的安全组没放行这个 UDP 端口，NAT 类型只能粗略判断	Blocked (UDP {p}): most likely the cloud server's security group doesn't allow this UDP port, so the NAT type is only a rough guess	不通（UDP {p}）：多くの場合、クラウドサーバーのセキュリティグループでこの UDP ポートが許可されていません。NAT タイプは大まかにしか判定できません
+服务器没开（或版本较旧）	Not enabled on the server (or the server is outdated)	サーバーで無効（または古いバージョン）
+没有（本机直接有公网地址）	None (this computer has a public address)	なし（この PC にグローバルアドレスがあります）
+好打洞（去哪都用同一个端口映射）	Easy to punch through (same port mapping for every destination)	ホールパンチしやすい（どの宛先にも同じポートマッピング）
+对称型，但端口有规律（每次 {0}），会尝试预测端口打洞	Symmetric, but ports follow a pattern (step {0}); VOC will try predicting them	対称型ですがポートに規則性があります（毎回 {0}）。ポートを予測してホールパンチを試みます
+对称型，端口随机：和同样是对称型的人基本打不通，会直接走服务器	Symmetric with random ports: almost never connects directly with others on symmetric NAT, so it goes through the server	対称型でポートがランダム：同じく対称型の相手とはほぼ直接接続できないため、サーバー経由になります
+端口保持不变（打洞容易成功）	Port stays the same (hole punching likely works)	ポートが変わらない（ホールパンチが成功しやすい）
+会改端口（打洞较难，可能是对称型 NAT）	Port changes (hole punching is harder; possibly symmetric NAT)	ポートが変わる（ホールパンチが難しく、対称型 NAT の可能性）
+正在问路由器…	Asking the router…	ルーターに問い合わせ中…
+{method} 映射成功，但上游还有一层 NAT（光猫或运营商），映射可能无效	Mapped via {method}, but there's another NAT upstream (modem or ISP), so the mapping may not help	{method} でマッピングに成功しましたが、上流にもう 1 段 NAT（モデムまたはプロバイダー）があるため、効果がない可能性があります
+{method} 已映射到 {external}	Mapped to {external} via {method}	{method} で {external} にマッピング済み
+没用：路由器的外网地址 {router_external} 不是公网地址（运营商级 NAT，{method} 查到的）	No effect: the router's WAN address {router_external} isn't public (carrier-grade NAT, found via {method})	効果なし：ルーターの WAN アドレス {router_external} はグローバルアドレスではありません（キャリアグレード NAT、{method} で確認）
+不需要	Not needed	不要
+P2P 直连	P2P direct connection	P2P 直接接続
+已关闭	Off	オフ
+同频道还没有能直连的人	Nobody in the channel to connect directly with yet	同じチャンネルにまだ直接接続できる相手がいません
+已打通 {0} · 打洞中 {1} · 打不通 {2}	Connected {0} · Trying {1} · Failed {2}	接続済み {0} · 試行中 {1} · 失敗 {2}
+UDP 被封锁（常见于公司、学校网络或防火墙），语音已改走 TCP，能用但延迟高一些、卡顿时恢复慢。换个网络或请管理员放行 UDP 可以改善。	UDP is blocked (common on office or school networks, or behind firewalls). Voice has switched to TCP: it works, but with higher latency and slower recovery from stutters. Switching networks or asking your admin to allow UDP will help.	UDP がブロックされています（会社・学校のネットワークやファイアウォールでよくあります）。音声は TCP に切り替えました。使えますが遅延がやや大きく、途切れからの復帰も遅くなります。別のネットワークに変えるか、管理者に UDP を許可してもらうと改善します。
+UDP 时断时续，暂时走 TCP。可能是 Wi-Fi 信号差或网络拥堵。	UDP keeps dropping out, so voice is on TCP for now. Possibly weak Wi-Fi or a congested network.	UDP が不安定なため、一時的に TCP を使っています。Wi-Fi の電波が弱いか、ネットワークが混雑している可能性があります。
+到服务器丢包较多，声音会断断续续。用网线代替 Wi-Fi、靠近路由器，或者关掉正在下载 / 看视频的设备。	Heavy packet loss to the server, so audio will break up. Use a cable instead of Wi-Fi, move closer to the router, or pause devices that are downloading or streaming video.	サーバーまでのパケットロスが多く、音声が途切れます。Wi-Fi の代わりに有線 LAN を使う、ルーターに近づく、ダウンロードや動画視聴中の機器を止める、などを試してください。
+有少量丢包，一般听不出来；如果偶尔卡顿，优先检查 Wi-Fi。	A little packet loss, usually inaudible. If audio stutters now and then, check your Wi-Fi first.	わずかなパケットロスがありますが、普通は気になりません。ときどき途切れる場合は、まず Wi-Fi を確認してください。
+到服务器延迟很高，可能是服务器离你太远或线路绕路。能直连的队友不受影响。	Very high latency to the server: it may be far away or the route is indirect. Teammates you connect to directly aren't affected.	サーバーまでの遅延がとても大きいです。サーバーが遠いか、経路が遠回りしている可能性があります。直接接続できる相手には影響しません。
+你在运营商级 NAT 或多层 NAT 后面，和别人打洞可能失败（失败会自动走服务器，不影响使用）。可以打电话给运营商申请公网 IP，或者在光猫里开启 IPv6。	You're behind carrier-grade or multi-layer NAT, so direct connections may fail (VOC then uses the server automatically; everything still works). You can ask your ISP for a public IP, or enable IPv6 on your modem.	キャリアグレード NAT または多段 NAT の内側にいるため、直接接続に失敗することがあります（失敗しても自動でサーバー経由になり、問題なく使えます）。プロバイダーにグローバル IP を申し込むか、モデムで IPv6 を有効にすると改善します。
+在路由器管理页面里打开 UPnP，可以明显提高和队友直连的成功率。	Turning on UPnP in your router's admin page greatly improves direct connections with teammates.	ルーターの管理画面で UPnP を有効にすると、直接接続の成功率が大きく上がります。
+和 {0} 人打不通直连，他们的声音经服务器或队友中转，延迟稍高但不影响使用。	Couldn't connect directly with {0} people. Their audio is relayed by the server or a teammate: slightly more latency, but it works fine.	{0} 人と直接接続できませんでした。その人たちの音声はサーバーまたはメンバー経由で中継されます。遅延は少し増えますが、問題なく使えます。
+P2P 直连关着：所有声音都经服务器中转。打开后和队友的延迟一般会更低。	P2P direct connection is off, so all audio is relayed by the server. Turning it on usually lowers latency.	P2P 直接接続がオフのため、すべての音声をサーバーで中継しています。オンにすると通常は遅延が小さくなります。
+网络状况良好 ✓	Network looks good ✓	ネットワークは良好です ✓
+你的 VOC 服务器	Your VOC server	あなたの VOC サーバー
+服务器版本太旧，不支持测速（升级到 0.6.5 后可用）	The server is too old for speed tests (needs 0.6.5 or later)	サーバーが古いため速度テストに対応していません（0.6.5 以降で利用可能）
+Leaseweb 香港（iperf3）	Leaseweb Hong Kong (iperf3)	Leaseweb 香港（iperf3）
+连接断了	Connection lost	接続が切れました
+回复太大	Reply too large	応答が大きすぎます
+解析不了地址	Can't resolve the address	アドレスを解決できません
+连不上	Can't connect	接続できません
+数据连接连不上	Can't open the data connection	データ接続を確立できません
+节点忙（一次只让一个人测）	Server busy (one test at a time)	サーバーが混雑中です（同時に 1 人のみ測定可能）
+节点回了意外的状态 {s}	Unexpected status from the test server: {s}	テストサーバーから想定外の応答：{s}
+节点没收到数据	The test server received no data	テストサーバーがデータを受信していません
+节点出错	Test server error	テストサーバーのエラー
+石墨	Graphite	グラファイト
+暖石	Warm Stone	ウォームストーン
+深海	Deep Sea	ディープシー
+靛蓝（0.6.3）	Indigo (0.6.3)	インディゴ（0.6.3）
+{0}%（{1} dB）	{0}% ({1} dB)	{0}%（{1} dB）
+0%（静音）	0% (silent)	0%（無音）
+延迟 {0} ms · 丢包 {1}% · 抖动 {2} ms	Latency {0} ms · Loss {1}% · Jitter {2} ms	遅延 {0} ms · ロス {1}% · ジッター {2} ms
+⇄ 不稳·中转	⇄ unstable · relayed	⇄ 不安定 · 中継
+P2P 直连不稳定（{detail}），已自动改走服务器中转；连续稳定后会自动切回直连	The P2P connection is unstable ({detail}), so it switched to server relay automatically; it switches back once it's stable again	P2P 直接接続が不安定なため（{detail}）、自動でサーバー中継に切り替えました。安定が続くと直接接続に戻ります
+P2P 直连：语音和你共享的画面都不经过服务器	P2P direct: your voice and your screen share don't go through the server	P2P 直接接続：音声も共有画面もサーバーを経由しません
+P2P 直连：语音不经过服务器	P2P direct: your voice doesn't go through the server	P2P 直接接続：音声はサーバーを経由しません
+⇄ {0} ms·中转	⇄ {0} ms · relayed	⇄ {0} ms · 中継
+已打通 P2P，但超出你设置的上行带宽预算，你的语音经服务器中转给他\n{detail}	P2P is connected, but it exceeds your upload budget, so your voice reaches them through the server\n{detail}	P2P は接続済みですが、設定した上り帯域の予算を超えるため、あなたの音声はサーバー経由で届けています\n{detail}
+共享者的屏幕 / 游戏本身只有 {source} 帧（选了 {target} 帧）	The sharer's screen / game itself only runs at {source} fps ({target} fps selected)	共有者の画面 / ゲーム自体が {source} fps しか出ていません（{target} fps を選択）
+共享者那边采集只有 {cap} 帧（电脑或显卡太忙）	The sharer only captures {cap} fps (their PC or GPU is too busy)	共有者側のキャプチャーが {cap} fps しかありません（PC または GPU が高負荷）
+画面变化小，共享者每秒少发 {static_skip} 帧（正常，省流量；一动起来就恢复）	Little is changing on screen, so the sharer skips {static_skip} fps (normal, saves bandwidth; back to full as soon as things move)	画面の変化が少ないため、共有者は毎秒 {static_skip} フレーム送信を省いています（正常です。通信量の節約で、動きがあればすぐ戻ります）
+共享者上行带宽不够，在降码率 / 跳帧（码率降到 {0}%，每秒跳过 {rate_skip} 帧）	The sharer's upload is too slow, so they're lowering bitrate / skipping frames (bitrate down to {0}%, {rate_skip} fps skipped)	共有者の上り帯域が足りず、ビットレートを下げる / フレームを飛ばしています（ビットレート {0}%、毎秒 {rate_skip} フレームをスキップ）
+共享者编码跟不上：只编出 {sent} 帧（每帧 {0} ms）	The sharer's encoder can't keep up: only {sent} fps encoded ({0} ms per frame)	共有者のエンコードが追いついていません：{sent} fps のみ（1 フレーム {0} ms）
+本机解码 / 显示跟不上：收到 {0} 帧，只显示了 {1} 帧	This computer can't decode / display fast enough: received {0} fps, showed only {1}	この PC のデコード / 表示が追いついていません：{0} fps 受信、表示は {1} fps のみ
+网络丢包 {0}%：每秒有 {1} 帧没等到、放弃了（共享者发了 {sent} 帧）	Network loss {0}%: {1} frames per second never arrived and were dropped (the sharer sent {sent} fps)	ネットワークのロス {0}%：毎秒 {1} フレームが届かず破棄されました（共有者は {sent} fps 送信）
+网络丢包 {0}% / 抖动：共享者发了 {sent} 帧，收到 {1} 帧	Network loss {0}% / jitter: the sharer sent {sent} fps, {1} arrived	ネットワークのロス {0}% / ジッター：共有者は {sent} fps 送信、受信は {1} fps
+和他直连：延迟 {0} ms · 丢包 {1}% · 抖动 {2} ms	Direct link with them: latency {0} ms · loss {1}% · jitter {2} ms	直接接続：遅延 {0} ms · ロス {1}% · ジッター {2} ms
+\n这条直连被判成「不稳」（丢包 ≥ 15%、延迟 > 350 ms 或抖动 > 80 ms 之一），语音已改走服务器 / 中转，稳定 10 秒后自动切回。	\nThis direct link is marked "unstable" (loss ≥ 15%, latency > 350 ms or jitter > 80 ms), so voice moved to the server / a relay. It switches back after 10 stable seconds.	\nこの直接接続は「不安定」と判定されました（ロス 15% 以上、遅延 350 ms 超、ジッター 80 ms 超のいずれか）。音声はサーバー / 中継に切り替わり、10 秒安定すると自動で戻ります。
+和他还没打通直连。	No direct connection with them yet.	まだ直接接続できていません。
+你选了画面「P2P」：打通了就直连，不看稳不稳	You chose "P2P" for video: direct whenever connected, stable or not	映像で「P2P」を選択：接続できれば安定性に関係なく直接接続します
+共享者选了「只走 P2P」：画面不经服务器	The sharer chose "P2P only": video never goes through the server	共有者が「P2P のみ」を選択：映像はサーバーを経由しません
+共享者那边对你设了画面直连（右键名字 → 线路），不看稳不稳	The sharer set video to direct for you (right-click name → Route), stable or not	共有者があなた宛ての映像を直接接続に設定しています（名前を右クリック → 経路）。安定性は問いません
+自动：直连稳定、对方上行预算够	Auto: the direct link is stable and their upload budget is enough	自動：直接接続が安定していて、相手の上り予算も足りています
+画面现在走直连：{why}。	Video is going direct: {why}.	映像は現在直接接続です：{why}。
+\n画面有冗余校验包和补发，比语音扛丢包；直连卡顿、花屏时可以改选「服务器」。	\nVideo has redundancy and retransmission, so it handles loss better than voice. If the direct link stutters or glitches, choose "Server" instead.	\n映像には冗長パケットと再送があるため、音声よりパケットロスに強いです。直接接続でカクつきや画面の乱れがある場合は「サーバー」を選んでください。
+你选了画面「服务器」	You chose "Server" for video	映像で「サーバー」を選択しています
+和他打不通直连	No direct connection possible with them	直接接続できません
+直连不稳	The direct link is unstable	直接接続が不安定です
+共享者的上行预算不够直连发给每个人，或直连比经服务器绕远	The sharer's upload budget can't send directly to everyone, or the direct path is slower than the server	共有者の上り予算が全員への直接送信に足りないか、直接接続のほうがサーバー経由より遠回りです
+画面现在经服务器（或经别的观看者转发）：{why}。	Video is going through the server (or another viewer is forwarding it): {why}.	映像は現在サーバー経由（または他の視聴者が転送）です：{why}。
+最近 2 秒没收到画面。	No video received in the last 2 seconds.	直近 2 秒間、映像を受信していません。
+直连：不稳定（{0} ms · 丢包 {1}% · 抖动 {2} ms）	Direct: unstable ({0} ms · loss {1}% · jitter {2} ms)	直接接続：不安定（{0} ms · ロス {1}% · ジッター {2} ms）
+直连：已打通 {0} ms，但超出你的上行预算	Direct: connected at {0} ms, but over your upload budget	直接接続：接続済み {0} ms、ただし上り予算を超えています
+直连：打不通	Direct: can't connect	直接接続：接続できません
+线路对比（往返延迟，按实测链路估算）	Route comparison (round-trip latency, estimated from measured links)	経路の比較（往復遅延、実測した区間から推定）
+✔ 经 {via_name} 中转：{ms} ms（当前）	✔ Relayed by {via_name}: {ms} ms (current)	✔ {via_name} 経由の中継：{ms} ms（現在）
+    经服务器中转：{server_ms} ms（慢 {saved} ms）	    Relayed by server: {server_ms} ms ({saved} ms slower)	    サーバー経由の中継：{server_ms} ms（{saved} ms 遅い）
+语音仍是端到端加密的，{via_name} 只是原样转交。	Voice stays end-to-end encrypted; {via_name} just passes it along untouched.	音声はエンドツーエンドで暗号化されたままで、{via_name} はそのまま転送するだけです。
+↪ 经 {via_name} {ms} ms	↪ via {via_name} {ms} ms	↪ {via_name} 経由 {ms} ms
+⇄ 准备直连	⇄ preparing direct link	⇄ 直接接続を準備中
+正在交换端到端密钥和地址，马上开始打洞。现在语音走服务器。	Exchanging end-to-end keys and addresses; hole punching starts shortly. Voice goes through the server for now.	エンドツーエンドの鍵とアドレスを交換中です。まもなくホールパンチを開始します。現在、音声はサーバー経由です。
+⇄ 打洞中 {s}s	⇄ punching {s}s	⇄ ホールパンチ中 {s}s
+正在和他建立 P2P 直连（最多快速尝试 {fast} 秒）。打通前语音走服务器。	Setting up a P2P direct connection (fast attempts for up to {fast} s). Voice goes through the server until it connects.	P2P 直接接続を確立中です（最大 {fast} 秒間すばやく試行）。接続するまで音声はサーバー経由です。
+⇄ 打不通·走服务器	⇄ no direct link · via server	⇄ 直接接続不可 · サーバー経由
+已经尝试 {s} 秒还没打通（通常是两边的路由器都比较严格），语音走服务器；有合适的队友时会改由队友中继。\n仍会每 2 秒重试一次。	Still not connected after {s} s (usually both routers are strict), so voice goes through the server; a suitable teammate will relay instead when available.\nStill retrying every 2 seconds.	{s} 秒試行しても接続できません（通常は双方のルーターが厳しい設定です）。音声はサーバー経由で、適したメンバーがいればそのメンバーが中継します。\n引き続き 2 秒ごとに再試行します。
+⇄ 已打通	⇄ connected	⇄ 接続済み
+⇄ 你未开直连	⇄ your P2P is off	⇄ あなたの P2P がオフ
+你关闭了 P2P 直连，语音走服务器。可以在 设置 → 网络 打开。	You turned off P2P direct connection, so voice goes through the server. Turn it on under Settings → Network.	P2P 直接接続をオフにしているため、音声はサーバー経由です。設定 → ネットワーク でオンにできます。
+⇄ 对方未开直连	⇄ their P2P is off	⇄ 相手の P2P がオフ
+对方关闭了 P2P 直连，语音走服务器。	They turned off P2P direct connection, so voice goes through the server.	相手が P2P 直接接続をオフにしているため、音声はサーバー経由です。
+⇄ 对方 UDP 不通	⇄ their UDP is blocked	⇄ 相手の UDP が不通
+对方的网络封锁了 UDP，只能经服务器的加密 TCP 通道，无法直连，延迟会高一些。	Their network blocks UDP, so they can only use the server's encrypted TCP tunnel. No direct connection; latency is a bit higher.	相手のネットワークが UDP をブロックしているため、サーバーの暗号化 TCP トンネルしか使えません。直接接続はできず、遅延が少し大きくなります。
+打开 VOC	Open VOC	VOC を開く
+闭麦	Mute	マイクミュート
+静音（不听也不说）	Deafen (no sound in or out)	スピーカーミュート（聞かない・話さない）
+退出 VOC	Quit VOC	VOC を終了
+没有可用的下载地址	No download URL available	利用できるダウンロード URL がありません
+检查更新失败：{err}	Couldn't check for updates: {err}	アップデートを確認できません：{err}
+没有找到版本号	Version number not found	バージョン番号が見つかりません
+下载失败：{e}	Download failed: {e}	ダウンロードに失敗しました：{e}
+无法写入临时文件：{e}	Can't write the temporary file: {e}	一時ファイルに書き込めません：{e}
+下载中断：{e}	Download interrupted: {e}	ダウンロードが中断されました：{e}
+下载的安装程序校验失败（SHA-256 不一致），已删除。请稍后重试或到 GitHub 手动下载。	The downloaded installer failed verification (SHA-256 mismatch) and was deleted. Try again later or download it manually from GitHub.	ダウンロードしたインストーラーの検証に失敗したため（SHA-256 不一致）、削除しました。後でもう一度試すか、GitHub から手動でダウンロードしてください。
+无法启动安装程序：{e}	Can't start the installer: {e}	インストーラーを起動できません：{e}
+仅 AV1	AV1 only	AV1 のみ
+ · 窗口	 · window	 · ウィンドウ
+自动（推荐：挑最好的显卡编码器）	Auto (recommended: picks the best GPU encoder)	自動（おすすめ：最適な GPU エンコーダーを選択）
+{gpu}（{0}）	{gpu} ({0})	{gpu}（{0}）
+CPU 软件编码（OpenH264，仅 H.264）	CPU software encoding (OpenH264, H.264 only)	CPU ソフトウェアエンコード（OpenH264、H.264 のみ）
+显示器 {0}  {size}  {name}	Display {0}  {size}  {name}	ディスプレイ {0}  {size}  {name}
+没有硬件编码器	No hardware encoder	ハードウェアエンコーダーがありません
+显卡设备创建失败：{e}	Couldn't create the GPU device: {e}	GPU デバイスを作成できません：{e}
+{0} · 显卡直通	{0} · GPU zero-copy	{0} · GPU 直結
+{0} 初始化失败：{e}	{0} failed to initialize: {e}	{0} の初期化に失敗しました：{e}
+显卡缩放失败：{e}	GPU scaling failed: {e}	GPU でのスケーリングに失敗しました：{e}
+编码器状态不对	Encoder is in a bad state	エンコーダーの状態が正しくありません
+{0} 编码失败：{e}	{0} encoding failed: {e}	{0} のエンコードに失敗しました：{e}
+OpenH264（CPU）	OpenH264 (CPU)	OpenH264（CPU）
+共享时屏幕边上会有一圈黄框（只有你看得到，不会进画面）	A yellow border appears around the screen while sharing (only you see it; it's not in the stream)	共有中は画面の縁に黄色い枠が表示されます（あなたにしか見えず、映像には入りません）
+系统会多给一些画面，帧率由 VOC 自己控制（多占一点点 CPU）	Windows delivers extra frames and VOC controls the frame rate itself (slightly more CPU)	Windows が多めにフレームを渡し、フレームレートは VOC が制御します（CPU 使用率が少し増えます）
+鼠标总会画进画面里	The mouse cursor is always drawn into the picture	マウスカーソルは常に映像に描画されます
+要共享的窗口已经关了或者看不见	The window to share is closed or not visible	共有するウィンドウが閉じられているか、表示されていません
+找不到显示器：{e}	Display not found: {e}	ディスプレイが見つかりません：{e}
+要共享的窗口「{0}」已经关了	The shared window "{0}" was closed	共有するウィンドウ「{0}」が閉じられました
+屏幕采集启动失败：{e}	Screen capture failed to start: {e}	画面キャプチャーを開始できません：{e}
+显卡直通	GPU zero-copy	GPU 直結
+显卡直通不可用（{e}），已改用 CPU 转换	GPU zero-copy unavailable ({e}); using CPU conversion	GPU 直結が使えないため（{e}）、CPU 変換に切り替えました
+CPU 转换	CPU conversion	CPU 変換
+{e}，已改用 CPU 编码（H.264：CPU 编不了 AV1，「强制 AV1」暂时失效）	{e}; switched to CPU encoding (H.264: the CPU can't encode AV1, so "Force AV1" is off for now)	{e}。CPU エンコードに切り替えました（H.264：CPU では AV1 をエンコードできないため「AV1 を強制」は一時的に無効です）
+{e}，已改用 CPU 编码	{e}; switched to CPU encoding	{e}。CPU エンコードに切り替えました
+{d} + 360P 低画质层	{d} + 360p low-quality layer	{d} + 360p 低画質レイヤー
+{d}（只有低画质层有人看）	{d} (only the low-quality layer has viewers)	{d}（視聴されているのは低画質レイヤーのみ）
+{d} · 逐行刷新	{d} · progressive refresh	{d} · 段階リフレッシュ
+硬解	hardware decoding	ハードウェアデコード
+软解	software decoding	ソフトウェアデコード
+{0} 软解（OpenH264）	{0} software decoding (OpenH264)	{0} ソフトウェアデコード（OpenH264）
+本机无法解码 {0}	This computer can't decode {0}	この PC では {0} をデコードできません
+不透露 IP	Hide IP	IP を非公開
+语音强制直连	Voice: force direct	音声：直接接続を強制
+语音走服务器	Voice: via server	音声：サーバー経由
+语音经 {n}	Voice: via {n}	音声：{n} 経由
+画面强制直连	Video: force direct	映像：直接接続を強制
+画面走服务器	Video: via server	映像：サーバー経由
+语音经 #{x}	Voice: via #{x}	音声：#{x} 経由
+自动	Auto	自動
+局域网	LAN	LAN
+IPv4 公网	Public IPv4	グローバル IPv4
+运营商内网	ISP internal network	プロバイダー内部ネットワーク
+换了对方 IP 映射不变（好打洞）	Mapping stays the same for different peers (easy to punch through)	相手 IP が変わってもマッピングは同じ（ホールパンチしやすい）
+换了对方 IP 映射就变（对不同队友相当于对称型）	Mapping changes per peer IP (acts symmetric toward different teammates)	相手 IP ごとにマッピングが変わる（メンバーごとに対称型と同じ）
+还没测出来	Not measured yet	まだ判定できていません
+没联系过的地址也进得来	Unknown addresses can get in	未通信のアドレスからも受信可能
+只放行联系过的地址	Only addresses already contacted can get in	通信済みのアドレスのみ受信可能
+{mapping}；{filter}	{mapping}; {filter}	{mapping}；{filter}
+两边都是端口随机的对称型 NAT	Both sides are symmetric NAT with random ports	双方ともポートがランダムな対称型 NAT です
+我这边是端口随机的对称型 NAT	My side is symmetric NAT with random ports	自分側がポートがランダムな対称型 NAT です
+对方是端口随机的对称型 NAT	Their side is symmetric NAT with random ports	相手側がポートがランダムな対称型 NAT です
+打开超时	Open timed out	オープンがタイムアウトしました
+{w}：{0}	{w}: {0}	{w}：{0}
+设备列表	device list	デバイス一覧
+找设备	find device	デバイス検索
+格式	format	形式
+声卡格式不是 32 位浮点	The sound card format isn't 32-bit float	サウンドカードの形式が 32 ビット浮動小数点ではありません
+查询周期	query period	周期の問い合わせ
+驱动不支持更小的周期（默认 {def} 帧）	The driver doesn't support a smaller period (default {def} frames)	ドライバーがより短い周期に対応していません（既定 {def} フレーム）
+打开	open	オープン
+启动：{0}	start: {0}	開始：{0}
+已打开（语音期间）	On (while in voice)	オン（通話中）
+网卡不支持	Not supported by the network adapter	ネットワークアダプターが非対応
+未使用（不在语音频道，或没有连着的 Wi-Fi）	Not in use (not in a voice channel, or no Wi-Fi connected)	未使用（ボイスチャンネル外、または Wi-Fi 未接続）
+未知编码器	Unknown encoder	不明なエンコーダー
+授权码包含无效字符「{c}」	The access code contains an invalid character "{c}"	アクセスコードに無効な文字「{c}」が含まれています
+授权码长度不对，请完整复制服务器给你的授权码	The access code has the wrong length; copy the full code the server gave you	アクセスコードの長さが正しくありません。サーバーから受け取ったコードを全部コピーしてください
+内容太大，不是导出的数据	Too large to be exported data	サイズが大きすぎるため、エクスポートしたデータではありません
+不是导出的数据（内容不完整或复制错了）	Not exported data (incomplete or copied wrong)	エクスポートしたデータではありません（不完全またはコピーの誤り）
+密码不对，或者内容被改过 / 不完整	Wrong password, or the content was modified / is incomplete	パスワードが違うか、内容が改変 / 欠落しています
+服务器已经升级（协议 {server}），你的 VOC 太旧（协议 {client}），请点「检查更新」或到 GitHub 下载新版	The server has been upgraded (protocol {server}) and your VOC is too old (protocol {client}). Click "Check for updates" or download the new version from GitHub	サーバーがアップグレードされ（プロトコル {server}）、お使いの VOC が古すぎます（プロトコル {client}）。「アップデートを確認」を押すか、GitHub から新しいバージョンをダウンロードしてください
+服务器版本太旧（协议 {server}，你的 VOC 是 {client}），请管理员在服务器上运行 sudo voc upgrade	The server is too old (protocol {server}, your VOC is {client}). Ask the admin to run sudo voc upgrade on the server	サーバーが古すぎます（プロトコル {server}、お使いの VOC は {client}）。管理者にサーバーで sudo voc upgrade を実行してもらってください
+VOC 更新	VOC Update	VOC アップデート
+安装 VOC	Install VOC	VOC をインストール
+这个安装程序里没有打包 VOC（编译时缺少 MSIX），请到 GitHub Releases 重新下载。	This installer doesn't contain VOC (the MSIX was missing at build time). Download it again from GitHub Releases.	このインストーラーには VOC が含まれていません（ビルド時に MSIX がありませんでした）。GitHub Releases からもう一度ダウンロードしてください。
+证书没有导入成功，请重试。	The certificate wasn't imported. Please try again.	証明書をインポートできませんでした。もう一度お試しください。
+写入临时文件失败：{e}	Couldn't write the temporary file: {e}	一時ファイルに書き込めません：{e}
+VOC 安装程序只支持 Windows	The VOC installer only supports Windows	VOC インストーラーは Windows のみ対応です
+版本 {VERSION}	Version {VERSION}	バージョン {VERSION}
+创建桌面快捷方式	Create a desktop shortcut	デスクトップにショートカットを作成
+准备中…	Preparing…	準備中…
+第一次安装需要信任 VOC 的签名证书，请在弹出的窗口里点「是」。	The first install needs to trust VOC's signing certificate. Click "Yes" in the window that pops up.	初回インストールでは VOC の署名証明書を信頼する必要があります。表示されるウィンドウで「はい」を押してください。
+正在更新…	Updating…	アップデート中…
+正在安装…	Installing…	インストール中…
+✔ 更新完成，正在打开 VOC…	✔ Update complete, opening VOC…	✔ アップデート完了。VOC を開いています…
+✔ 安装完成，正在打开 VOC…	✔ Installed, opening VOC…	✔ インストール完了。VOC を開いています…
+更新失败	Update failed	アップデートに失敗しました
+安装失败	Installation failed	インストールに失敗しました
+重试	Retry	再試行
+打开证书库失败：{0}	Couldn't open the certificate store: {0}	証明書ストアを開けません：{0}
+内置证书格式不对	The bundled certificate is malformed	内蔵の証明書の形式が正しくありません
+你取消了管理员授权。第一次安装需要允许一次，用来信任 VOC 的签名证书。	You canceled the administrator prompt. The first install needs it once, to trust VOC's signing certificate.	管理者の許可がキャンセルされました。初回インストールでは VOC の署名証明書を信頼するため、一度だけ許可が必要です。
+请求管理员权限失败：{0}	Couldn't request administrator rights: {0}	管理者権限を要求できません：{0}
+请求管理员权限失败	Couldn't request administrator rights	管理者権限を要求できません
+导入证书失败	Couldn't import the certificate	証明書をインポートできません
+签名证书不受信任（{msg}）	The signing certificate isn't trusted ({msg})	署名証明書が信頼されていません（{msg}）
+VOC 正在运行且无法关闭，请先退出 VOC 再重试。	VOC is running and couldn't be closed. Quit VOC and try again.	VOC が実行中で終了できません。VOC を終了してからもう一度お試しください。
+已经装了同版本但内容不同的 VOC，请先在开始菜单卸载 VOC 再安装。（{msg}）	A different build of the same VOC version is already installed. Uninstall VOC from the Start menu first, then install. ({msg})	同じバージョンで内容の異なる VOC がインストールされています。スタートメニューから VOC をアンインストールしてからインストールしてください。（{msg}）
+{msg}（错误码 0x{0}）	{msg} (error code 0x{0})	{msg}（エラーコード 0x{0}）
+找不到已安装的 VOC	Installed VOC not found	インストール済みの VOC が見つかりません
+该昵称已被使用	That nickname is already taken	そのニックネームは既に使われています
+授权码已被管理员吊销	This access code was revoked by the admin	このアクセスコードは管理者により無効化されました
+授权码已过期	This access code has expired	このアクセスコードは期限切れです
+你的授权码在其他地方登录了	Your access code signed in somewhere else	あなたのアクセスコードで別の場所からログインされました
+服务器正在重启（可能是在升级），几秒后会自动重新连上	The server is restarting (maybe upgrading); you'll reconnect automatically in a few seconds	サーバーを再起動中です（アップグレード中の可能性があります）。数秒後に自動で再接続します
+第一条消息必须是 hello	The first message must be hello	最初のメッセージは hello である必要があります
+语音频道「{name}」已满（{n} 人）	Voice channel "{name}" is full ({n} people)	ボイスチャンネル「{name}」は満員です（{n} 人）
+昵称长度需在 1~{n} 个字符之间	Nicknames must be 1–{n} characters	ニックネームは 1～{n} 文字にしてください
+协议版本不匹配（服务器 {server}，客户端 {client}），请更新客户端	Protocol version mismatch (server {server}, client {client}); please update your client	プロトコルのバージョンが一致しません（サーバー {server}、クライアント {client}）。クライアントをアップデートしてください
+服务器正在重启	Server is restarting	サーバーを再起動中
+正在重连…（第 {0} 次）	Reconnecting… (attempt {0})	再接続中…（{0} 回目）
+{wait} 秒后重连（已失败 {attempt} 次）	Reconnecting in {wait} s ({attempt} failed attempts)	{wait} 秒後に再接続（失敗 {attempt} 回）
+连上后会自动回到原来的语音频道，聊天记录还在。	Once reconnected you'll be back in your voice channel, with chat history intact.	再接続すると元のボイスチャンネルに自動で戻ります。チャット履歴も残っています。
+取消，回到登录页	Cancel and go back to sign-in	キャンセルしてログイン画面に戻る
+加密语音开黑 · 屏幕共享 · P2P 直连	Encrypted voice chat · Screen sharing · P2P direct	暗号化ボイスチャット · 画面共有 · P2P 直接接続
+⬆ 发现新版本 v{version}，点此一键更新	⬆ v{version} is available. Click to update	⬆ 新しいバージョン v{version} があります。クリックしてアップデート
+⬆ 发现新版本 v{version}，点此下载	⬆ v{version} is available. Click to download	⬆ 新しいバージョン v{version} があります。クリックしてダウンロード
+正在下载 v{version}… {percent}%	Downloading v{version}… {percent}%	v{version} をダウンロード中… {percent}%
+我的服务器	My servers	マイサーバー
+{0} · {1}（右键删除）	{0} · {1} (right-click to remove)	{0} · {1}（右クリックで削除）
+从列表删除	Remove from list	一覧から削除
+服务器地址	Server address	サーバーアドレス
+IP 或域名，例如 voc.example.com	IP or domain, e.g. voc.example.com	IP またはドメイン（例：voc.example.com）
+昵称	Nickname	ニックネーム
+你的名字	Your name	あなたの名前
+授权码	Access code	アクセスコード
+KH-XXXXXXXX-…（向服务器管理员索取）	KH-XXXXXXXX-… (get it from the server admin)	KH-XXXXXXXX-…（サーバー管理者から入手）
+显示 / 隐藏授权码	Show / hide access code	アクセスコードを表示 / 非表示
+在本机记住授权码	Remember access code on this computer	この PC にアクセスコードを保存
+连接中…	Connecting…	接続中…
+进入服务器	Join server	サーバーに入る
+备注名（可选）	Label (optional)	表示名（任意）
+💾 保存服务器	💾 Save server	💾 サーバーを保存
+🔒 ML-KEM-768 抗量子加密 · 端到端加密 · 流量随机化抗 DPI	🔒 ML-KEM-768 post-quantum encryption · End-to-end encryption · Randomized traffic against DPI	🔒 ML-KEM-768 耐量子暗号 · エンドツーエンド暗号化 · トラフィックのランダム化で DPI 対策
+🎙 音频设置 / 麦克风测试	🎙 Audio settings / mic test	🎙 オーディオ設定 / マイクテスト
+{label}（当前）\n{tip}	{label} (current)\n{tip}	{label}（現在）\n{tip}
+切换到 {label}（会断开现在的语音）\n{tip}	Switch to {label} (disconnects your current voice)\n{tip}	{label} に切り替え（現在の通話は切断されます）\n{tip}
+添加 / 管理服务器（会断开现在的连接，回到登录页）	Add / manage servers (disconnects you and returns to sign-in)	サーバーの追加 / 管理（現在の接続を切断してログイン画面に戻ります）
+收起频道栏	Hide channel list	チャンネル欄を閉じる
+打开频道栏：频道、成员、自己的设置	Open the channel list: channels, members, your settings	チャンネル欄を開く：チャンネル、メンバー、自分の設定
+🔒 UDP 直连	🔒 UDP	🔒 UDP
+ML-KEM-768 抗量子加密 + 端到端加密，流量随机化	ML-KEM-768 post-quantum encryption + end-to-end encryption, randomized traffic	ML-KEM-768 耐量子暗号 + エンドツーエンド暗号化、トラフィックをランダム化
+🔒 TCP 隧道	🔒 TCP tunnel	🔒 TCP トンネル
+UDP 不通或被限速，语音暂时走加密 TCP；UDP 恢复后自动切回	UDP is blocked or throttled, so voice is using encrypted TCP for now; it switches back once UDP recovers	UDP が不通または帯域制限されているため、音声は一時的に暗号化 TCP を使っています。UDP が復旧すると自動で戻ります
+🔒 连接中	🔒 Connecting	🔒 接続中
+到服务器的往返延迟	Round-trip latency to the server	サーバーまでの往復遅延
+⬆ 新版本 v{version}	⬆ New v{version}	⬆ 新バージョン v{version}
+一键更新：下载并安装后自动重新打开（会断开当前语音）	One-click update: downloads, installs and reopens VOC (disconnects your current voice)	ワンクリックでアップデート：ダウンロードとインストール後に自動で再起動します（現在の通話は切断されます）
+打开下载页	Open download page	ダウンロードページを開く
+⬇ 更新 {percent}%	⬇ Updating {percent}%	⬇ アップデート {percent}%
+断开	Disconnect	切断
+断开连接	Disconnect	接続を切断
+设置	Settings	設定
+取消静音	Undeafen	スピーカーミュート解除
+静音：听不到别人	Deafen: stop hearing others	スピーカーミュート：他の人の声を聞かない
+取消闭麦	Unmute	マイクミュート解除
+语音已连接	Voice connected	通話に接続済み
+{ch} · 到服务器 {ping} ms	{ch} · {ping} ms to server	{ch} · サーバーまで {ping} ms
+离开语音频道	Leave voice channel	ボイスチャンネルから退出
+正在共享 {0}	Sharing {0}	{0} を共有中
+正在说话	Speaking	発言中
+在语音频道里	In a voice channel	ボイスチャンネルに参加中
+未进入语音频道	Not in a voice channel	ボイスチャンネル未参加
+取消静音（{dk}）	Undeafen ({dk})	スピーカーミュート解除（{dk}）
+静音：听不到别人（{dk}）	Deafen: stop hearing others ({dk})	スピーカーミュート：他の人の声を聞かない（{dk}）
+输出设备	Output device	出力デバイス
+输出音量（所有人）	Output volume (everyone)	出力音量（全員）
+语音设置 →	Voice settings →	音声の設定 →
+输出设备、所有人的音量	Output device, volume for everyone	出力デバイス、全員の音量
+取消闭麦（{mk}）	Unmute ({mk})	マイクミュート解除（{mk}）
+闭麦（{mk}）	Mute ({mk})	マイクミュート（{mk}）
+输入设备	Input device	入力デバイス
+麦克风音量	Microphone volume	マイク音量
+输入设备、麦克风音量	Input device, microphone volume	入力デバイス、マイク音量
+语音频道	Voice channels	ボイスチャンネル
+＋	+	＋
+新建语音频道	New voice channel	ボイスチャンネルを作成
+新频道名，回车创建	New channel name, press Enter to create	新しいチャンネル名（Enter で作成）
+静音	Deafen	スピーカーミュート
+静音@@状态	Deafened	スピーカーミュート
+闭麦@@状态	Muted	マイクミュート
+听不到别人	Can't hear others	他の人の声を聞いていません
+加密身份和上次不一样，已暂停加密通信。右键核对安全码后信任。	Their encryption identity changed, so encrypted communication is paused. Right-click to compare safety codes and trust.	暗号化 ID が前回と違うため、暗号化通信を一時停止しました。右クリックして安全コードを照合してから信頼してください。
+这是你	This is you	あなたです
+⚠ 加密身份已变化，暂停加密通信	⚠ Encryption identity changed; encrypted communication paused	⚠ 暗号化 ID が変わったため、暗号化通信を一時停止中
+🔒 端到端加密已建立	🔒 End-to-end encryption established	🔒 エンドツーエンド暗号化を確立済み
+正在建立端到端加密…	Setting up end-to-end encryption…	エンドツーエンド暗号化を確立中…
+🔒 不透露 IP（手动）	🔒 IP hidden (manual)	🔒 IP 非公開（手動）
+你选了不和他直连、互相不透露 IP：语音、画面都经服务器（语音可以经队友中转）。右键他的名字可以改	You chose no direct connection and no IP sharing with them: voice and video go through the server (voice may be relayed by a teammate). Right-click their name to change	この相手とは直接接続せず、IP を互いに公開しない設定です：音声も映像もサーバー経由です（音声はメンバー経由の中継も可）。名前を右クリックで変更できます
+⇄ 语音走服务器（手动）	⇄ Voice via server (manual)	⇄ 音声はサーバー経由（手動）
+你选了和他之间的语音走服务器（画面照常）；右键他的名字可以改回自动	You chose to send voice with them through the server (video unaffected). Right-click their name to go back to Auto	この相手との音声をサーバー経由に設定しています（映像はそのまま）。名前を右クリックすると自動に戻せます
+⇄ 语音暂走服务器	⇄ Voice temporarily via server	⇄ 音声を一時的にサーバー経由
+语音优先：你说话时他没听到（直连 / 中转那条路不通），先改经服务器发给他，一分钟后再试回直连	Voice first: they didn't hear you (the direct / relay path isn't working), so your voice goes through the server for now; direct is retried in a minute	音声優先：あなたの声が相手に届いていなかったため（直接 / 中継の経路が不通）、一時的にサーバー経由で送ります。1 分後に直接接続を再試行します
+手动直连	Manual direct	手動で直接接続
+你选了：{0}。打通了就一直直连；打不通时仍走服务器。右键可以改回自动	You chose: {0}. Stays direct once connected; uses the server if it can't connect. Right-click to go back to Auto	選択中：{0}。接続できれば常に直接接続し、できなければサーバー経由です。右クリックで自動に戻せます
+经 {n} 中转暂不可用	Relay via {n} unavailable for now	{n} 経由の中継は現在使えません
+你选了语音经 {n} 中转，但现在安排不了：{n} 不在频道、关了「帮队友中转」、和你们俩没打通，或者对方选了走服务器 / 选了别的中转人。冲突时按更保守的，现在先走服务器	You chose to relay voice via {n}, but it can't be set up right now: {n} isn't in the channel, has "Relay for teammates" off, isn't connected to both of you, or the other person chose the server / a different relay. On conflicts the safer choice wins, so the server is used for now	音声を {n} 経由で中継する設定ですが、現在は使えません：{n} がチャンネルにいない、「メンバーの中継」をオフにしている、2 人と接続できていない、または相手がサーバー経由 / 別の中継者を選んでいます。競合時は安全側を優先するため、今はサーバー経由です
+{0} → {1}：{2} ms（服务器 {3} ms，快 {4} ms）	{0} → {1}: {2} ms (server {3} ms, {4} ms faster)	{0} → {1}：{2} ms（サーバー {3} ms、{4} ms 速い）
+🔁 帮 {0} ↔ {1} 中转	🔁 relaying {0} ↔ {1}	🔁 {0} ↔ {1} を中継中
+🔁 帮 {0} 人中转	🔁 relaying for {0} people	🔁 {0} 人を中継中
+你和队友的直连又快又稳，服务器安排你帮他们转发语音（约占上行 {0} Mbps）：\n{1}\n可以在 设置 → 网络 里关闭。	Your direct links are fast and stable, so the server has you relay voice for teammates (about {0} Mbps upload):\n{1}\nYou can turn this off in Settings → Network.	あなたの直接接続が速く安定しているため、サーバーがメンバーの音声の中継をあなたに割り当てました（上り 約 {0} Mbps）：\n{1}\n設定 → ネットワーク でオフにできます。
+你正在放伴奏	You're playing music	BGM を流しています
+伴奏中。右键名字可以单独调伴奏音量	Playing music. Right-click the name to adjust the music volume	BGM を再生中。名前を右クリックすると BGM の音量を個別に調整できます
+🖥 共享中 {desc}	🖥 Sharing {desc}	🖥 共有中 {desc}
+🖥 共享中 {desc} · 你看不了	🖥 Sharing {desc} · you can't watch	🖥 共有中 {desc} · 視聴できません
+共享者设置了「强制 AV1 编码」，你这台电脑解不了 AV1。\n能解 AV1 需要支持 AV1 解码的显卡（NVIDIA RTX 30 系、AMD RX 6000、Intel Arc / 11 代酷睿核显及以后），\n并装好 Windows 的「AV1 视频扩展」。也可以请共享者关掉「强制 AV1」。	The sharer turned on "Force AV1 encoding" and this computer can't decode AV1.\nAV1 decoding needs a GPU that supports it (NVIDIA RTX 30 series, AMD RX 6000, Intel Arc / 11th-gen Core graphics or newer)\nand the Windows "AV1 Video Extension" installed. Or ask the sharer to turn off "Force AV1".	共有者が「AV1 エンコードを強制」をオンにしていますが、この PC は AV1 をデコードできません。\nAV1 のデコードには対応 GPU（NVIDIA RTX 30 シリーズ、AMD RX 6000、Intel Arc / 第 11 世代 Core 内蔵 GPU 以降）と\nWindows の「AV1 Video Extension」が必要です。共有者に「AV1 を強制」をオフにしてもらう方法もあります。
+📺 观看中	📺 Watching	📺 視聴中
+📺 观看 {desc}	📺 Watch {desc}	📺 視聴 {desc}
+关闭画面	Close stream	映像を閉じる
+观看屏幕共享	Watch screen share	画面共有を視聴
+🖥 共享中	🖥 Sharing	🖥 共有中
+💬 私聊	💬 Direct message	💬 DM
+只有你们两个看得到，端到端加密，关闭标签或关掉 VOC 后清除	Only you two can see it. End-to-end encrypted, and cleared when you close the tab or VOC	2 人だけが見られます。エンドツーエンド暗号化で、タブか VOC を閉じると消去されます
+语音线路（两个方向都按这个）	Voice route (applies in both directions)	音声の経路（双方向に適用）
+自动（推荐）	Auto (recommended)	自動（おすすめ）
+能直连就直连；不稳、绕远或超出上行预算时自动走服务器或队友中转。\n你说话他却没听到时会自动先改走服务器	Direct when possible; switches to the server or a teammate relay when the link is unstable, slower, or over your upload budget.\nIf they don't hear you, it falls back to the server automatically	可能なら直接接続。不安定、遠回り、上り予算超過のときは自動でサーバーかメンバー中継に切り替えます。\n声が相手に届いていないときは自動でサーバー経由に切り替えます
+强制 P2P 直连	Force P2P direct	P2P 直接接続を強制
+打通了就一直直连，不因丢包、绕远或上行预算切走；打不通时仍走服务器，保证听得到	Stays direct once connected, regardless of loss, detours or upload budget; uses the server if it can't connect, so you're always heard	接続できればパケットロス・遠回り・上り予算に関係なく直接接続を維持します。接続できない場合はサーバー経由にして、確実に聞こえるようにします
+走服务器	Via server	サーバー経由
+语音不直连、也不经队友中转（画面照常）。「我能听到他、他听不到我」时可以先试这个	Voice goes neither direct nor through a teammate (video unaffected). Try this first if you can hear them but they can't hear you	音声は直接接続もメンバー中継も使いません（映像はそのまま）。「自分には聞こえるが相手に届かない」ときはまずこれを試してください
+经 {n} 中转	Relay via {n}	{n} 経由で中継
+经某个队友中转…	Relay via a teammate…	メンバー経由で中継…
+你说给他、他说给你都经这个队友转（他要开着「帮队友中转」、和你们俩都打通）。\n安排不了时走服务器，不会换别人	Both directions go through this teammate (they need "Relay for teammates" on and direct links to both of you).\nIf that's not possible, the server is used; no one else is picked	双方向の音声をこのメンバー経由で送ります（そのメンバーが「メンバーの中継」をオンにしていて、2 人と接続できている必要があります）。\n使えない場合はサーバー経由になり、他の人には切り替えません
+画面线路（共享 / 观看）	Video route (sharing / watching)	映像の経路（共有 / 視聴）
+强制直连	Force direct	直接接続を強制
+完全不透露 IP（不和他直连）	Never reveal IP (no direct connection)	IP を一切公開しない（直接接続しない）
+你们俩互相看不到对方的 IP：不打洞，语音、画面都不直连（语音可以经队友中转）。\n改语音或画面线路只影响那一项，不会断开其他人	Neither of you sees the other's IP: no hole punching, and neither voice nor video goes direct (voice may be relayed by a teammate).\nChanging the voice or video route only affects that one and doesn't disconnect anyone else	2 人とも相手の IP が見えません：ホールパンチをせず、音声も映像も直接接続しません（音声はメンバー中継可）。\n音声や映像の経路を変えてもその項目だけに影響し、他の人は切断されません
+音量	Volume	音量
+共享声音	Shared audio	共有音声
+只调你自己听到的伴奏大小\n\n缓冲 {0} ms（目标 {1}）· 丢了补出来 {2} 帧 · 播空 {3} 次 · 积压丢弃 {4} 次 · 播放速度 {5}%	Only changes the music volume you hear\n\nBuffer {0} ms (target {1}) · concealed {2} frames · underruns {3} · backlog drops {4} · playback speed {5}%	自分に聞こえる BGM の音量だけを調整します\n\nバッファー {0} ms（目標 {1}）· 補間 {2} フレーム · 再生切れ {3} 回 · 滞留破棄 {4} 回 · 再生速度 {5}%
+伴奏	Music	BGM
+听他说话的延迟：约 {m2e} ms	Delay hearing them: about {m2e} ms	相手の声が届くまでの遅延：約 {m2e} ms
+P2P：延迟 {0} ms · 丢包 {1}% · 抖动 {2} ms	P2P: latency {0} ms · loss {1}% · jitter {2} ms	P2P：遅延 {0} ms · ロス {1}% · ジッター {2} ms
+对方的安全码	Their safety code	相手の安全コード
+✅ 已核对，信任新身份	✅ Verified, trust new identity	✅ 照合済み、新しい ID を信頼
+在线 — {0}	Online — {0}	オンライン — {0}
+语音房间	Voice room	ボイスルーム
+频道里的人、屏幕共享和控制栏	People in the channel, screen shares and controls	チャンネルのメンバー、画面共有、コントロールバー
+频道聊天	Channel chat	チャンネルチャット
+关闭并清除这段私聊（阅后即焚）	Close and erase this DM (burn after reading)	この DM を閉じて消去（既読後に消去）
+已闭麦	Muted	マイクミュート中
+已静音	Deafened	スピーカーミュート中
+共享中	Sharing	共有中
+共享屏幕	Share screen	画面共有
+把某个程序的声音放给频道里的人	Play an app's audio to everyone in the channel	アプリの音声をチャンネルのみんなに流す
+离开	Leave	退出
+{0} 人	{0} people	{0} 人
+你正在共享屏幕	You're sharing your screen	画面を共有しています
+{0} 的屏幕	{0}'s screen	{0} の画面
+ · 带声音	 · with audio	 · 音声付き
+详情 / 停止	Details / stop	詳細 / 停止
+你看不了：共享者强制 AV1，这台电脑解不了 AV1	You can't watch: the sharer forces AV1 and this computer can't decode AV1	視聴できません：共有者が AV1 を強制していて、この PC は AV1 をデコードできません
+观看中	Watching	視聴中
+观看	Watch	視聴
+到服务器 {ping} ms	{ping} ms to server	サーバーまで {ping} ms
+经 {0} {1} ms	via {0} {1} ms	{0} 経由 {1} ms
+直连 {0} ms	direct {0} ms	直接 {0} ms
+经服务器	via server	サーバー経由
+{0}（我）	{0} (me)	{0}（自分）
+静音中（听不到别人）	Deafened (can't hear others)	スピーカーミュート中（他の人の声を聞いていません）
+闭麦中	Muted	マイクミュート中
+鼠标放在卡片上可以调他的音量（拖滑块或滚轮）；右键左侧名单里的名字可以调线路、私聊	Hover a card to adjust that person's volume (drag the slider or scroll); right-click a name in the list on the left for routes and DMs	カードにマウスを乗せると、その人の音量を調整できます（スライダーかホイール）。左のリストで名前を右クリックすると、経路や DM を設定できます
+搜索聊天（只在本机的记录里搜）	Search chat (only the history on this computer)	チャットを検索（この PC の履歴のみ）
+没找到	No matches	見つかりません
+上一条	Previous	前へ
+下一条	Next	次へ
+清除搜索	Clear search	検索をクリア
+⚠ 你的麦克风一直完全没有声音，别人听不到你。请检查 Windows 设置 → 隐私和安全性 → 麦克风（「允许桌面应用访问麦克风」要打开），或在 设置 → 音频 换一个麦克风。	⚠ Your microphone has been completely silent, so nobody can hear you. Check Windows Settings → Privacy & security → Microphone ("Let desktop apps access your microphone" must be on), or pick another microphone in Settings → Audio.	⚠ マイクの音がまったく入っておらず、他の人にあなたの声が届いていません。Windows の設定 → プライバシーとセキュリティ → マイク（「デスクトップ アプリがマイクにアクセスできるようにする」をオン）を確認するか、設定 → オーディオ で別のマイクを選んでください。
+提及：	Mention:	メンション：
+↪ 回复 {0}：{1}	↪ Replying to {0}: {1}	↪ {0} に返信：{1}
+不回复了	Cancel reply	返信をやめる
+发送图片（只发给同频道的人，最大 20 MB，端到端加密）\n也可以 Ctrl+V 粘贴截图，或把图片拖进窗口	Send an image (only to people in your channel, max 20 MB, end-to-end encrypted)\nYou can also paste a screenshot with Ctrl+V or drag an image into the window	画像を送信（同じチャンネルの人にだけ、最大 20 MB、エンドツーエンド暗号化）\nCtrl+V でスクリーンショットを貼り付けたり、画像をウィンドウにドラッグしたりもできます
+发送文件（最大 500 MB，一次一个）\n只走你们之间的 P2P 直连，不经过服务器；对方点「接收」选好保存位置才开始传\n也可以把文件拖进这个私聊，或在资源管理器里复制文件后在这里按 Ctrl+V	Send a file (max 500 MB, one at a time)\nOnly over your P2P direct connection, never through the server; the transfer starts once they click "Accept" and choose where to save\nYou can also drag a file into this DM, or copy a file in File Explorer and press Ctrl+V here	ファイルを送信（最大 500 MB、一度に 1 つ）\n2 人の P2P 直接接続だけを使い、サーバーは経由しません。相手が「受け取る」を押して保存先を選ぶと転送が始まります\nファイルをこの DM にドラッグするか、エクスプローラーでコピーしてここで Ctrl+V を押しても送れます
+对方不在线，不能发文件	They're offline, so you can't send files	相手がオフラインのため、ファイルを送れません
+私聊 {p}…（只有对方看得到 · 端到端加密）	Message {p}… (only they can see it · end-to-end encrypted)	{p} に DM…（相手だけが見られます · エンドツーエンド暗号化）
+发送消息…（回车发送 · @ 提及某人 · 端到端加密）	Send a message… (Enter to send · @ to mention · end-to-end encrypted)	メッセージを送信…（Enter で送信 · @ でメンション · エンドツーエンド暗号化）
+对方不在线，消息没有发出	They're offline; message not sent	相手がオフラインのため、メッセージを送信できませんでした
+和对方的加密尚未建立（或身份待核对），消息没有发出	Encryption with them isn't set up yet (or their identity needs verifying); message not sent	相手との暗号化がまだ確立していない（または ID の確認待ち）ため、メッセージを送信していません
+以下成员暂时收不到这条消息（加密尚未建立或身份待核对）：{0}	These members won't get this message for now (encryption not set up or identity unverified): {0}	次のメンバーはこのメッセージを今は受け取れません（暗号化未確立または ID 確認待ち）：{0}
+和 {p} 的私聊	DM with {p}	{p} との DM
+只有你们两个看得到 · 端到端加密 · 关闭标签或关掉 VOC 后清除	Only you two can see it · End-to-end encrypted · Cleared when you close the tab or VOC	2 人だけが見られます · エンドツーエンド暗号化 · タブか VOC を閉じると消去
+还没有消息	No messages yet	まだメッセージはありません
+聊天内容端到端加密，服务器看不到	Chat is end-to-end encrypted; the server can't read it	チャットはエンドツーエンド暗号化され、サーバーからは読めません
+↪ {0}：{1}	↪ {0}: {1}	↪ {0}：{1}
+点击跳到原消息	Click to jump to the original message	クリックで元のメッセージへ移動
+{t}\n点击后会先问你要不要用浏览器打开	{t}\nYou'll be asked before it opens in your browser	{t}\nクリックすると、ブラウザーで開くか確認します
+右键：表情回应 / 复制 / 回复	Right-click: react / copy / reply	右クリック：リアクション / コピー / 返信
+右键：复制	Right-click: copy	右クリック：コピー
+📋 复制	📋 Copy	📋 コピー
+↪ 回复	↪ Reply	↪ 返信
+↩ 撤回	↩ Unsend	↩ 取り消し
+从大家的 VOC 里删掉这条消息（对方是旧版本时删不掉）	Delete this message from everyone's VOC (can't be removed for people on old versions)	全員の VOC からこのメッセージを削除します（古いバージョンの相手からは削除できません）
+已读	Read	既読
+全部已读	Read by all	全員既読
+{0} 人已读	Read by {0}	{0} 人が既読
+{0} 已读	Read by {0}	{0} が既読
+@你	@you	@あなた
+点击查看大图	Click to view full size	クリックで拡大表示
+🖼 接收中 {0}%	🖼 Receiving {0}%	🖼 受信中 {0}%
+发送中 {0}%	Sending {0}%	送信中 {0}%
+你撤回了一条消息	You unsent a message	メッセージを取り消しました
+选择要发送的图片	Choose an image to send	送信する画像を選択
+图片	Images	画像
+没有选择图片	No image selected	画像が選択されていません
+一次只能发一个文件，只发了第一个（拖进 / 粘贴了 {file_drops} 个）	Only one file can be sent at a time, so only the first was sent ({file_drops} were dropped / pasted)	一度に送れるファイルは 1 つだけのため、最初のファイルだけを送りました（ドロップ / 貼り付け {file_drops} 個）
+已信任 {name} 的新身份，恢复加密通信	Trusted {name}'s new identity; encrypted communication resumed	{name} の新しい ID を信頼し、暗号化通信を再開しました
+音频	Audio	オーディオ
+按键	Keys	キー
+降噪	Noise	ノイズ抑制
+视频	Video	ビデオ
+网络	Network	ネットワーク
+加密	Encryption	暗号化
+外观	Appearance	外観
+关于	About	情報
+音频设备	Audio devices	オーディオデバイス
+麦克风	Microphone	マイク
+扬声器	Speaker	スピーカー
+输入：{0}	Input: {0}	入力：{0}
+输出：{0}	Output: {0}	出力：{0}
+🔄 刷新设备	🔄 Refresh devices	🔄 デバイスを更新
+说话方式	Input mode	入力モード
+按键说话（{0}）	Push to talk ({0})	プッシュトゥトーク（{0}）
+语音激活	Voice activity	音声検出
+按键设置 →	Key settings →	キー設定 →
+说话方式、按键说话的键、闭麦 / 静音等快捷键都在「按键」页	Input mode, the push-to-talk key and shortcuts like mute / deafen are on the "Keys" page	入力モード、プッシュトゥトークのキー、マイクミュート / スピーカーミュートなどのショートカットは「キー」ページにあります
+灵敏度阈值	Sensitivity threshold	感度のしきい値
+说话时电平条要超过白线、不说话时低于白线；背景噪音大就把阈值调高。	The level bar should cross the white line when you talk and stay below it when you don't; raise the threshold if there's a lot of background noise.	話しているときはレベルが白線を超え、話していないときは白線より下になるようにします。背景ノイズが大きい場合はしきい値を上げてください。
+语音音质	Voice quality	音声の音質
+现在开着「低带宽模式」：语音固定 12 kbps，这里的选择不生效。	"Low bandwidth mode" is on: voice is fixed at 12 kbps and this setting has no effect.	「低帯域モード」がオンのため、音声は 12 kbps 固定で、ここの設定は反映されません。
+码率越高人声越清楚、细节越多，流量也越大（96 kbps 说话时每分钟约 0.7 MB）。网差时可以调低。	Higher bitrates sound clearer and more detailed but use more data (96 kbps is about 0.7 MB per minute of talking). Lower it on a poor connection.	ビットレートが高いほど声がクリアで細部まで伝わりますが、通信量も増えます（96 kbps で話すと 1 分あたり約 0.7 MB）。回線が悪いときは下げてください。
+回声消除（不戴耳机、用扬声器外放时开）	Echo cancellation (turn on when using speakers instead of headphones)	エコーキャンセル（ヘッドホンを使わずスピーカーで聞くときにオン）
+外放时，扬声器里队友的声音会被麦克风收进去，队友会听到自己的回声。开着它可以消掉。戴耳机时开着也没关系。	With speakers, your mic picks up teammates' voices and they hear their own echo. This removes it. Leaving it on with headphones is fine too.	スピーカーで聞くと、相手の声をマイクが拾ってしまい、相手に自分の声のエコーが聞こえます。これをオンにすると除去できます。ヘッドホン使用時にオンのままでも問題ありません。
+声卡低延迟模式（实验）	Low-latency sound card mode (experimental)	サウンドカード低遅延モード（試験的）
+声卡驱动支持时，麦克风和扬声器按约 3 ms 一次处理（普通方式约 10 ms），来回少十几毫秒。\n驱动不支持时自动用普通方式（下方「输入 / 输出」会写明用的是哪种）。	If the sound card driver supports it, the mic and speakers are processed about every 3 ms (normally ~10 ms), saving 10+ ms round trip.\nIf the driver doesn't support it, the normal mode is used automatically ("Input / Output" below shows which).	サウンドカードのドライバーが対応していれば、マイクとスピーカーを約 3 ms ごとに処理し（通常は約 10 ms）、往復で十数ミリ秒短縮できます。\n非対応の場合は自動で通常モードになります（下の「入力 / 出力」にどちらを使っているか表示されます）。
+低延迟语音（10 ms 一包）	Low-latency voice (10 ms packets)	低遅延音声（10 ms パケット）
+语音少 10 ms 延迟；每条线路多占约 30 kbps 上行。\n频道里有人用旧版本时自动按 20 ms 一包发（他那边才听得顺）	10 ms less voice latency; uses about 30 kbps more upload per link.\nIf someone in the channel is on an old version, 20 ms packets are used automatically (so they hear you smoothly)	音声の遅延が 10 ms 減ります。経路ごとに上り約 30 kbps 多く使います。\nチャンネルに古いバージョンの人がいる場合は、自動で 20 ms パケットにします（相手側で滑らかに聞こえるように）
+被 @ 或收到私聊时弹出 Windows 通知（VOC 不在前台时）	Show a Windows notification for mentions and DMs (when VOC isn't in front)	メンションや DM を受け取ったら Windows 通知を表示（VOC が前面にないとき）
+安装版才能弹通知；绿色版只会让任务栏图标闪烁、托盘图标显示红点	Notifications need the installed version; the portable version only flashes the taskbar icon and shows a red dot on the tray icon	通知はインストール版のみ対応です。ポータブル版ではタスクバーのアイコンが点滅し、トレイアイコンに赤い点が付くだけです
+进出频道 / 快捷键提示音	Sounds for joining / leaving and shortcuts	入退室 / ショートカットの効果音
+▶ 试听	▶ Preview	▶ 試聴
+麦克风测试（回放自己的声音，建议戴耳机）	Mic test (plays back your own voice; headphones recommended)	マイクテスト（自分の声を再生します。ヘッドホン推奨）
+AI 降噪	AI noise suppression	AI ノイズ抑制
+关闭	Off	オフ
+RNNoise 新版	RNNoise v2	RNNoise 新版
+RNNoise 旧版	RNNoise v1	RNNoise 旧版
+Krisp / 插件	Krisp / plugin	Krisp / プラグイン
+降噪强度	Strength	抑制の強さ
+标准：噪音最多压低 12 dB（保留一点环境声，人声最自然）；高：24 dB；极高：不设上限；暴力：不设上限再加后置滤波，残留噪音压得最狠，人声可能发闷一点。比 RNNoise 多占一些 CPU、多约 20 ms 延迟；电脑跑不过来时自动退回 RNNoise 新版。	Standard: reduces noise by up to 12 dB (keeps a little ambience, most natural voice); High: 24 dB; Ultra: no limit; Aggressive: no limit plus a post-filter, removes the most residual noise but voices may sound a bit muffled. Uses more CPU than RNNoise and adds about 20 ms latency; falls back to RNNoise v2 automatically if the computer can't keep up.	標準：ノイズを最大 12 dB 低減（周囲の音を少し残し、声が最も自然）。高：24 dB。最高：上限なし。強力：上限なし＋ポストフィルターで残留ノイズを最も強く抑えますが、声が少しこもることがあります。RNNoise より CPU を多く使い、遅延が約 20 ms 増えます。PC の処理が追いつかない場合は自動で RNNoise 新版に戻ります。
+插件 DLL	Plugin DLL	プラグイン DLL
+模型文件	Model file	モデルファイル
+Krisp 模型文件路径	Krisp model file path	Krisp モデルファイルのパス
+加载插件	Load plugin	プラグインを読み込む
+RNNoise 免费内置，对风扇、空调、键盘声效果好；Krisp 需要向 Krisp 申请 SDK 授权后编译插件。	RNNoise is free and built in, and works well on fans, AC and keyboard noise; Krisp requires an SDK license from Krisp and building the plugin yourself.	RNNoise は無料で内蔵されており、ファンやエアコン、キーボードの音に効果的です。Krisp は Krisp から SDK ライセンスを取得してプラグインをビルドする必要があります。
+低带宽模式（手机热点、流量少或很卡的网络）	Low bandwidth mode (phone hotspot, limited data or very slow networks)	低帯域モード（スマホのテザリング、通信量が少ない、または非常に遅い回線向け）
+语音 24→12 kbps、伴奏和共享声音 64→32 kbps、屏幕共享最高 480P 30 帧、看别人共享时默认低画质。\n语音每人每小时约 5 MB。	Voice 24→12 kbps, music and shared audio 64→32 kbps, screen share up to 480p 30 fps, and others' shares default to low quality.\nVoice uses about 5 MB per person per hour.	音声 24→12 kbps、BGM と共有音声 64→32 kbps、画面共有は最大 480p 30 fps、他の人の共有は既定で低画質になります。\n音声は 1 人あたり 1 時間約 5 MB です。
+P2P 直连（省服务器带宽、延迟更低）	P2P direct connection (saves server bandwidth, lower latency)	P2P 直接接続（サーバーの帯域を節約し、遅延も小さく）
+能直连的队友之间语音不经过服务器。代价：同频道开启了 P2P 的成员能拿到你的公网 IP（局域网地址只给同一个局域网的人）。\n关掉 = 不暴露 IP，所有声音和画面都经服务器。也可以右键某个人选「走服务器」，只对他隐藏。	Voice between teammates who can connect directly skips the server. The trade-off: members in your channel with P2P on can see your public IP (LAN addresses are only shared on the same LAN).\nOff = your IP isn't exposed, and all audio and video go through the server. You can also right-click someone and choose "Via server" to hide it from just them.	直接接続できるメンバー同士の音声はサーバーを経由しません。その代わり、同じチャンネルで P2P をオンにしているメンバーにはあなたのグローバル IP が見えます（LAN アドレスは同じ LAN の人にだけ）。\nオフにすると IP は公開されず、音声も映像もすべてサーバー経由になります。特定の人だけに隠したい場合は、その人を右クリックして「サーバー経由」を選んでください。
+直连上行预算	Direct upload budget	直接接続の上り予算
+直连要给每个人各发一份。语音优先（约 0.06 Mbps/人），剩下的给屏幕共享画面；超出预算的人走服务器中转。	Direct sending needs a separate copy per person. Voice comes first (about 0.06 Mbps each) and the rest goes to screen share video; anyone over budget is relayed by the server.	直接接続では 1 人ごとに別々に送信します。音声を優先し（1 人あたり約 0.06 Mbps）、残りを画面共有の映像に使います。予算を超えた相手にはサーバー経由で送ります。
+帮队友中转语音（成员中继）	Relay voice for teammates (member relay)	メンバーの音声を中継（メンバー中継）
+两个队友之间打不通直连时，服务器会挑一个和双方都直连良好、延迟最低的人帮忙转发语音，比服务器中转更快。\n每路约占 0.06 Mbps 上行，只用直连上行预算里剩下的部分，最多 8 路。转发的是端到端加密后的包。	When two teammates can't connect directly, the server picks someone with good, low-latency direct links to both to forward their voice, which is faster than the server.\nEach stream uses about 0.06 Mbps upload, only from what's left of your direct upload budget, up to 8 streams. What's forwarded is end-to-end encrypted.	2 人のメンバーが直接接続できないとき、サーバーは双方と良好に直接接続できていて遅延が最も小さい人を選び、音声を転送してもらいます。サーバー中継より高速です。\n1 本あたり上り約 0.06 Mbps で、直接接続の上り予算の残りだけを使い、最大 8 本です。転送するのはエンドツーエンド暗号化済みのパケットです。
+本次流量（从登录起）：{0}	Data this session (since sign-in): {0}	今回の通信量（ログイン以降）：{0}
+按量计费的校园网、手机流量可以参考。按收发的包计（含包头估算），不额外发包；退出重新登录后从 0 算	Useful on metered campus or mobile data. Counted from packets sent and received (headers estimated), with no extra traffic; resets to 0 when you sign in again	従量制の学内ネットワークやモバイル回線の目安にどうぞ。送受信したパケットから計算し（ヘッダーは推定）、追加の通信はしません。再ログインすると 0 から数え直します
+记住的直连地址：{n} 位队友	Remembered direct addresses: {n} teammates	記憶した直接接続アドレス：メンバー {n} 人
+和队友打通直连后，把用过的地址加密存在本机（Windows 凭据保护，只有你的 Windows 账户能解开），\n下次上线先试这些地址，打洞更快。按队友的身份指纹记，30 天没用自动删。	After a direct connection works, the addresses used are stored encrypted on this computer (Windows data protection; only your Windows account can decrypt them),\nso next time they're tried first and connecting is faster. Stored per teammate identity fingerprint, deleted after 30 days unused.	メンバーと直接接続できたら、使ったアドレスをこの PC に暗号化して保存します（Windows のデータ保護で、あなたの Windows アカウントだけが復号できます）。\n次回はまずそのアドレスを試すので、早く接続できます。メンバーの ID フィンガープリントごとに記憶し、30 日使わないと自動で削除します。
+清除	Clear	クリア
+已打通 {0} 人 · 语音直连 {1} 人 · 画面直连 {2} 人 · 不稳改中转 {3} 人 · 经队友中继收听 {4} 人 · 我在帮 {5} 人中转	Connected {0} · voice direct {1} · video direct {2} · unstable→relay {3} · hearing via teammate relay {4} · I'm relaying for {5}	接続済み {0} 人 · 音声直接 {1} 人 · 映像直接 {2} 人 · 不安定で中継 {3} 人 · メンバー中継で受信 {4} 人 · 自分が中継 {5} 人
+⚠ 会向同频道成员暴露你的 IP。直连丢包 ≥15%、延迟 >350 ms 或抖动 >80 ms 时自动改走服务器中转。	⚠ Exposes your IP to members of your channel. Switches to server relay automatically when direct loss ≥15%, latency >350 ms or jitter >80 ms.	⚠ 同じチャンネルのメンバーにあなたの IP が公開されます。直接接続のロスが 15% 以上、遅延が 350 ms 超、ジッターが 80 ms 超になると、自動でサーバー中継に切り替えます。
+网络自检	Network check	ネットワーク診断
+VOC 上行：当前 {now} kbps · 30 秒平均 {avg} · 峰值 {peak}（丢包多时先看是不是共享屏幕或别的程序占满了上传）	VOC upload: now {now} kbps · 30 s average {avg} · peak {peak} (with heavy loss, first check whether screen sharing or another app is saturating your upload)	VOC の上り：現在 {now} kbps · 30 秒平均 {avg} · ピーク {peak}（ロスが多いときは、画面共有や他のアプリが上り帯域を使い切っていないか確認してください）
+只用连接时已有的测量，不额外发包；这里显示的 IP 只有你自己看得到。	Uses only measurements from the existing connection, with no extra traffic; the IPs shown here are visible only to you.	接続中にすでにある測定値だけを使い、追加の通信はしません。ここに表示される IP はあなたにしか見えません。
+登录服务器后显示	Shown after you sign in to a server	サーバーにログインすると表示されます
+版本 {0}	Version {0}	バージョン {0}
+开源协议：MIT	License: MIT	ライセンス：MIT
+启动与托盘	Startup & tray	起動とトレイ
+关闭窗口时缩到托盘（语音不断）	Minimize to tray when closing the window (voice stays on)	ウィンドウを閉じるとトレイに格納（通話は継続）
+点右上角 ✕ 后 VOC 留在右下角托盘里继续语音；右键托盘图标可以闭麦、静音或退出。	After clicking ✕, VOC stays in the system tray and keeps the call going; right-click the tray icon to mute, deafen or quit.	右上の ✕ を押しても VOC は右下のトレイに残り、通話を続けます。トレイアイコンを右クリックすると、マイクミュート、スピーカーミュート、終了ができます。
+托盘图标没能创建，关闭窗口会直接退出。	The tray icon couldn't be created, so closing the window quits VOC.	トレイアイコンを作成できなかったため、ウィンドウを閉じると終了します。
+开机自动启动	Start with Windows	Windows 起動時に自動起動
+开机后自动登录上次的服务器、回到上次的语音频道，窗口缩在托盘里。需要记住授权码。	After startup, signs in to your last server and rejoins your last voice channel, with the window in the tray. Requires a remembered access code.	起動後に前回のサーバーへ自動でログインし、前回のボイスチャンネルに戻ります。ウィンドウはトレイに格納されます。アクセスコードの保存が必要です。
+已在任务管理器「启动应用」里被禁用，请在那里重新启用。	Disabled in Task Manager's "Startup apps". Re-enable it there.	タスクマネージャーの「スタートアップ アプリ」で無効になっています。そこで再度有効にしてください。
+无法设置开机自启：{e}	Couldn't set up start with Windows: {e}	自動起動を設定できません：{e}
+诊断	Diagnostics	診断
+📋 复制诊断信息	📋 Copy diagnostics	📋 診断情報をコピー
+复制到剪贴板，可以直接粘贴发给帮你排查问题的人	Copies to the clipboard so you can paste it to whoever is helping you troubleshoot	クリップボードにコピーします。トラブル対応を手伝ってくれる人にそのまま貼り付けて送れます
+已复制	Copied	コピーしました
+记录观看诊断（看共享时每秒写一行进日志）	Log viewing diagnostics (one log line per second while watching a share)	視聴診断を記録（共有の視聴中、毎秒 1 行ログに書き込み）
+看共享卡顿、掉帧时打开：每秒把收到 / 解码 / 显示的帧数、丢包、冗余和补发救回多少、往返时间写进日志（下面「打开日志文件夹」）。\n                         只记数字，不记画面内容；排查完可以关掉。	Turn on when a share stutters or drops frames: every second, frames received / decoded / shown, loss, how much redundancy and retransmission recovered, and round-trip time go into the log ("Open log folder" below).\nOnly numbers are logged, never picture content; turn it off when you're done.	共有映像がカクつく・コマ落ちするときにオンにします：毎秒、受信 / デコード / 表示したフレーム数、ロス、冗長と再送で回復した量、往復時間をログに書き込みます（下の「ログフォルダーを開く」）。\n記録するのは数値だけで、映像の内容は記録しません。調査が終わったらオフにできます。
+附上编号 ↔ 昵称对照	Include number ↔ nickname list	番号 ↔ ニックネームの対応表を添付
+诊断信息和运行日志里队友都写成编号（例如 #12），不写昵称。\n勾上后会在诊断信息末尾附一份「编号是谁」的对照，方便对方看懂；不勾就不带。	Teammates appear as numbers (e.g. #12) in diagnostics and logs, never nicknames.\nWhen checked, a "who is which number" list is added at the end of the diagnostics so the reader can follow it; unchecked, it's left out.	診断情報とログでは、メンバーはニックネームではなく番号（例：#12）で記録されます。\nチェックすると、診断情報の末尾に「どの番号が誰か」の対応表を付けて、読む人がわかるようにします。チェックしなければ付けません。
+包含版本、系统、网络质量、声卡和编解码器信息、最近的运行日志；不含聊天、密钥、授权码、服务器地址和任何人的 IP，队友只写编号。	Includes version, system, network quality, sound card and codec info, and recent logs; never chat, keys, access codes, server addresses or anyone's IP. Teammates appear only as numbers.	バージョン、システム、ネットワーク品質、サウンドカードとコーデックの情報、最近のログを含みます。チャット、鍵、アクセスコード、サーバーアドレス、誰の IP も含まず、メンバーは番号のみで記録します。
+运行日志：	Log file:	ログファイル：
+📂 打开日志文件夹	📂 Open log folder	📂 ログフォルダーを開く
+在资源管理器里打开，选中日志文件	Opens File Explorer with the log file selected	エクスプローラーで開き、ログファイルを選択します
+📋 复制日志路径	📋 Copy log path	📋 ログのパスをコピー
+运行日志没有开（设置了 VOC_NO_LOG，或者没有可写的位置）	Logging is off (VOC_NO_LOG is set, or there's no writable location)	ログは無効です（VOC_NO_LOG が設定されているか、書き込める場所がありません）
+更新	Updates	アップデート
+启动时自动检查更新	Check for updates on startup	起動時にアップデートを確認
+中国大陆加速更新	Faster updates in mainland China	中国本土向けの高速アップデート
+打开后一键更新优先从国内的 GitHub 加速镜像下载（一个不行自动换下一个），在中国大陆更快。\n不打开也会在连不上 GitHub 时自动改走镜像。\n版本号和 SHA-256 仍从 GitHub 官方取，下载的文件对不上就丢掉，镜像改不了安装包。	When on, one-click updates download from GitHub mirrors in mainland China first (trying the next one if one fails), which is faster there.\nEven when off, mirrors are used automatically if GitHub is unreachable.\nThe version number and SHA-256 still come from GitHub itself, and a mismatching download is discarded, so mirrors can't tamper with the installer.	オンにすると、ワンクリックアップデートで中国本土の GitHub ミラーを優先して使います（失敗したら次のミラーへ）。中国本土ではこちらが高速です。\nオフでも、GitHub に接続できない場合は自動でミラーを使います。\nバージョン番号と SHA-256 は GitHub 公式から取得し、一致しないファイルは破棄するため、ミラーがインストーラーを改ざんすることはできません。
+🔄 检查更新	🔄 Check for updates	🔄 アップデートを確認
+已是最新版本	You're up to date	最新バージョンです
+⬆ 一键更新到 v{version}	⬆ Update to v{version}	⬆ v{version} にアップデート
+发现新版本 v{version}，点此下载	v{version} is available. Click to download	新しいバージョン v{version} があります。クリックしてダウンロード
+国内加速下载	Download via China mirror	中国ミラーからダウンロード
+经国内 GitHub 加速镜像下载（第三方镜像，手动下载时不会自动核对 SHA-256）	Download via a GitHub mirror in China (third-party mirror; SHA-256 isn't checked automatically for manual downloads)	中国の GitHub ミラーからダウンロード（サードパーティのミラーで、手動ダウンロードでは SHA-256 は自動照合されません）
+正在启动安装程序…	Starting the installer…	インストーラーを起動中…
+GitHub 和国内镜像都没连上，可以稍后再试	Couldn't reach GitHub or the China mirrors; try again later	GitHub にも中国のミラーにも接続できませんでした。後でもう一度お試しください
+检查更新只访问 GitHub 公开的版本信息，不上传任何本机数据。安装版可以一键更新（自动下载、校验 SHA-256、安装后重新打开）；绿色版请下载新的 zip。设置和身份密钥都会保留。	Checking for updates only reads GitHub's public release info and uploads nothing from this computer. The installed version updates in one click (downloads, verifies SHA-256, installs and reopens); for the portable version, download the new zip. Settings and identity keys are kept.	アップデートの確認では GitHub の公開リリース情報を読むだけで、この PC のデータは一切送信しません。インストール版はワンクリックでアップデートできます（ダウンロード、SHA-256 の検証、インストール後に再起動）。ポータブル版は新しい zip をダウンロードしてください。設定と ID の鍵は保持されます。
+屏幕共享编码器	Screen share encoder	画面共有のエンコーダー
+自动：按 AV1 > HEVC > H.264 挑所有观看者都能解码的最省带宽格式，优先用显卡硬件编码；AV1 同画质只要 H.264 约 60% 的码率。指定显卡后只用那块显卡；硬件编码出错会自动改用 CPU。	Auto: picks the most bandwidth-efficient format every viewer can decode, in the order AV1 > HEVC > H.264, preferring GPU hardware encoding; AV1 needs about 60% of H.264's bitrate for the same quality. Choosing a GPU uses only that GPU; if hardware encoding fails, VOC switches to the CPU automatically.	自動：AV1 > HEVC > H.264 の順で、全視聴者がデコードできる最も帯域効率の良い形式を選び、GPU のハードウェアエンコードを優先します。AV1 は同じ画質で H.264 の約 60% のビットレートで済みます。GPU を指定するとその GPU だけを使います。ハードウェアエンコードでエラーが出ると自動で CPU に切り替えます。
+观看时的解码方式	Decoding when watching	視聴時のデコード方式
+软解（CPU）	Software (CPU)	ソフトウェア（CPU）
+硬解（显卡）	Hardware (GPU)	ハードウェア（GPU）
+本机可解码：{0}	This computer can decode: {0}	この PC でデコード可能：{0}
+对 H.264 / HEVC 生效：软解延迟更低、兼容性最好；硬解省 CPU（适合同时开游戏）。AV1 总是用显卡硬解（显卡不支持时自动改用 HEVC / H.264）。HEVC / AV1 需要系统装有「HEVC 视频扩展」「AV1 视频扩展」。	Applies to H.264 / HEVC: software decoding has lower latency and the best compatibility; hardware decoding saves CPU (good while gaming). AV1 always uses GPU decoding (falling back to HEVC / H.264 if the GPU can't). HEVC / AV1 need the "HEVC Video Extensions" / "AV1 Video Extension" installed.	H.264 / HEVC に適用：ソフトウェアデコードは遅延が小さく互換性も最高です。ハードウェアデコードは CPU を節約します（ゲームと同時に使うとき向け）。AV1 は常に GPU でデコードします（GPU が非対応なら自動で HEVC / H.264 に切り替え）。HEVC / AV1 には「HEVC ビデオ拡張機能」「AV1 Video Extension」が必要です。
+隐私	Privacy	プライバシー
+对服务器隐藏昵称（重新连接后生效）	Hide nickname from the server (takes effect after reconnecting)	サーバーにニックネームを隠す（再接続後に有効）
+打开：服务器只知道你是「成员-XXXX」（日志、状态里也只写编号），真名只经端到端加密发给服务器上的其他人。\n                         旧版本 VOC 的人看你只能看到「成员-XXXX」。关掉：和以前一样，服务器能看到昵称。	On: the server only knows you as "成员-XXXX" (logs and status show only a number), and your real name goes to others on the server only through end-to-end encryption.\nPeople on old VOC versions see you as "成员-XXXX". Off: as before, the server can see your nickname.	オン：サーバーはあなたを「成员-XXXX」としてしか知らず（ログや状態表示も番号のみ）、本名はエンドツーエンド暗号化で他の人にだけ送られます。\n古いバージョンの VOC を使う人には「成员-XXXX」と表示されます。オフ：以前と同じく、サーバーからニックネームが見えます。
+你在这台服务器上是 #{0}（服务器日志里只写编号）	You're #{0} on this server (server logs only show the number)	このサーバーでのあなたは #{0} です（サーバーのログには番号だけが記録されます）
+发送已读回执	Send read receipts	既読を送信
+打开：你看过的消息，发消息的人那边会显示「已读」（只经端到端加密告诉他本人，服务器看不到）。\n关掉：不告诉别人你读没读，你也看不到别人的已读。	On: messages you've seen show as "Read" for their sender (sent to them only, end-to-end encrypted; the server can't see it).\nOff: nobody learns whether you've read their messages, and you won't see others' read receipts either.	オン：あなたが見たメッセージは、送信者側に「既読」と表示されます（エンドツーエンド暗号化で本人にだけ伝わり、サーバーには見えません）。\nオフ：既読かどうかを相手に知らせず、あなたにも他の人の既読は表示されません。
+端到端加密	End-to-end encryption	エンドツーエンド暗号化
+我的安全码	My safety code	自分の安全コード
+别人核对你的身份时，把这串数字念给对方。它来自你本机的身份密钥，换电脑或重装后会变。	When someone verifies your identity, read these numbers to them. They come from this computer's identity key and change if you switch computers or reinstall.	相手があなたの ID を照合するときは、この数字を読み上げてください。この PC の ID 鍵から作られており、PC を変えたり再インストールしたりすると変わります。
+收到！暴力了嗷	Got it! Going full force	了解！全力でいくよ
+好	OK	OK
+上行带宽	Upload bandwidth	上り帯域
+正在测…（约 20 秒）	Testing… (about 20 s)	測定中…（約 20 秒）
+测上行带宽	Test upload bandwidth	上り帯域を測定
+依次测：你的 VOC 服务器、Cloudflare、Leaseweb 香港（iperf3）。测速网站会看到你的 IP；测的时候语音可能卡一下	Tests in order: your VOC server, Cloudflare, Leaseweb Hong Kong (iperf3). The test sites will see your IP, and voice may stutter during the test	順に測定：あなたの VOC サーバー、Cloudflare、Leaseweb 香港（iperf3）。測定サイトにはあなたの IP が見えます。測定中は音声が途切れることがあります
+只在你点按钮时测。会连：你的 VOC 服务器、speed.cloudflare.com、Leaseweb 香港测速节点（它们会看到你的 IP）。	Only runs when you click the button. Connects to: your VOC server, speed.cloudflare.com and Leaseweb's Hong Kong test server (they will see your IP).	ボタンを押したときだけ測定します。接続先：あなたの VOC サーバー、speed.cloudflare.com、Leaseweb 香港の測定サーバー（これらにはあなたの IP が見えます）。
+测速服务器	Test server	測定サーバー
+延迟	Latency	遅延
+上行	Upload	上り
+比其他的低太多，没算进平均	Far below the others, so left out of the average	他より大幅に低いため、平均から除外しました
+共享建议 720P 30 帧「标准」	Suggested share: 720p 30 fps "Standard"	共有のおすすめ：720p 30 fps「標準」
+共享建议 1080P 60 帧「标准」	Suggested share: 1080p 60 fps "Standard"	共有のおすすめ：1080p 60 fps「標準」
+共享建议 1080P 60 帧「高」	Suggested share: 1080p 60 fps "High"	共有のおすすめ：1080p 60 fps「高」
+共享用 1080P 60 帧「极高」也够	Enough even for 1080p 60 fps "Ultra" sharing	1080p 60 fps「最高」で共有しても十分です
+上行约 {avg} Mbps（去掉离谱的低值后平均）：已把「直连上行预算」设成 {budget} Mbps；{tip}	Upload about {avg} Mbps (average after dropping outliers): "Direct upload budget" is now {budget} Mbps; {tip}	上り 約 {avg} Mbps（極端に低い値を除いた平均）：「直接接続の上り予算」を {budget} Mbps に設定しました。{tip}
+都没测出来，上行预算没改	No results, so the upload budget wasn't changed	どれも測定できなかったため、上り予算は変更していません
+没在语音频道	Not in a voice channel	ボイスチャンネル未参加
+把窗口拉大可以看到完整界面	Enlarge the window to see the full interface	ウィンドウを広げると全体が表示されます
+挂断（离开语音频道）	Hang up (leave voice channel)	通話を終了（ボイスチャンネルから退出）
+跟随系统（{0}）	System default ({0})	システムに合わせる（{0}）
+语言 / Language	Language	言語 / Language
+改了马上生效。「跟随系统」按 Windows 的显示语言：中文用中文，日文用日本語，其他用 English。托盘菜单下次打开 VOC 时换。	Takes effect right away. "System default" follows the Windows display language: Chinese → 中文, Japanese → 日本語, anything else → English. The tray menu changes the next time VOC starts.	すぐに反映されます。「システムに合わせる」は Windows の表示言語に従います：中国語なら中文、日本語なら日本語、それ以外は English。トレイメニューは次回 VOC を起動したときに切り替わります。
+主题	Theme	テーマ
+跟随系统	System	システム
+浅色	Light	ライト
+深色	Dark	ダーク
+「跟随系统」按 Windows 设置 → 个性化 → 颜色里的「应用模式」。	"System" follows "App mode" in Windows Settings → Personalization → Colors.	「システム」は Windows の設定 → 個人用設定 → 色 の「アプリ モード」に従います。
+配色	Color scheme	配色
+界面大小	Interface size	表示サイズ
+「自动」：窗口拉大字和按钮跟着变大，拉小跟着变小（最小 85%，字不会小到看不清）；窗口窄了把频道栏收起来（点左上角的菜单按钮打开），又窄又矮才换成迷你模式，只留频道里的人和闭麦 / 静音 / 挂断。	"Auto": text and buttons grow and shrink with the window (down to 85%, so text stays readable). In a narrow window the channel list collapses (open it with the menu button at the top left); only a window that is both narrow and short switches to mini mode, which keeps just the people in the channel and mute / deafen / hang up.	「自動」：ウィンドウを広げると文字やボタンも大きく、狭めると小さくなります（最小 85% で、読めないほど小さくはなりません）。幅が狭いとチャンネル欄を閉じ（左上のメニューボタンで開く）、幅も高さも小さいときだけミニモードになり、チャンネルのメンバーとマイクミュート / スピーカーミュート / 通話終了だけを表示します。
+毛玻璃效果	Frosted glass effect	すりガラス効果
+打开后：弹出设置、共享这类窗口时，后面的界面变成模糊的磨砂玻璃。\n             只在弹框打开那一刻算一次，打游戏时也可以开。	When on, the interface behind pop-ups such as Settings and Share turns into blurred frosted glass.\nIt's computed only once when the pop-up opens, so it's fine to leave on while gaming.	オンにすると、設定や共有などのウィンドウを開いたとき、背後の画面がぼかしたすりガラスになります。\nウィンドウを開いた瞬間に一度だけ処理するので、ゲーム中でもオンにできます。
+弹框后面的模糊马上生效。（以前 Windows 11 上窗口背景的云母效果先停用了：拖动、放大窗口后会出一块灰色方块。）	The blur behind pop-ups takes effect immediately. (The Mica window background on Windows 11 is disabled for now: dragging or maximizing the window left a gray block.)	ポップアップ背後のぼかしはすぐに反映されます。（以前の Windows 11 のマイカ背景は一時停止中です：ウィンドウを動かしたり最大化したりすると灰色のブロックが出ていたため。）
+按住说话键才发声，松开停；说话键可以带 Ctrl / Shift / Alt，也可以是鼠标中键、侧键。	Your mic only sends while the talk key is held. The key can include Ctrl / Shift / Alt, or be the middle or side mouse buttons.	話すキーを押している間だけ音声を送り、離すと止まります。キーには Ctrl / Shift / Alt を組み合わせたり、マウスの中ボタンやサイドボタンを使ったりできます。
+声音超过灵敏度阈值就发（阈值在「音频」页调）。	Sends whenever your voice is above the sensitivity threshold (set it on the "Audio" page).	声が感度のしきい値を超えると送信します（しきい値は「オーディオ」ページで調整）。
+现在是语音激活：这个键不起作用，切到「按键说话」才用	Voice activity is on, so this key does nothing; switch to "Push to talk" to use it	現在は音声検出のため、このキーは無効です。「プッシュトゥトーク」に切り替えると使えます
+仅 VOC 前台	VOC in front only	VOC が前面のときのみ
+全局	Global	グローバル
+游戏、浏览器在前台时也有效	Works even when a game or browser is in front	ゲームやブラウザーが前面にあっても有効
+只有 VOC 的窗口（含弹出的观看窗口）在最前面时才有效	Only works when a VOC window (including popped-out viewers) is in front	VOC のウィンドウ（切り離した視聴ウィンドウを含む）が前面にあるときだけ有効
+更改	Change	変更
+默认	Default	既定
+改回 {0}	Reset to {0}	{0} に戻す
+{0} 已经用于「{1}」，先改掉那个再恢复默认	{0} is already used for "{1}". Change that first, then reset to default	{0} はすでに「{1}」で使われています。先にそちらを変更してから既定に戻してください
+松开后多发	Release delay	離した後の送信延長
+松开说话键后再多发一会儿，句尾不会被截断。0 = 松开立刻停	Keeps sending briefly after you release the talk key so the end of your sentence isn't cut off. 0 = stop immediately	話すキーを離した後も少しだけ送信を続け、語尾が切れないようにします。0 = 離したらすぐ停止
+「{0}」和「{1}」用了同一个键 {2}，请改掉一个	"{0}" and "{1}" both use {2}; change one of them	「{0}」と「{1}」が同じキー {2} を使っています。どちらかを変更してください
+按「{0}」（{1}）时也会触发按键说话（{2}）	Pressing "{0}" ({1}) also triggers push to talk ({2})	「{0}」（{1}）を押すとプッシュトゥトーク（{2}）も反応します
+「{0}」用的 {1} 是系统的「{name}」，建议换一个	"{0}" uses {1}, which is the system's "{name}"; consider another key	「{0}」の {1} はシステムの「{name}」です。別のキーにすることをおすすめします
+「{0}」用的 {1} 打字时也会触发，建议加上 Ctrl 或 Alt	"{0}" uses {1}, which also triggers while typing; consider adding Ctrl or Alt	「{0}」の {1} は文字入力でも反応します。Ctrl か Alt を組み合わせることをおすすめします
+「{0}」用的 {1} 在浏览器、编辑器等很多软件里也有用途，在那些软件里按也会触发；建议加上 Shift，或改成「仅 VOC 前台」	"{0}" uses {1}, which many apps such as browsers and editors also use, so it will trigger there too; consider adding Shift or switching to "VOC in front only"	「{0}」の {1} はブラウザーやエディターなど多くのアプリでも使われ、そこで押しても反応します。Shift を組み合わせるか、「VOC が前面のときのみ」にすることをおすすめします
+「全局」的键在游戏里也有效：VOC 只是查按键状态，不会吃掉按键，游戏照样收得到。切换类快捷键按下时响一声（低音 = 闭麦 / 静音 / 停止共享，高音 = 恢复 / 开始共享）。	"Global" keys work in games too: VOC only reads the key state and never swallows the key, so the game still receives it. Toggle shortcuts play a tone when pressed (low = mute / deafen / stop sharing, high = restore / start sharing).	「グローバル」のキーはゲーム中も有効です。VOC はキーの状態を読むだけで入力を横取りしないため、ゲーム側にもそのまま届きます。切り替え系のショートカットは押すと音が鳴ります（低い音 = マイクミュート / スピーカーミュート / 共有停止、高い音 = 解除 / 共有開始）。
+快捷键全部恢复默认	Reset all shortcuts	ショートカットをすべて既定に戻す
+闭麦、静音、共享、弹出窗口的键和范围恢复默认，拖尾恢复 200 ms；按键说话的键不动	Resets the keys and scope for mute, deafen, share and pop-out, and the release delay to 200 ms; the push-to-talk key is unchanged	マイクミュート、スピーカーミュート、共有、ウィンドウ切り離しのキーと範囲を既定に戻し、送信延長を 200 ms に戻します。プッシュトゥトークのキーは変更しません
+设置按键：{0}	Set key: {0}	キーを設定：{0}
+按下要用来说话的键：键盘键、鼠标中键或侧键，可以带 Ctrl / Shift / Alt，也可以只用一个 Ctrl / Shift / Alt。	Press the key you want for talking: a keyboard key, or the middle or side mouse button. It can include Ctrl / Shift / Alt, or be just Ctrl / Shift / Alt on its own.	話すときに使うキーを押してください：キーボードのキー、マウスの中ボタンまたはサイドボタン。Ctrl / Shift / Alt を組み合わせても、Ctrl / Shift / Alt 単独でもかまいません。
+按下快捷键组合（建议带 Ctrl / Alt，例如 Ctrl+Shift+M、F8、鼠标侧键），全部松开后确定。	Press the shortcut (Ctrl / Alt recommended, e.g. Ctrl+Shift+M, F8, a mouse side button); it's confirmed when you release all keys.	ショートカットを押してください（Ctrl / Alt の組み合わせ推奨。例：Ctrl+Shift+M、F8、マウスのサイドボタン）。すべてのキーを離すと確定します。
+等你按键…	Waiting for a key…	キー入力を待っています…
+录键时所有快捷键和按键说话都暂停。Esc 或「取消」不改。	All shortcuts and push to talk are paused while recording. Esc or "Cancel" keeps the current key.	キーの記録中は、すべてのショートカットとプッシュトゥトークが停止します。Esc か「キャンセル」で変更せずに戻ります。
+取消	Cancel	キャンセル
+带 Win 键的组合是 Windows 的系统快捷键，不能用。	Combinations with the Win key are Windows system shortcuts and can't be used.	Win キーを含む組み合わせは Windows のシステムショートカットのため使えません。
+{0} 是常用的「{name}」快捷键，不能用。	{0} is the common "{name}" shortcut and can't be used.	{0} はよく使われる「{name}」のショートカットのため使えません。
+{0} 打字时也会触发（聊天、在别的软件里打字都会），请加上 Ctrl 或 Alt。	{0} would also trigger while typing (in chat or any other app); add Ctrl or Alt.	{0} は文字入力でも反応してしまいます（チャットや他のアプリでの入力も）。Ctrl か Alt を組み合わせてください。
+{0} 已经用于「{1}」。要换过来吗？（「{2}」会改用原来的 {3}）	{0} is already used for "{1}". Swap them? ("{2}" will get the old {3})	{0} はすでに「{1}」で使われています。入れ替えますか？（「{2}」は元の {3} に変わります）
+按「{0}」（{1}）时也会让你说话。仍然使用 {2} 吗？	Pressing "{0}" ({1}) would also make you talk. Use {2} anyway?	「{0}」（{1}）を押すと話す状態にもなります。それでも {2} を使いますか？
+按 {0} 时也会触发按键说话（{1}）。仍然使用吗？	Pressing {0} would also trigger push to talk ({1}). Use it anyway?	{0} を押すとプッシュトゥトーク（{1}）も反応します。それでも使いますか？
+换过来	Swap	入れ替える
+仍然使用	Use anyway	それでも使う
+重新录	Record again	もう一度記録
+屏幕共享	Screen share	画面共有
+你的 Windows 版本较旧，有几项截屏设置用不了（照样能共享）：\n· {0}	Your Windows version is older, so a few capture settings aren't available (sharing still works):\n· {0}	お使いの Windows は古いバージョンのため、いくつかのキャプチャー設定が使えません（共有はできます）：\n· {0}
+● 正在共享 {0}	● Sharing {0}	● {0} を共有中
+还没有人在看（没人看时不编码，不占流量）	Nobody is watching yet (nothing is encoded or sent until someone watches)	まだ誰も視聴していません（視聴者がいない間はエンコードせず、通信量も使いません）
+{watchers} 人	{watchers} watching	{watchers} 人
+分辨率	Resolution	解像度
+帧率	Frame rate	フレームレート
+{0} fps（采集 {1}）	{0} fps (captured {1})	{0} fps（キャプチャー {1}）
+系统这一秒给了 {0} 帧画面。系统只在屏幕内容变化时给帧：比所选帧率低，说明屏幕 / 游戏本身就没那么多帧，不是 VOC 丢的	Windows delivered {0} frames this second. It only delivers a frame when the screen changes, so a number below your chosen rate means the screen / game itself isn't producing that many; VOC isn't dropping them	この 1 秒間に Windows から {0} フレーム受け取りました。Windows は画面に変化があるときだけフレームを渡すため、選んだフレームレートより低いのは画面 / ゲーム自体のフレーム数が少ないからで、VOC が落としているわけではありません
+码率	Bitrate	ビットレート
+ · 有丢包，已加 {p}% 冗余	 · packet loss, added {p}% redundancy	 · パケットロスあり、冗長 {p}% を追加
+{mbps} Mbps · 网络拥堵，已自动降到 {auto_h}P{fec}	{mbps} Mbps · network congested, lowered to {auto_h}p automatically{fec}	{mbps} Mbps · ネットワーク混雑のため自動で {auto_h}p に下げました{fec}
+{mbps} Mbps · 流畅层已自动降到 {pct}%{fec}	{mbps} Mbps · smooth layer lowered to {pct}% automatically{fec}	{mbps} Mbps · 低画質レイヤーを自動で {pct}% に下げました{fec}
+省流量	Data saved	通信量の節約
+画面变化小，每秒少发 {skipped} 帧	Little is changing, {skipped} fewer frames per second sent	画面の変化が少ないため、毎秒 {skipped} フレームの送信を省略
+编码	Encoding	エンコード
+{0} · {1} ms/帧	{0} · {1} ms/frame	{0} · {1} ms/フレーム
+画面处理	Processing	映像処理
+画面全程在显卡上缩放、转换、编码，不拷回内存，打游戏时也不抢 CPU	The picture is scaled, converted and encoded entirely on the GPU without copying back to memory, so it doesn't compete with games for CPU	映像は GPU 上でスケーリング・変換・エンコードまで行い、メモリにコピーしないため、ゲーム中も CPU を奪いません
+画面拷回内存用 CPU 转换（编码器和显示器不在同一块显卡上、或用软件编码时）	The picture is copied to memory and converted by the CPU (when the encoder and display are on different GPUs, or with software encoding)	映像をメモリにコピーして CPU で変換しています（エンコーダーとディスプレイが別の GPU にある場合、またはソフトウェアエンコードの場合）
+强制 AV1：{0} 解不了，看不了你的共享	Force AV1: {0} can't decode it and can't watch your share	AV1 を強制：{0} はデコードできないため、あなたの共有を視聴できません
+共享声音用立体声	Share audio in stereo	共有音声をステレオで送る
+左右声道分开发；码率 128 kbps，单声道 96 kbps	Sends left and right channels separately; 128 kbps (mono is 96 kbps)	左右のチャンネルを別々に送ります。ビットレートは 128 kbps（モノラルは 96 kbps）
+⏹ 停止共享	⏹ Stop sharing	⏹ 共有を停止
+共享什么	What to share	共有する対象
+整个显示器	Entire display	ディスプレイ全体
+一个窗口	A window	ウィンドウ
+选一个窗口…	Choose a window…	ウィンドウを選択…
+刷新	Refresh	更新
+重新列出窗口	Reload the window list	ウィンドウ一覧を更新
+只共享这个窗口：被别的窗口挡住也照样看得到它；最小化时观看者那边会提示。	Only this window is shared: viewers still see it when other windows cover it, and they get a notice if it's minimized.	このウィンドウだけを共有します：他のウィンドウに隠れても視聴者には見えます。最小化すると視聴者側に通知が出ます。
+主显示器	Primary display	メインディスプレイ
+30 帧	30 fps	30 fps
+60 帧	60 fps	60 fps
+120 帧（试验）	120 fps (experimental)	120 fps（試験的）
+显卡没有 AV1 硬件编码	The GPU has no AV1 hardware encoder	GPU に AV1 ハードウェアエンコーダーがありません
+共享的屏幕刷新率只有 {refresh} Hz（要 120 Hz 以上）	The shared display only runs at {refresh} Hz (120 Hz or higher needed)	共有する画面のリフレッシュレートが {refresh} Hz しかありません（120 Hz 以上が必要）
+120 帧（试验）用不了：{why}	120 fps (experimental) unavailable: {why}	120 fps（試験的）は使えません：{why}
+试验功能：只用 AV1（解不了 AV1 的人看不了），码率约为 60 帧的 1.6 倍；上行不够时会提醒你。观看的人屏幕也要 120 Hz 才看得出差别。	Experimental: AV1 only (people who can't decode AV1 can't watch), about 1.6× the bitrate of 60 fps; you'll be warned if your upload can't keep up. Viewers also need a 120 Hz display to see the difference.	試験的な機能：AV1 のみを使い（AV1 をデコードできない人は視聴不可）、ビットレートは 60 fps の約 1.6 倍です。上り帯域が足りないと通知します。違いがわかるには、視聴者の画面も 120 Hz が必要です。
+画质	Quality	画質
+画面变化小时少发（省流量）	Send fewer frames when little changes (saves data)	画面の変化が少ないときは送信を減らす（通信量を節約）
+画面只有一小块在变（时钟、打字、鼠标移动）时最多每秒发 10 帧，完全不动时每秒 1 帧；大范围变化（游戏、视频）照常满帧。\n看网页、文档、游戏菜单时能省不少带宽，代价是这时鼠标移动看起来没那么顺。\n需要较新的 Windows 11（能报告屏幕哪里变了），不支持时这个开关不起作用。	When only a small area changes (a clock, typing, mouse movement), at most 10 fps are sent, and 1 fps when nothing moves; large changes (games, video) still get full frame rate.\nSaves a lot of bandwidth on web pages, documents and game menus, at the cost of less smooth mouse movement in those moments.\nNeeds a recent Windows 11 (which reports which parts of the screen changed); otherwise this switch has no effect.	画面の一部だけが変わるとき（時計、文字入力、マウスの移動）は最大 10 fps、まったく動かないときは 1 fps で送ります。大きな変化（ゲーム、動画）は通常どおりフルフレームです。\nWeb ページや文書、ゲームのメニューを表示しているときに帯域を大きく節約できますが、その間はマウスの動きが少し滑らかでなくなります。\n比較的新しい Windows 11 が必要です（画面のどこが変わったかを通知できるもの）。非対応の場合、このスイッチは効果がありません。
+网络差时自动降低分辨率	Lower resolution automatically on poor networks	回線が悪いときは自動で解像度を下げる
+网络拥堵时自动把分辨率从 1080P 降到 900P、720P、540P，码率跟着降，比硬压码率清楚；网络好了自动升回来。\n打开后选「原画」的人也会跟着变。	When the network is congested, resolution drops from 1080p to 900p, 720p, 540p along with the bitrate, which looks clearer than squeezing the bitrate alone; it goes back up when the network recovers.\nWhen on, this also applies to viewers who chose "Original".	ネットワークが混雑すると、解像度を 1080p から 900p、720p、540p へ自動で下げ、ビットレートも合わせて下げます。ビットレートだけを無理に下げるより鮮明です。回線が回復すると自動で戻ります。\nオンにすると、「オリジナル」を選んだ視聴者にも適用されます。
+编码器	Encoder	エンコーダー
+低带宽模式：实际按 {0} 共享	Low bandwidth mode: actually sharing at {0}	低帯域モード：実際は {0} で共有
+每位观看者约 {0} Mbps（H.264；AV1 约 {1}）· 端到端加密 · 能直连的不经过服务器	About {0} Mbps per viewer (H.264; AV1 about {1}) · end-to-end encrypted · direct where possible, skipping the server	視聴者 1 人あたり約 {0} Mbps（H.264。AV1 なら約 {1}）· エンドツーエンド暗号化 · 直接接続できる相手にはサーバーを経由しません
+同时共享电脑声音（不含 VOC 自己的声音）	Also share computer audio (excluding VOC's own sounds)	PC の音声も共有（VOC 自身の音は除く）
+游戏、视频的声音会一起发给正在看的人；队友的说话声、提示音不会被录进去。	Game and video sound goes to your viewers too; teammates' voices and notification sounds aren't captured.	ゲームや動画の音も視聴者に届きます。メンバーの声や通知音は録音されません。
+共享电脑声音需要 Windows 11	Sharing computer audio needs Windows 11	PC の音声の共有には Windows 11 が必要です
+共享声音只录这个窗口的程序	Only capture audio from this window's app	このウィンドウのアプリの音声だけを共有
+只录被共享的那个程序的声音（你自己放的音乐、其他软件的提示音不会被录进去）。取消勾选 = 录除了 VOC 以外的全部声音	Captures only the shared app's sound (your own music and other apps' notifications are left out). Unchecked = all sound except VOC	共有しているアプリの音だけを録音します（自分で流している音楽や他のアプリの通知音は入りません）。チェックを外すと VOC 以外のすべての音を録音します
+左右声道分开发（游戏里听方位更准）；码率 128 kbps，单声道 96 kbps。伴奏也一样。\n旧版本的观看者收到会自动混成单声道	Sends left and right channels separately (better positional audio in games); 128 kbps, mono is 96 kbps. Music works the same way.\nViewers on old versions get it mixed down to mono automatically	左右のチャンネルを別々に送ります（ゲームで音の方向がわかりやすくなります）。ビットレートは 128 kbps（モノラルは 96 kbps）。BGM も同じです。\n古いバージョンの視聴者には自動でモノラルにミックスされます
+按延迟变化提前降码率	Lower bitrate early when latency rises	遅延の変化に応じて早めにビットレートを下げる
+画面走的线路往返时间开始变大（排队了、还没丢包）就先降码率，线路空了再升回来，减少卡顿。\n打开后「原画」的码率也会跟着调（默认原画固定码率、保证清楚）。	Lowers the bitrate as soon as the video path's round-trip time starts growing (queuing before any loss), and raises it again once the path clears, reducing stutter.\nWhen on, the "Original" bitrate adapts too (by default it stays fixed to keep the picture sharp).	映像の経路の往復時間が増え始めたら（パケットロスの前にキューがたまり始めたら）先にビットレートを下げ、経路が空いたら戻して、カクつきを減らします。\nオンにすると「オリジナル」のビットレートも調整されます（既定ではオリジナルは鮮明さを保つため固定です）。
+强制用 AV1 编码	Force AV1 encoding	AV1 エンコードを強制
+不管观看者能不能解，都用 AV1（同样码率更清楚）。解不了 AV1 的人看不了，他那边会写原因	Always use AV1 whether viewers can decode it or not (sharper at the same bitrate). People who can't decode AV1 can't watch, and they'll see why	視聴者がデコードできるかに関係なく AV1 を使います（同じビットレートでより鮮明）。AV1 をデコードできない人は視聴できず、その理由が表示されます
+这台电脑的显卡没有 AV1 硬件编码（要 NVIDIA RTX 40 系、AMD RX 7000、Intel Arc 及以后），用不了	This computer's GPU has no AV1 hardware encoder (needs NVIDIA RTX 40 series, AMD RX 7000, Intel Arc or newer), so this isn't available	この PC の GPU には AV1 ハードウェアエンコーダーがないため使えません（NVIDIA RTX 40 シリーズ、AMD RX 7000、Intel Arc 以降が必要）
+{0} 解不了 AV1，开着这项他们看不了你的共享	{0} can't decode AV1; with this on they can't watch your share	{0} は AV1 をデコードできないため、これをオンにすると共有を視聴できません
+只通过 P2P 直连发送（不经服务器）	Send over P2P direct only (never via the server)	P2P 直接接続だけで送信（サーバーを経由しない）
+画面、补发、鼠标、共享声音都不发给服务器，服务器带宽小时有用。\n能打通直连的人全部直连发，不受「直连上行预算」限制：看的人多时可能占满你的上行。\n和你打不通、也没有别的观看者能转给他的人看不了（他那边会看到原因）。	Video, retransmissions, cursor and shared audio never go to the server, which helps when server bandwidth is small.\nEveryone you can connect to directly gets it directly, ignoring the "Direct upload budget": with many viewers this can max out your upload.\nAnyone you can't connect to, and whom no other viewer can forward to, can't watch (they'll see why).	映像、再送、マウス、共有音声をサーバーに送りません。サーバーの帯域が小さいときに役立ちます。\n直接接続できる相手には全員に直接送り、「直接接続の上り予算」の制限を受けません。視聴者が多いと上り帯域を使い切ることがあります。\n直接接続できず、転送してくれる他の視聴者もいない相手は視聴できません（相手側に理由が表示されます）。
+开始共享	Start sharing	共有を開始
+{w} × {h} · 阅后即焚：关闭 VOC 后图片会被清除，无法保存	{w} × {h} · Burn after reading: the image is erased when VOC closes and can't be saved	{w} × {h} · 既読後に消去：VOC を閉じると画像は消去され、保存できません
+📺 {name} 的屏幕 · {desc} · {0} fps	📺 {name}'s screen · {desc} · {0} fps	📺 {name} の画面 · {desc} · {0} fps
+退出全屏	Exit full screen	全画面を終了
+{name} 的屏幕 - VOC	{name}'s screen - VOC	{name} の画面 - VOC
+📺 {name} 的屏幕	📺 {name}'s screen	📺 {name} の画面
+🎵 伴奏	🎵 Music	🎵 BGM
+伴奏需要 Windows 11（Windows 10 build 20348 以上）。	Music needs Windows 11 (Windows 10 build 20348 or later).	BGM には Windows 11（Windows 10 build 20348 以降）が必要です。
+进入语音频道后才能放伴奏。	Join a voice channel to play music.	BGM はボイスチャンネルに参加してから流せます。
+正在把「{0}」的声音放给频道里的人	Playing "{0}" to everyone in the channel	「{0}」の音をチャンネルのみんなに流しています
+大家听到的音量	Volume everyone hears	みんなに聞こえる音量
+频道里所有人听到的伴奏大小（你自己听到的就是这个程序原本的声音）。每个人还可以在自己那边单独调：右键你的名字 → 伴奏。	How loud the music is for everyone in the channel (you hear the app's original sound). Everyone can also adjust it on their side: right-click your name → Music.	チャンネルの全員に聞こえる BGM の音量です（自分にはアプリの元の音が聞こえます）。各自の側でも個別に調整できます：あなたの名前を右クリック → BGM。
+⏹ 停止伴奏	⏹ Stop music	⏹ BGM を停止
+选一个正在出声的程序（音乐播放器等），把它的声音放给频道里的人。不经过麦克风，闭麦也照放。	Pick an app that's playing sound (a music player, etc.) to stream its audio to the channel. It doesn't go through your mic, so it keeps playing while you're muted.	音を出しているアプリ（音楽プレーヤーなど）を選ぶと、その音をチャンネルのみんなに流します。マイクを通さないので、マイクミュート中も流れます。
+🔄 刷新程序列表	🔄 Refresh app list	🔄 アプリ一覧を更新
+没有找到出声的程序：先让程序播放一下，再点刷新。	No app is playing sound: start playback in the app, then click Refresh.	音を出しているアプリが見つかりません：アプリで再生してから「更新」を押してください。
+当前所在频道	Your current channel	現在のチャンネル
+频道已满	Channel full	チャンネルは満員です
+点击加入	Click to join	クリックして参加
+系统默认	System default	システム既定
+共享声音线路	Shared audio route	共有音声の経路
+跟你和他的语音走同一条线路：语音判成不稳、改走中转时声音也跟着改；直连有一点丢包时两条路同时发（推荐）	Follows the same route as your voice with them: if voice is marked unstable and moves to a relay, audio follows; with slight loss on the direct link, both paths are used at once (recommended)	相手との音声と同じ経路を使います：音声が不安定と判定されて中継に変わると共有音声も切り替わり、直接接続に少しロスがあるときは両方の経路で同時に送ります（おすすめ）
+服务器	Server	サーバー
+共享声音一律经服务器转发：多一点延迟，但不受直连丢包影响。占服务器带宽（每个观看者约 70 kbps）	Shared audio always goes through the server: a bit more latency, but unaffected by direct-link loss. Uses server bandwidth (about 70 kbps per viewer)	共有音声は常にサーバー経由で転送します：遅延は少し増えますが、直接接続のロスの影響を受けません。サーバーの帯域を使います（視聴者 1 人あたり約 70 kbps）
+直连	Direct	直接
+能打通直连的人一律直连发，不看直连稳不稳；打不通的人还是经服务器	Sends directly to everyone you can connect to, stable or not; others still go through the server	直接接続できる相手には安定性に関係なく直接送り、できない相手にはサーバー経由で送ります
+你选了「只通过 P2P 直连发送」：共享声音也只走直连	You chose "Send over P2P direct only": shared audio is direct-only too	「P2P 直接接続だけで送信」を選んでいるため、共有音声も直接接続のみです
+服务器版本较旧：要升级到 0.6.2 这个选项才生效，现在共享声音跟着画面的线路走	The server is outdated: this option needs 0.6.2; for now shared audio follows the video route	サーバーが古いバージョンです：このオプションは 0.6.2 以降で有効になります。現在、共有音声は映像と同じ経路を使います
+共享者：选了 {0} 帧 · 屏幕 / 游戏给了 {1} 帧 · 采集 {2} 帧 · 编码发出 {3} 帧\n  画面没变少发 {4} 帧 · 码率控制跳过 {5} 帧 · 每帧编码 {6} ms · 码率 {7} Mbps（设定值的 {8}%）{9}\n	Sharer: chose {0} fps · screen / game gave {1} · captured {2} · encoded and sent {3}\n  skipped as unchanged {4} · skipped by rate control {5} · {6} ms per frame · {7} Mbps ({8}% of target){9}\n	共有者：選択 {0} fps · 画面 / ゲーム {1} · キャプチャー {2} · エンコード送信 {3}\n  変化なしで省略 {4} · レート制御でスキップ {5} · 1 フレーム {6} ms · {7} Mbps（設定値の {8}%）{9}\n
+共享者是旧版本，看不到他那边的采集 / 编码帧数\n	The sharer is on an old version, so their capture / encoding frame counts aren't available\n	共有者が古いバージョンのため、キャプチャー / エンコードのフレーム数は表示できません\n
+你这边：收到 {0} 帧 · 解码交出 {1} 帧 · 实际显示 {2} 帧 · 画面间隔抖动 {3} ms\n  原始丢包 {4}% · 冗余救回 {5} 片 · 补发收回 {6} 片 · 放弃 {7} 帧	Your side: received {0} fps · decoded {1} · shown {2} · frame interval jitter {3} ms\n  raw loss {4}% · recovered by redundancy {5} pieces · by retransmission {6} · dropped {7} frames	あなたの側：受信 {0} fps · デコード {1} · 表示 {2} · フレーム間隔のジッター {3} ms\n  元のロス {4}% · 冗長で回復 {5} 片 · 再送で回復 {6} 片 · 破棄 {7} フレーム
+\n延迟大约 {lat} ms（共享者编码 + 网络单程约 {0} ms + 缓冲 {buf_wait} ms + 本机解码 {show} ms + 等着画上屏幕 {paint} ms；不含截屏和显示器本身）	\nLatency about {lat} ms (sharer encoding + one-way network ~{0} ms + buffer {buf_wait} ms + local decoding {show} ms + waiting to draw {paint} ms; excluding screen capture and the display itself)	\n遅延は約 {lat} ms（共有者のエンコード + ネットワーク片道 約 {0} ms + バッファー {buf_wait} ms + この PC のデコード {show} ms + 描画待ち {paint} ms。キャプチャーとディスプレイ自体の遅延は含みません）
+掉帧原因：{w}\n\n{tip}	Why frames drop: {w}\n\n{tip}	コマ落ちの原因：{w}\n\n{tip}
+经队友转发	forwarded by a teammate	メンバー経由で転送
+没收到画面	No video	映像なし
+{tip}\n\n分辨率 {0}×{1} · 解码 {2} · 🔒 端到端加密 · 画面线路：{route_txt}{3}	{tip}\n\nResolution {0}×{1} · decoding {2} · 🔒 end-to-end encrypted · video route: {route_txt}{3}	{tip}\n\n解像度 {0}×{1} · デコード {2} · 🔒 エンドツーエンド暗号化 · 映像の経路：{route_txt}{3}
+{desc} · {shown_fps} fps · 约 {lat} ms	{desc} · {shown_fps} fps · ~{lat} ms	{desc} · {shown_fps} fps · 約 {lat} ms
+关闭画面（不看了）	Close stream (stop watching)	映像を閉じる（視聴をやめる）
+全屏观看（双击画面也可以；Esc 退出）	Watch full screen (or double-click the picture; Esc to exit)	全画面で視聴（映像のダブルクリックでも可。Esc で終了）
+收回到 VOC 主窗口里	Dock back into the VOC main window	VOC のメインウィンドウに戻す
+弹出成独立窗口：可以拖到另一个显示器、置顶，主窗口照常聊天	Pop out into its own window: drag it to another monitor or keep it on top while you chat in the main window	別ウィンドウに切り離す：別のモニターに移したり最前面に固定したりでき、メインウィンドウではそのままチャットできます
+置顶	Always on top	最前面に固定
+这个窗口总在最前面（打游戏时也看得到）	Keep this window in front (visible even while gaming)	このウィンドウを常に最前面に表示（ゲーム中も見えます）
+画面线路：{route_txt}	Video route: {route_txt}	映像の経路：{route_txt}
+共享者设置了只走 P2P（画面不经服务器）	The sharer set P2P only (video never goes through the server)	共有者が P2P のみに設定しています（映像はサーバーを経由しません）
+原画	Original	オリジナル
+按共享者设置的 {desc} 观看	Watch at the sharer's {desc}	共有者の設定 {desc} で視聴
+流畅	Smooth	軽量
+360P 低画质，省流量、网络差时更不容易卡	360p low quality: uses less data and stutters less on poor networks	360p の低画質：通信量が少なく、回線が悪くても止まりにくい
+画面线路	Video route	映像の経路
+能直连就直连，否则经服务器（推荐）	Direct when possible, otherwise via the server (recommended)	可能なら直接接続、無理ならサーバー経由（おすすめ）
+画面直接从共享者发给你，不受对方上行预算限制；和对方打不通时仍经服务器。\n双方都要 0.4.2 以上，服务器也要升级	Video comes straight from the sharer, regardless of their upload budget; if you can't connect, it still goes through the server.\nBoth of you need 0.4.2 or later, and the server must be upgraded too	映像を共有者から直接受け取り、相手の上り予算の制限を受けません。接続できない場合はサーバー経由になります。\n双方とも 0.4.2 以降が必要で、サーバーのアップグレードも必要です
+画面经服务器转给你。直连卡顿、花屏或一直等待画面时试试\n双方都要 0.4.2 以上，服务器也要升级	Video is forwarded to you by the server. Try this if the direct link stutters, glitches or keeps waiting for video\nBoth of you need 0.4.2 or later, and the server must be upgraded too	映像をサーバー経由で受け取ります。直接接続でカクつく、画面が乱れる、映像を待ち続けるときに試してください\n双方とも 0.4.2 以降が必要で、サーバーのアップグレードも必要です
+播放方式	Playback	再生方式
+流畅优先	Smoothness first	滑らかさ優先
+画面按共享者截屏时的节奏匀速显示，看着更顺；网络稳时只多一两帧的延迟	Frames are shown at the even pace they were captured, so motion looks smoother; on a stable network this adds only a frame or two of latency	キャプチャーされたときのリズムで均等に表示するため、動きが滑らかに見えます。回線が安定していれば遅延は 1～2 フレーム増えるだけです
+延迟优先	Latency first	遅延優先
+画面一到就显示，延迟最低；网络抖时会一顿一顿的	Frames are shown as soon as they arrive for the lowest latency; it gets choppy when the network jitters	届いたらすぐ表示するので遅延が最小です。回線が揺らぐとカクカクします
+缓冲（防卡顿）	Buffering (prevents stutter)	バッファリング（カクつき防止）
+关	Off	オフ
+不加缓冲，延迟最低（默认）	No buffering, lowest latency (default)	バッファーなしで遅延が最小（既定）
+按你这边的网络自己调：卡过就加一点，稳了慢慢减；不超过下面设的上限	Adjusts to your network: adds a little after a stutter and slowly backs off when stable, never above the limit below	あなたの回線に合わせて自動調整：カクついたら少し増やし、安定したら徐々に減らします。下の上限は超えません
+固定	Fixed	固定
+一直缓冲下面设的这么多	Always buffers the amount set below	下で設定した量を常にバッファーします
+缓冲	Buffer	バッファー
+最多缓冲	Max buffer	最大バッファー
+现在缓冲 {now_ms} ms：网络停顿不超过这么久，画面照常走；画面会晚这么多，共享声音跟着一起晚（音画同步）	Buffering {now_ms} ms now: network pauses up to that long won't interrupt the picture; video is delayed by that much, and shared audio is delayed with it (stays in sync)	現在のバッファー {now_ms} ms：この長さまでのネットワークの停止なら映像は止まりません。映像はその分遅れ、共有音声も同じだけ遅れます（音声と映像は同期）
+开了缓冲时不用上面的「播放方式」	"Playback" above isn't used while buffering is on	バッファリング中は上の「再生方式」は使われません
+画质 · 线路 · 播放方式 · 缓冲	Quality · Route · Playback · Buffer	画質 · 経路 · 再生方式 · バッファー
+只调你听到的共享声音大小（游戏、视频的声音），不影响他说话的音量；右键他的名字也能调\n\n共享声音：缓冲 {0} ms（目标 {1}）· 丢包补音 {2} 帧 · 播空 {3} 次 · 积压丢弃 {4} 次 · 播放速度 {5}%\n音量太大、峰值被压低：{6} 次\n共享者那边录音没跟上：最近一秒 {glitch} 次\n有「咔哒」声时：补音、播空多 = 网络问题；录音没跟上 = 共享者电脑太忙	Only changes the shared audio volume you hear (game and video sound), not their voice; you can also adjust it by right-clicking their name\n\nShared audio: buffer {0} ms (target {1}) · concealed {2} frames · underruns {3} · backlog drops {4} · playback speed {5}%\nToo loud, peaks limited: {6} times\nSharer's capture fell behind: {glitch} times in the last second\nIf you hear clicks: many concealments / underruns = network issue; capture falling behind = the sharer's PC is too busy	自分に聞こえる共有音声（ゲームや動画の音）の音量だけを調整し、相手の声の音量は変わりません。相手の名前を右クリックしても調整できます\n\n共有音声：バッファー {0} ms（目標 {1}）· ロス補間 {2} フレーム · 再生切れ {3} 回 · 滞留破棄 {4} 回 · 再生速度 {5}%\n音量が大きすぎてピークを抑制：{6} 回\n共有者側の録音の遅れ：直近 1 秒で {glitch} 回\n「カチッ」という音がするとき：補間や再生切れが多い = ネットワークの問題、録音の遅れ = 共有者の PC が高負荷
+共享声音（游戏、视频的声音）	Shared audio (game and video sound)	共有音声（ゲームや動画の音）
+音量过大：响的地方正在被压低，调到 100% 左右更自然	Too loud: peaks are being limited; around 100% sounds more natural	音量が大きすぎます：大きな部分を抑えています。100% 前後のほうが自然に聞こえます
+恢复共享声音	Unmute shared audio	共有音声のミュートを解除
+共享声音静音	Mute shared audio	共有音声をミュート
+共享声音音量	Shared audio volume	共有音声の音量
+对方没有勾选「同时共享电脑声音」	They didn't turn on "Also share computer audio"	相手は「PC の音声も共有」をオンにしていません
+对方在用 {t} 帧共享（试验），你的屏幕最多显示 {r} 帧	They're sharing at {t} fps (experimental), but your display shows at most {r} fps	相手は {t} fps（試験的）で共有していますが、あなたの画面は最大 {r} fps までしか表示できません
+共享的窗口被最小化了，对方把它恢复后画面就会回来	The shared window is minimized; the picture comes back once they restore it	共有中のウィンドウが最小化されています。相手が元に戻すと映像も戻ります
+共享的窗口已经关了	The shared window was closed	共有中のウィンドウが閉じられました
+共享者设置了「只走 P2P」，而你选了画面「服务器」：两边都按更保守的来，这样看不了。改选「自动」或「P2P」试试。	The sharer set "P2P only" and you chose "Server" for video; both sides follow the more restrictive setting, so you can't watch. Try "Auto" or "P2P".	共有者は「P2P のみ」、あなたは映像で「サーバー」を選んでいます。双方とも制限の強い設定に従うため視聴できません。「自動」か「P2P」に変えてみてください。
+共享者设置了「只走 P2P」（画面不经服务器），你和他之间还没打通直连，也没有别的观看者能转给你。打洞成功后会自动出画面。	The sharer set "P2P only" (video never goes through the server), and you have no direct link with them yet, nor another viewer who can forward it. The picture appears automatically once hole punching succeeds.	共有者が「P2P のみ」（映像はサーバーを経由しない）に設定していますが、まだ直接接続できておらず、転送してくれる他の視聴者もいません。ホールパンチに成功すると自動で映像が表示されます。
+正在等待画面…	Waiting for video…	映像を待っています…
+📁 发送文件…	📁 Send file…	📁 ファイルを送信…
+最大 500 MB，一次一个。只走你们之间的 P2P 直连（不经过服务器），对方点「接收」选好保存位置才开始传	Max 500 MB, one at a time. Only over your P2P direct connection (never through the server); the transfer starts once they click "Accept" and choose where to save	最大 500 MB、一度に 1 つ。2 人の P2P 直接接続だけを使い（サーバーは経由しません）、相手が「受け取る」を押して保存先を選ぶと転送が始まります
+对方的 VOC 版本太旧（或加密还没建立），要升级到新版本才能收文件	Their VOC is too old (or encryption isn't set up yet); they need to update to receive files	相手の VOC が古い（または暗号化がまだ確立していない）ため、ファイルを受け取るにはアップデートが必要です
+正在算校验值…	Computing checksum…	チェックサムを計算中…
+等对方接收（还剩 {0}）	Waiting for them to accept ({0} left)	相手の受け取りを待っています（残り {0}）
+{0} 想发给你。点「接收…」选好保存位置才开始传（还剩 {1}）	{0} wants to send you this. Click "Accept…" and choose where to save to start ({1} left)	{0} がこれを送ろうとしています。「受け取る…」を押して保存先を選ぶと転送が始まります（残り {1}）
+接收…	Accept…	受け取る…
+选择保存位置后开始传（只走你们之间的直连）	Starts once you choose where to save (direct connection only)	保存先を選ぶと転送が始まります（2 人の直接接続のみ）
+拒绝	Decline	拒否
+请在弹出的窗口里选保存位置…	Choose where to save in the dialog…	表示されたウィンドウで保存先を選んでください…
+发完了，等对方核对文件…	Sent; waiting for them to verify the file…	送信完了。相手のファイル検証を待っています…
+收完了，正在核对文件…	Received; verifying the file…	受信完了。ファイルを検証中…
+直连断了，等它恢复（还等 {0}）	Direct link lost; waiting for it to recover ({0} left)	直接接続が切れました。復旧を待っています（残り {0}）
+{0} / {1} · {2}/s · 还要 {3}	{0} / {1} · {2}/s · {3} left	{0} / {1} · {2}/s · 残り {3}
+{0} / {1} · 正在建立传输…	{0} / {1} · Setting up the transfer…	{0} / {1} · 転送を準備中…
+（平均 {0}/s）	 (average {0}/s)	（平均 {0}/s）
+✔ 对方已收到并核对无误{speed}	✔ They received and verified it{speed}	✔ 相手が受信し、検証も完了しました{speed}
+✔ 已保存{speed}	✔ Saved{speed}	✔ 保存しました{speed}
+打开所在文件夹	Open containing folder	保存先のフォルダーを開く
+打开链接？	Open link?	リンクを開きますか？
+要用浏览器打开这个链接吗？看清楚地址再打开：	Open this link in your browser? Check the address carefully first:	このリンクをブラウザーで開きますか？アドレスをよく確認してから開いてください：
+用浏览器打开	Open in browser	ブラウザーで開く
+复制链接	Copy link	リンクをコピー
+{name} 加入了服务器	{name} joined the server	{name} がサーバーに参加しました
+{name} 离开了服务器	{name} left the server	{name} がサーバーから退出しました
+{name} 进入了语音频道「{channel}」	{name} joined voice channel "{channel}"	{name} がボイスチャンネル「{channel}」に参加しました
+{name} 创建了语音频道「{channel}」	{name} created voice channel "{channel}"	{name} がボイスチャンネル「{channel}」を作成しました
+{name} 开始了屏幕共享	{name} started screen sharing	{name} が画面共有を開始しました
+语音	Voice	音声
+文件	Files	ファイル
+{0}（合计 {1}）	{0} (total {1})	{0}（合計 {1}）
+30 秒内只能测一次，稍后再试	Only one test per 30 seconds; try again shortly	測定は 30 秒に 1 回までです。しばらくしてから再度お試しください
+服务器没收到测速包（UDP 不通？）	The server received no test packets (UDP blocked?)	サーバーに測定パケットが届きませんでした（UDP が通じていない？）
+服务器没回结果	The server didn't return a result	サーバーから結果が返ってきませんでした
+连不上（{err}）	Couldn't connect ({err})	接続できません（{err}）
+上传失败	Upload failed	アップロードに失敗しました
+未知错误	unknown error	不明なエラー

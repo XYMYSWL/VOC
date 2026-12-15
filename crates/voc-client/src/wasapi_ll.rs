@@ -2,6 +2,7 @@
 //! （驱动支持时一般约 3 ms 一次，原来 cpal 打开的是约 10 ms）。驱动不支持更小的周期、格式不是 32 位浮点、或打开失败时返回 Err，
 //! 调用方退回原来的方式（cpal），不影响使用。
 
+use voc_i18n::tr;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
@@ -62,14 +63,14 @@ fn start(input: bool, name: Option<&str>, mode: Mode, on_error: Box<dyn Fn(Strin
             }
             Err(_) => {
                 stop.store(true, Ordering::Relaxed);
-                Err("打开超时".into())
+                Err(tr("打开超时").into())
             }
         }
     }
     #[cfg(not(windows))]
     {
         let _ = (input, name, mode, on_error);
-        Err("只支持 Windows".into())
+        Err(tr("只支持 Windows").into())
     }
 }
 
@@ -125,28 +126,28 @@ mod win {
             let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
         }
         let opened = (|| -> Result<(IAudioClient3, *mut WAVEFORMATEX, u32, String), String> {
-            let e = |w: &str, err: windows::core::Error| format!("{w}：{}", err.message());
+            let e = |w: &str, err: windows::core::Error| tr!("{w}：{0}", "w" => w, "0" => err.message());
             unsafe {
-                let en: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).map_err(|x| e("设备列表", x))?;
-                let dev = find(&en, input, name).map_err(|x| e("找设备", x))?;
+                let en: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).map_err(|x| e(tr("设备列表"), x))?;
+                let dev = find(&en, input, name).map_err(|x| e(tr("找设备"), x))?;
                 let dname = dev
                     .OpenPropertyStore(STGM_READ)
                     .and_then(|s| s.GetValue(&PKEY_Device_FriendlyName))
                     .map(|v| v.Anonymous.Anonymous.Anonymous.pwszVal.to_string().unwrap_or_default())
                     .unwrap_or_default();
                 let client: IAudioClient3 = dev.Activate(CLSCTX_ALL, None).map_err(|x| e("IAudioClient3", x))?;
-                let fmt = client.GetMixFormat().map_err(|x| e("格式", x))?;
+                let fmt = client.GetMixFormat().map_err(|x| e(tr("格式"), x))?;
                 if !is_float32(&*fmt) {
                     CoTaskMemFree(Some(fmt as _));
-                    return Err("声卡格式不是 32 位浮点".into());
+                    return Err(tr("声卡格式不是 32 位浮点").into());
                 }
                 let (mut def, mut fun, mut min, mut max) = (0u32, 0u32, 0u32, 0u32);
-                client.GetSharedModeEnginePeriod(fmt, &mut def, &mut fun, &mut min, &mut max).map_err(|x| e("查询周期", x))?;
+                client.GetSharedModeEnginePeriod(fmt, &mut def, &mut fun, &mut min, &mut max).map_err(|x| e(tr("查询周期"), x))?;
                 if min == 0 || min >= def {
                     CoTaskMemFree(Some(fmt as _));
-                    return Err(format!("驱动不支持更小的周期（默认 {def} 帧）"));
+                    return Err(tr!("驱动不支持更小的周期（默认 {def} 帧）", "def" => def));
                 }
-                client.InitializeSharedAudioStream(AUDCLNT_STREAMFLAGS_EVENTCALLBACK, min, fmt, None).map_err(|x| e("打开", x))?;
+                client.InitializeSharedAudioStream(AUDCLNT_STREAMFLAGS_EVENTCALLBACK, min, fmt, None).map_err(|x| e(tr("打开"), x))?;
                 Ok((client, fmt, min, dname))
             }
         })();
@@ -179,7 +180,7 @@ mod win {
         let (ev, render, capture, size) = match started {
             Ok(x) => x,
             Err(err) => {
-                let _ = ready.send(Err(format!("启动：{}", err.message())));
+                let _ = ready.send(Err(tr!("启动：{0}", "0" => err.message())));
                 return;
             }
         };
