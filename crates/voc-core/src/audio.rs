@@ -1157,6 +1157,13 @@ pub struct AudioStreams {
     pub small_buffer: bool,
 }
 
+impl AudioStreams {
+    /// 麦克风打开了（手机上打不开时过一会儿重试，第 101 项）
+    pub fn has_input(&self) -> bool {
+        self._input.is_some()
+    }
+}
+
 /// 设备错误的去向：只有设备没了 / 失效才需要重新打开；欠载溢出只计数
 #[derive(Clone)]
 pub struct StreamHealth {
@@ -1383,6 +1390,10 @@ fn start_input_cpal(
     let dev = find_device(true, name).ok_or(tr("找不到输入设备"))?;
     let dname = dev.description().map(|d| d.name().to_string()).unwrap_or_default();
     let sup = dev.default_input_config().map_err(|e| e.to_string())?;
+    // iPhone：音频会话刚切到通话模式时，系统可能还报 0 个输入声道（第 101 项）。说清楚原因，手机那边会过一会儿再试
+    if sup.channels() == 0 {
+        return Err(tr("系统报告麦克风还没有可用的声道（可能还没准备好，或被通话、别的 App 占着）").into());
+    }
     let mut cfg = sup.config();
     let build = |cfg: cpal::StreamConfig| match sup.sample_format() {
         SampleFormat::F32 => build_input::<f32>(&dev, cfg, frames_tx.clone(), health.clone()),

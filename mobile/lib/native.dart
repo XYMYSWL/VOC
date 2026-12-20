@@ -270,8 +270,20 @@ class Voc extends ChangeNotifier {
   /// 进频道前先打开通话音频（iOS 的音频会话 / Android 的前台服务和通话模式），Rust 开麦克风时已经就绪
   Future<void> prepareVoice() async {
     _voiceOn = true;
-    await _ch.invokeMethod('voice', {'on': true, 'title': voiceTitle, 'text': voiceText});
+    final report = await _ch.invokeMethod<String>('voice', {'on': true, 'title': voiceTitle, 'text': voiceText});
+    // iPhone：音频会话的状态（类别、输入声道数、线路、错误）写进日志，麦克风打不开时好查（第 101 项）
+    if (report != null && report.isNotEmpty) cmd('log', {'text': 'iOS audio session: $report'});
   }
+
+  /// 麦克风出错时点「重试」、App 回到前台：重新准备通话音频，再让 Rust 重新打开麦克风（第 101 项）
+  Future<void> retryAudio() async {
+    if (myChannel == null) return;
+    await prepareVoice();
+    cmd('retry_audio');
+  }
+
+  /// 最后 300 行日志（设置 → 复制诊断日志）
+  String readLog() => (cmdRaw({'op': 'read_log'})['text'] as String?) ?? '';
 
   /// 在语音频道里：开前台服务（后台不断）
   void _syncVoiceService() {

@@ -69,14 +69,31 @@ class VocNativePlugin: NSObject, FlutterPlugin {
       let on = args["on"] as? Bool ?? false
       let s = AVAudioSession.sharedInstance()
       if on {
-        try? s.setCategory(.playAndRecord, mode: .voiceChat, options: [.defaultToSpeaker, .allowBluetooth, .allowBluetoothA2DP])
-        try? s.setActive(true)
+        // 第 101 项：不再吞掉错误；麦克风是 0 声道时选内置麦克风再激活一次；把状态报给 Dart（写进日志）
+        var notes: [String] = []
+        do {
+          try s.setCategory(.playAndRecord, mode: .voiceChat, options: [.defaultToSpeaker, .allowBluetooth, .allowBluetoothA2DP])
+        } catch {
+          notes.append("setCategory: \(error.localizedDescription)")
+          do { try s.setCategory(.playAndRecord, mode: .voiceChat, options: [.defaultToSpeaker]) } catch { notes.append("setCategory(plain): \(error.localizedDescription)") }
+        }
+        do { try s.setActive(true) } catch { notes.append("setActive: \(error.localizedDescription)") }
+        if !s.isInputAvailable || s.inputNumberOfChannels == 0 {
+          if let mic = s.availableInputs?.first(where: { $0.portType == .builtInMic }) {
+            do { try s.setPreferredInput(mic) } catch { notes.append("setPreferredInput: \(error.localizedDescription)") }
+          }
+          do { try s.setActive(true) } catch { notes.append("setActive(again): \(error.localizedDescription)") }
+        }
+        let ins = s.currentRoute.inputs.map { $0.portType.rawValue }.joined(separator: ",")
+        let outs = s.currentRoute.outputs.map { $0.portType.rawValue }.joined(separator: ",")
+        notes.append("category=\(s.category.rawValue) mode=\(s.mode.rawValue) inputAvailable=\(s.isInputAvailable) inCh=\(s.inputNumberOfChannels) outCh=\(s.outputNumberOfChannels) rate=\(Int(s.sampleRate)) route=[\(ins)]->[\(outs)] permission=\(s.recordPermission.rawValue)")
+        result(notes.joined(separator: "; "))
       } else {
         camera?.stop()
         camera = nil
         try? s.setActive(false, options: .notifyOthersOnDeactivation)
+        result(nil)
       }
-      result(nil)
     case "speaker":
       let on = args["on"] as? Bool ?? true
       try? AVAudioSession.sharedInstance().overrideOutputAudioPort(on ? .speaker : .none)

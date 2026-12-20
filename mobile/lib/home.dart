@@ -1,4 +1,5 @@
 // 登录后的主界面：频道（谁在哪、进出语音）+ 消息（频道聊天、私聊）+ 底部语音条
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'chat.dart';
@@ -15,7 +16,7 @@ class HomePage extends StatefulWidget {
   State<HomePage> createState() => _HomePageState();
 }
 
-class _HomePageState extends State<HomePage> {
+class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   int _tab = 0;
   bool _speaker = true;
 
@@ -24,12 +25,20 @@ class _HomePageState extends State<HomePage> {
   void initState() {
     super.initState();
     voc.addListener(_changed);
+    WidgetsBinding.instance.addObserver(this);
   }
 
   @override
   void dispose() {
     voc.removeListener(_changed);
+    WidgetsBinding.instance.removeObserver(this);
     super.dispose();
+  }
+
+  // 回到前台时麦克风还没开起来：再试一次（第 101 项）
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && voc.audioError != null) voc.retryAudio();
   }
 
   void _changed() {
@@ -96,7 +105,13 @@ class _HomePageState extends State<HomePage> {
         if (voc.myChannel == null)
           Padding(padding: const EdgeInsets.fromLTRB(6, 4, 6, 10), child: Text(t('tap_to_join'), style: const TextStyle(color: VocColors.dim))),
         if (voc.audioError != null)
-          Padding(padding: const EdgeInsets.fromLTRB(6, 0, 6, 10), child: Text(voc.audioError!, style: const TextStyle(color: VocColors.danger))),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(6, 0, 6, 10),
+            child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Expanded(child: Text(voc.audioError!, style: const TextStyle(color: VocColors.danger))),
+              TextButton(onPressed: () => voc.retryAudio(), child: Text(t('retry'))),
+            ]),
+          ),
         for (final c in chans) _channelCard(c, users.where((u) => u.channel == c.id).toList()),
       ],
     );
@@ -266,6 +281,16 @@ class _HomePageState extends State<HomePage> {
                 SelectableText(voc.mySafety, style: const TextStyle(fontFamily: 'monospace', fontSize: 15, color: VocColors.text)),
                 Text(t('my_code_desc'), style: const TextStyle(fontSize: 12)),
               ]),
+            ),
+            ListTile(
+              leading: const Icon(Icons.receipt_long_rounded),
+              title: Text(t('copy_log')),
+              subtitle: Text(t('copy_log_desc'), style: const TextStyle(fontSize: 12)),
+              onTap: () {
+                Clipboard.setData(ClipboardData(text: voc.readLog()));
+                Navigator.pop(c);
+                _snack(t('copied'));
+              },
             ),
             ListTile(leading: const Icon(Icons.logout_rounded), title: Text(t('sign_out')), onTap: () {
               Navigator.pop(c);

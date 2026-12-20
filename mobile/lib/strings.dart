@@ -83,6 +83,10 @@ const Map<String, List<String>> _t = {
   'verify_where': ['{x} 可以在 VOC 的设置里看到自己的安全码（电脑：设置 → 加密；手机：设置 → 我的安全码）。', '{x} can find their own code in VOC settings (computer: Settings → Encryption; phone: Settings → My safety code).', '{x} は VOC の設定で自分のコードを確認できます（PC：設定 → 暗号化、スマホ：設定 → 自分の安全コード）。'],
   'trust_ok': ['一致，信任', 'They match, trust', '一致したので信頼する'],
   'later': ['以后再说', 'Not now', '後で'],
+  'retry': ['重试', 'Retry', '再試行'],
+  'copy_log': ['复制诊断日志', 'Copy diagnostic log', '診断ログをコピー'],
+  'copy_log_desc': ['出问题时复制下来发给开发者（不含聊天内容和授权码）', 'Copy it and send it to the developer when something goes wrong (no chat messages or access codes)', '問題があるときにコピーして開発者に送ってください（チャット内容やコードは含みません）'],
+  'copied': ['已复制', 'Copied', 'コピーしました'],
   'about': ['VOC 手机版 · 语音、文字聊天、屏幕共享、摄像头、看别人的共享。', 'VOC for phones · voice, text chat, screen sharing, camera and watching shares.', 'VOC モバイル版・音声、テキストチャット、画面共有、カメラ、共有の視聴。'],
 };
 

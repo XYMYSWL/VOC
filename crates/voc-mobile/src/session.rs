@@ -33,6 +33,9 @@ static PTT_DOWN: AtomicBool = AtomicBool::new(false);
 /// 聊天最多留多少条（和电脑版一样）
 const MAX_LINES: usize = 1000;
 
+/// 麦克风重试几次还打不开时加在错误后面（第 101 项）
+const MIC_HINT: &str = voc_i18n::tn!("（请确认已允许 VOC 使用麦克风：iPhone 在 设置 → 隐私与安全性 → 麦克风，安卓在 设置 → 应用 → VOC → 权限。正在打电话或别的 App 在录音时也会打不开。可以点「重试」）");
+
 /// 界面发来的操作（JSON：{"op": "login", ...}）
 #[derive(Deserialize, Debug)]
 #[serde(tag = "op", rename_all = "snake_case")]
@@ -68,6 +71,12 @@ pub enum Cmd {
     ReadDm { peer: u32 },
     /// 开始 / 停止看某人的屏幕共享或摄像头
     Watch { user: u32, on: bool },
+    /// 重新打开麦克风和扬声器（第 101 项）
+    RetryAudio,
+    /// 界面那边的诊断信息写进日志
+    Log { text: String },
+    /// 取最后 300 行日志（设置 → 复制诊断日志）
+    ReadLog,
     /// 核对过安全码：信任某人变了的加密身份（第 103 项）
     Trust { user: u32 },
     /// 手机端开始共享屏幕 / 摄像头（系统已经在采集、编码）：告诉服务器，准备接收编好的帧
@@ -223,6 +232,8 @@ struct Engine {
     frames_tx: SyncSender<Vec<f32>>,
     streams: Option<AudioStreams>,
     audio_error: Option<String>,
+    /// 麦克风没打开：什么时候再试、已经试了几次（第 101 项）
+    audio_retry: Option<(std::time::Instant, u8)>,
     screen: Screen,
     error: Option<String>,
     already_online: Option<(String, u64)>,
@@ -311,6 +322,7 @@ pub fn start(dir: PathBuf, lang: &str) -> Handle {
         frames_tx,
         streams: None,
         audio_error: None,
+        audio_retry: None,
         screen: Screen::Login,
         error: None,
         already_online: None,
@@ -443,6 +455,19 @@ impl Engine {
                 self.saved.store(&self.dir);
             }
             Cmd::Lang { code } => voc_i18n::set(Lang::from_code(&code).unwrap_or(Lang::En)),
+            // 麦克风出错时点「重试」、App 回到前台：重新打开声音设备（第 101 项）
+            Cmd::RetryAudio => {
+                self.streams = None;
+                self.audio_retry = None;
+                self.audio_error = None;
+                let in_channel = matches!(&self.screen, Screen::Main(s) if s.me().and_then(|u| u.channel_id).is_some());
+                self.sync_audio(in_channel);
+                self.dirty = true;
+            }
+            // 界面那边的诊断信息（iPhone 的音频会话状态等）写进日志
+            Cmd::Log { text } => applog::log(format!("手机界面：{}", text.chars().take(2000).collect::<String>())),
+            // 复制诊断日志：最后 300 行
+            Cmd::ReadLog => return Ok(json!({ "ok": true, "text": applog::tail(300) })),
             Cmd::ReadDm { peer } => {
                 if let Some(t) = self.dms.iter_mut().find(|t| t.peer == peer) {
                     t.unread = 0;
@@ -563,16 +588,48 @@ impl Engine {
             if let Some(e) = &self.audio_error {
                 applog::log(format!("手机：打开声音设备出错：{e}"));
             }
+            // 麦克风没开起来：0.5 秒后再试，最多 8 次（越往后隔得越久，约 10 秒内）
+            let tries = self.audio_retry.map(|(_, n)| n).unwrap_or(0);
+            self.audio_retry = match (s.has_input(), tries) {
+                (true, _) => None,
+                (false, n) if n < 8 => Some((std::time::Instant::now() + std::time::Duration::from_millis(500 * (n as u64 + 1)), n + 1)),
+                (false, _) => {
+                    if let Some(e) = &mut self.audio_error {
+                        e.push_str(&tr(MIC_HINT));
+                    }
+                    None
+                }
+            };
             self.streams = Some(s);
             self.dirty = true;
         } else if !in_channel && self.streams.is_some() {
             self.streams = None;
             self.audio_error = None;
+            self.audio_retry = None;
             self.dirty = true;
         }
     }
 
+    /// 麦克风没开起来、到点了：只重开声音设备（不影响连接）
+    fn retry_audio_if_due(&mut self) {
+        let Some((at, _)) = self.audio_retry else { return };
+        if std::time::Instant::now() < at {
+            return;
+        }
+        let in_channel = matches!(&self.screen, Screen::Main(s) if s.me().and_then(|u| u.channel_id).is_some());
+        if !in_channel {
+            self.audio_retry = None;
+            return;
+        }
+        self.streams = None;
+        self.sync_audio(true);
+        if self.streams.as_ref().is_some_and(|s| s.has_input()) {
+            applog::log("手机：麦克风重试后打开了");
+        }
+    }
+
     fn tick(&mut self) {
+        self.retry_audio_if_due();
         match &mut self.screen {
             Screen::Connecting(rx) => match rx.try_recv() {
                 Ok(Ok((conn, events))) => {
