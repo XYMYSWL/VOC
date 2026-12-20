@@ -4,7 +4,7 @@
 
 **Self-hosted, end-to-end encrypted voice chat for gaming with friends.** Voice channels like Discord, except the server is yours, and it can't hear what you say.
 
-[**⬇ Download for Windows**](https://github.com/XYMYSWL/VOC/releases/latest) · [Server setup](docs/服务端部署.md) (Chinese) · [Technical details](docs/技术细节.md) (Chinese) · [Development](docs/开发.md) (Chinese)
+[**⬇ Download for Windows**](https://github.com/XYMYSWL/VOC/releases/latest) · [Android / iPhone (beta)](#phones-beta) · [Server setup](docs/服务端部署.md) (Chinese) · [Technical details](docs/技术细节.md) (Chinese) · [Development](docs/开发.md) (Chinese)
 
 ## Highlights
 
@@ -23,6 +23,7 @@
 - 📶 **Made for weak connections**: low bandwidth mode (works on a phone hotspot) and a network check that tells you where the problem is and how to fix it
 - 🔑 **Access codes**: only people with a code can join, and codes can be revoked at any time; invites / QR codes fill everything in; signing in with the same code on a second device asks first
 - 🛠 **Channel management**: admins and channel creators can rename, delete and reorder channels (kept across restarts)
+- 📱 **Android and iPhone (beta)**: voice, channel chat, DMs, screen and camera sharing, and watching shares from your phone; voice keeps going with the screen off ([details](#phones-beta))
 - ⬆ **One-click install and one-click updates**; the server can update itself daily, or run in Docker
 - 🌐 **English / 中文 / 日本語 interface**: follows the Windows display language by default; switch any time in Settings → Appearance (or at the top right of the sign-in screen)
 - 🎨 **Make it yours**: VOC's own icon set in 4 styles (outline, duotone, solid, tiles) × 6 color schemes (match theme, colorful, neon, sunset, mono, custom); 4 color themes in light and dark; compact density, icons-only buttons; a voice ring around whoever is talking
@@ -66,6 +67,14 @@ Download [**`VOC-Setup.exe`**](https://github.com/XYMYSWL/VOC/releases/latest) a
 - The first time, Windows asks whether to allow changes: click **Yes** (this trusts VOC's signing certificate; you're only asked once).
 - If you see "Windows protected your PC", click **More info → Run anyway**.
 - Prefer not to install? Download `VOC-portable.zip`, unzip it and run it.
+
+#### Phones (beta)
+
+The Android and iPhone apps can join voice channels, chat in channels and DMs, share the screen or camera, and watch someone's share. They have only been tested in emulators so far, so expect rough edges. Music, drawing, remote control and most settings are desktop-only for now.
+
+- **Android**: download `VOC-Android.apk` from [Releases](https://github.com/XYMYSWL/VOC/releases/latest), open it and allow installing apps from that source. Needs Android 8.0 or later on a 64-bit ARM phone.
+- **iPhone**: VOC isn't on the App Store. Download `VOC-iOS-unsigned.ipa` and install it with [AltStore](https://altstore.io) or [Sideloadly](https://sideloadly.io) using your own Apple ID. With a free Apple ID the app has to be re-signed every 7 days. Needs iOS 15 or later.
+- Voice keeps going when the screen is off or another app is in front.
 
 ### 3. Join a channel
 
@@ -114,6 +123,7 @@ Status under a name: **⇄ 23 ms** direct · **⇄ punching 3s** / **no direct l
 ## Requirements
 
 - Client: Windows 10 1903 or later (64-bit); music and sharing computer audio need Windows 11
+- Phones (beta): Android 8.0 or later (64-bit ARM), iOS 15 or later
 - Server: 64-bit Linux (x86_64 / arm64 with systemd), or Windows
 
 ## Learn more

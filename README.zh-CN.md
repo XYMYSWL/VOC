@@ -4,7 +4,7 @@
 
 **自己搭的加密语音开黑软件**，类似 Discord / Oopz 的语音频道，但服务器是你自己的，而且听不到你们说话。
 
-[**⬇ 下载 Windows 版**](https://github.com/XYMYSWL/VOC/releases/latest) · [服务端部署](docs/服务端部署.md) · [技术细节](docs/技术细节.md) · [开发](docs/开发.md)
+[**⬇ 下载 Windows 版**](https://github.com/XYMYSWL/VOC/releases/latest) · [安卓 / iPhone（测试版）](#手机版) · [服务端部署](docs/服务端部署.md) · [技术细节](docs/技术细节.md) · [开发](docs/开发.md)
 
 ## 亮点
 
@@ -23,6 +23,7 @@
 - 📶 **网络差也能用**：低带宽模式（手机热点也能聊）；网络自检告诉你卡在哪、怎么改
 - 🔑 **授权码登录**：只有拿到授权码的人能进，随时可以吊销；邀请码 / 二维码一键填好；同一个授权码在两台设备登录会先问
 - 🛠 **频道管理**：管理员和频道创建者能改名、删除、排序频道（重启不丢）
+- 📱 **安卓 / iPhone（测试版）**：手机上也能语音、频道聊天、私聊、共享屏幕和摄像头、看别人的共享；锁屏后语音不断（[详细](#手机版)）
 - ⬆ **一键安装、一键更新**；服务器也可以每天自动更新，或用 Docker 跑
 - 🌐 **中文 / English / 日本語 界面**：默认跟随 Windows 显示语言，设置 → 外观（或登录页右上角）随时切换
 - 🎨 **界面按自己喜欢来**：VOC 自己画的一套图标，4 种样式（线条、双色、实心、磁贴）× 6 种配色（跟随主题、多彩、霓虹、晚霞、单色、自定义）；4 套配色风格、深浅两色；紧凑模式、底部按钮只显示图标；谁在说话头像外有一圈跟着音量跳动的声纹环
@@ -66,6 +67,14 @@ docker exec voc /voc-server gen-code --note 小明 --codes /data/voc-codes.json
 - 第一次会问「是否允许更改」，点 **是**（用来信任 VOC 的签名证书，只问这一次）。
 - 如果提示「Windows 已保护你的电脑」：点 **更多信息 → 仍要运行**。
 - 不想安装？下载 `VOC-portable.zip`，解压直接运行。
+
+#### 手机版
+
+安卓和 iPhone 版能进语音频道、在频道里聊天和私聊、共享屏幕或摄像头、看别人的共享。目前还是**测试版**，只在模拟器上测过，可能有问题。伴奏、画笔标注、远程控制和大部分设置暂时只有电脑版有。
+
+- **安卓**：在 [Releases](https://github.com/XYMYSWL/VOC/releases/latest) 下载 `VOC-Android.apk`，打开后按提示允许安装这个来源的应用。需要 Android 8.0 以上的 64 位 ARM 手机。
+- **iPhone**：VOC 没有上架 App Store。下载 `VOC-iOS-unsigned.ipa`，用 [AltStore](https://altstore.io) 或 [Sideloadly](https://sideloadly.io) 配合你自己的 Apple ID 安装。用免费 Apple ID 装的，每 7 天要重新签名一次。需要 iOS 15 以上。
+- 锁屏或切到别的 App 时，语音不会断。
 
 ### 3. 进频道
 
@@ -114,6 +123,7 @@ docker exec voc /voc-server gen-code --note 小明 --codes /data/voc-codes.json
 ## 要求
 
 - 客户端：Windows 10 1903 及以上（64 位）；伴奏和共享电脑声音需要 Windows 11
+- 手机（测试版）：Android 8.0 以上（64 位 ARM）、iOS 15 以上
 - 服务端：64 位 Linux（x86_64 / arm64，带 systemd），或 Windows
 
 ## 想知道更多

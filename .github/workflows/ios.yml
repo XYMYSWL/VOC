@@ -1,10 +1,19 @@
 # iOS 手机版（第 100 项）：在 Mac 上编 Rust 层 + Flutter，出不签名的 .ipa（用 AltStore / Sideloadly 自己签名安装），
-# 再在 iOS 模拟器里启动一次截图，确认界面能起来、Rust 层能找到。只在推到 mobile 分支或手动运行时跑。
+# 再在 iOS 模拟器里启动一次截图，确认界面能起来、Rust 层能找到。推到 mobile 分支、main 上改到手机版相关文件、或手动运行时跑。
 name: iOS
 
 on:
   push:
-    branches: [mobile]
+    branches: [main, mobile]
+    paths:
+      - "mobile/**"
+      - "crates/voc-mobile/**"
+      - "crates/voc-core/**"
+      - "crates/voc-proto/**"
+      - "crates/voc-i18n/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - ".github/workflows/ios.yml"
   workflow_dispatch:
 
 jobs:
