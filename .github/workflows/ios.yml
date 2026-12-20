@@ -1,0 +1,64 @@
+# iOS 手机版（第 100 项）：在 Mac 上编 Rust 层 + Flutter，出不签名的 .ipa（用 AltStore / Sideloadly 自己签名安装），
+# 再在 iOS 模拟器里启动一次截图，确认界面能起来、Rust 层能找到。只在推到 mobile 分支或手动运行时跑。
+name: iOS
+
+on:
+  push:
+    branches: [mobile]
+  workflow_dispatch:
+
+jobs:
+  ipa:
+    name: iOS（不签名的 .ipa + 模拟器截图）
+    runs-on: macos-15
+    env:
+      IPHONEOS_DEPLOYMENT_TARGET: "15.0"
+      FLUTTER_VERSION: "3.50.3"
+    steps:
+      - uses: actions/checkout@v4
+      - name: 安装 Rust 的 iOS 目标
+        run: rustup target add aarch64-apple-ios aarch64-apple-ios-sim
+      - uses: Swatinem/rust-cache@v2
+      - name: 编 Rust 层（真机 + 模拟器）
+        run: |
+          cargo build -p voc-mobile --release --locked --target aarch64-apple-ios
+          cargo build -p voc-mobile --release --locked --target aarch64-apple-ios-sim
+          mkdir -p mobile/ios/rust/iphoneos mobile/ios/rust/iphonesimulator
+          cp target/aarch64-apple-ios/release/libvoc_mobile.a mobile/ios/rust/iphoneos/
+          cp target/aarch64-apple-ios-sim/release/libvoc_mobile.a mobile/ios/rust/iphonesimulator/
+      - name: 装 Flutter
+        run: |
+          git clone --depth 1 --branch "$FLUTTER_VERSION" https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+      - name: 编 .ipa（不签名）
+        working-directory: mobile
+        run: |
+          flutter --disable-analytics
+          flutter pub get
+          flutter build ios --release --no-codesign
+          # Rust 的函数要留在 App 里（Dart 靠名字找）
+          nm -gU build/ios/iphoneos/Runner.app/Runner | grep -E ' _voc_(init|cmd|poll|live|free)$'
+          mkdir -p ipa/Payload
+          cp -R build/ios/iphoneos/Runner.app ipa/Payload/
+          (cd ipa && zip -qry ../VOC-unsigned.ipa Payload)
+          ls -l VOC-unsigned.ipa
+      - uses: actions/upload-artifact@v4
+        with:
+          name: VOC-ios-unsigned
+          path: mobile/VOC-unsigned.ipa
+      - name: 模拟器里启动并截图
+        working-directory: mobile
+        run: |
+          flutter build ios --simulator --debug
+          DEV=$(xcrun simctl list devices available -j | python3 -c "import json,sys; d=json.load(sys.stdin)['devices']; print(next(x['udid'] for k,v in sorted(d.items(), reverse=True) if 'iOS' in k for x in v if x['name'].startswith('iPhone')))")
+          xcrun simctl boot "$DEV"
+          xcrun simctl install "$DEV" build/ios/iphonesimulator/Runner.app
+          xcrun simctl launch "$DEV" io.github.xymyswl.voc
+          sleep 25
+          xcrun simctl io "$DEV" screenshot ios-simulator.png
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ios-simulator-screenshot
+          path: mobile/ios-simulator.png
+          if-no-files-found: ignore

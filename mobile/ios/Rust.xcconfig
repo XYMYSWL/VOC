@@ -1,0 +1,6 @@
+// VOC 的 Rust 层（第 100 项）：libvoc_mobile.a 由 GitHub Actions 编好放在 ios/rust/<sdk>/ 下，整个链接进 App，
+// 导出它的 C 函数（Dart 用 DynamicLibrary.process() 查找），不让链接器当成没用的代码删掉。
+VOC_RUST_LIB[sdk=iphoneos*] = $(SRCROOT)/rust/iphoneos/libvoc_mobile.a
+VOC_RUST_LIB[sdk=iphonesimulator*] = $(SRCROOT)/rust/iphonesimulator/libvoc_mobile.a
+OTHER_LDFLAGS = $(inherited) -force_load "$(VOC_RUST_LIB)" -lc++ -framework AudioToolbox -framework CoreAudio -framework AVFoundation -framework Security -framework SystemConfiguration -Wl,-export_dynamic
+STRIP_STYLE = non-global

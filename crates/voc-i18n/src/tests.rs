@@ -53,7 +53,7 @@ fn rust_unescape(s: &str) -> String {
 fn used_keys() -> BTreeSet<String> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
     let mut keys = BTreeSet::new();
-    let mut stack = vec![root.join("voc-client/src"), root.join("voc-proto/src"), root.join("voc-setup/src"), root.join("voc-i18n/src")];
+    let mut stack = vec![root.join("voc-client/src"), root.join("voc-core/src"), root.join("voc-mobile/src"), root.join("voc-proto/src"), root.join("voc-setup/src"), root.join("voc-i18n/src")];
     while let Some(d) = stack.pop() {
         for e in std::fs::read_dir(&d).unwrap().flatten() {
             let p = e.path();

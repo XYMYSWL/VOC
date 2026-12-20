@@ -6225,19 +6225,9 @@ name = "voc-client"
 version = "7.0.0"
 dependencies = [
  "arboard",
- "cc",
- "cpal",
- "deep_filter",
  "eframe",
- "igd-next",
  "image",
  "kurbo",
- "libloading 0.9.1",
- "ndarray",
- "nnnoiseless",
- "openh264",
- "opus",
- "opusic-sys",
  "png 0.18.1",
  "pollster 1.0.3",
  "raw-window-handle",
@@ -6245,11 +6235,37 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
- "socket2",
- "sonora",
  "tiny-skia",
  "tray-icon",
  "ureq",
+ "voc-core",
+ "voc-i18n",
+ "voc-proto",
+ "windows",
+]
+
+[[package]]
+name = "voc-core"
+version = "7.0.0"
+dependencies = [
+ "cc",
+ "cpal",
+ "deep_filter",
+ "igd-next",
+ "image",
+ "libloading 0.9.1",
+ "ndarray",
+ "nnnoiseless",
+ "openh264",
+ "opus",
+ "opusic-sys",
+ "pollster 1.0.3",
+ "rfd",
+ "serde",
+ "serde_json",
+ "sha2",
+ "socket2",
+ "sonora",
  "voc-i18n",
  "voc-proto",
  "windows",
@@ -6264,6 +6280,19 @@ version = "7.0.0"
 [[package]]
 name = "voc-i18n"
 version = "7.0.0"
+
+[[package]]
+name = "voc-mobile"
+version = "7.0.0"
+dependencies = [
+ "jni-sys 0.3.1",
+ "ndk-context",
+ "serde",
+ "serde_json",
+ "voc-core",
+ "voc-i18n",
+ "voc-proto",
+]
 
 [[package]]
 name = "voc-proto"

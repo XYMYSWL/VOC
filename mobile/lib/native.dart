@@ -1,0 +1,197 @@
+// VOC 手机版和 Rust 层（libvoc_mobile）之间的桥（第 100 项）。
+// Rust 在自己的线程里跑登录、语音、加密；这里每 100 ms 取一次状态快照，界面据此重画。
+import 'dart:async';
+import 'dart:convert';
+import 'dart:ffi';
+import 'dart:io';
+
+import 'package:ffi/ffi.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
+
+typedef _InitC = Int32 Function(Pointer<Utf8>, Pointer<Utf8>);
+typedef _InitD = int Function(Pointer<Utf8>, Pointer<Utf8>);
+typedef _CmdC = Pointer<Utf8> Function(Pointer<Utf8>);
+typedef _PollC = Pointer<Utf8> Function(Uint64);
+typedef _PollD = Pointer<Utf8> Function(int);
+typedef _LiveC = Pointer<Utf8> Function();
+typedef _FreeC = Void Function(Pointer<Utf8>);
+typedef _FreeD = void Function(Pointer<Utf8>);
+
+class Member {
+  Member(Map<String, dynamic> j)
+      : id = j['id'] as int,
+        name = j['name'] as String,
+        channel = j['channel'] as int?,
+        muted = j['muted'] as bool,
+        deafened = j['deafened'] as bool,
+        sharing = j['sharing'] as bool,
+        music = j['music'] as String?;
+  final int id;
+  final String name;
+  final int? channel;
+  final bool muted, deafened, sharing;
+  final String? music;
+}
+
+class Channel {
+  Channel(Map<String, dynamic> j)
+      : id = j['id'] as int,
+        name = j['name'] as String,
+        commander = j['commander'] as int?;
+  final int id;
+  final String name;
+  final int? commander;
+}
+
+class ChatLine {
+  ChatLine(Map<String, dynamic> j)
+      : system = j['kind'] == 'system',
+        from = j['from'] as String,
+        fromId = j['from_id'] as int,
+        text = j['text'] as String,
+        ts = j['ts'] as int,
+        mine = j['mine'] as bool,
+        edited = j['edited'] as bool;
+  final bool system, mine, edited;
+  final String from, text;
+  final int fromId, ts;
+}
+
+class DmThread {
+  DmThread(Map<String, dynamic> j)
+      : peer = j['peer'] as int,
+        name = j['name'] as String,
+        unread = j['unread'] as int,
+        lines = (j['lines'] as List).map((e) => ChatLine(e as Map<String, dynamic>)).toList();
+  final int peer, unread;
+  final String name;
+  final List<ChatLine> lines;
+}
+
+class Voc extends ChangeNotifier {
+  static const _ch = MethodChannel('voc/native');
+
+  late final _InitD _init;
+  late final _CmdC _cmd;
+  late final _PollD _poll;
+  late final _LiveC _live;
+  late final _FreeD _free;
+  bool ready = false;
+
+  int _v = 0;
+  Map<String, dynamic> _s = {};
+  Set<int> speaking = {};
+  bool meTalking = false;
+  double levelDb = -90;
+  bool _voiceOn = false;
+
+  String get screen => (_s['screen'] as String?) ?? 'login';
+  String? get error => _s['error'] as String?;
+  List? get alreadyOnline => _s['already_online'] as List?;
+  String get savedServer => (_s['saved_server'] as String?) ?? '';
+  String get savedName => (_s['saved_name'] as String?) ?? '';
+  bool get hasCode => (_s['has_code'] as bool?) ?? false;
+  bool get ptt => (_s['ptt'] as bool?) ?? false;
+  String get serverName => (_s['server_name'] as String?) ?? '';
+  int get me => (_s['me'] as int?) ?? 0;
+  bool get muted => (_s['muted'] as bool?) ?? false;
+  bool get deafened => (_s['deafened'] as bool?) ?? false;
+  String? get audioError => _s['audio_error'] as String?;
+  String get reconnectReason => (_s['reconnect_reason'] as String?) ?? '';
+  List<Channel> get channels => ((_s['channels'] as List?) ?? []).map((e) => Channel(e as Map<String, dynamic>)).toList();
+  List<Member> get users => ((_s['users'] as List?) ?? []).map((e) => Member(e as Map<String, dynamic>)).toList();
+  List<ChatLine> get chat => ((_s['chat'] as List?) ?? []).map((e) => ChatLine(e as Map<String, dynamic>)).toList();
+  List<DmThread> get dms => ((_s['dms'] as List?) ?? []).map((e) => DmThread(e as Map<String, dynamic>)).toList();
+
+  Member? get myself {
+    for (final u in users) {
+      if (u.id == me) return u;
+    }
+    return null;
+  }
+
+  int? get myChannel => myself?.channel;
+
+  /// 启动 Rust 层。lang：zh / en / ja
+  Future<void> start(String lang) async {
+    final dir = await _ch.invokeMethod<String>('init') ?? '';
+    final lib = Platform.isAndroid ? DynamicLibrary.open('libvoc_mobile.so') : DynamicLibrary.process();
+    _init = lib.lookupFunction<_InitC, _InitD>('voc_init');
+    _cmd = lib.lookupFunction<_CmdC, _CmdC>('voc_cmd');
+    _poll = lib.lookupFunction<_PollC, _PollD>('voc_poll');
+    _live = lib.lookupFunction<_LiveC, _LiveC>('voc_live');
+    _free = lib.lookupFunction<_FreeC, _FreeD>('voc_free');
+    final d = dir.toNativeUtf8(), l = lang.toNativeUtf8();
+    _init(d, l);
+    malloc.free(d);
+    malloc.free(l);
+    ready = true;
+    _pollState();
+    Timer.periodic(const Duration(milliseconds: 100), (_) => _pollState());
+    Timer.periodic(const Duration(milliseconds: 150), (_) => _pollLive());
+  }
+
+  String? _take(Pointer<Utf8> p) {
+    if (p == nullptr) return null;
+    final s = p.toDartString();
+    _free(p);
+    return s;
+  }
+
+  void _pollState() {
+    final s = _take(_poll(_v));
+    if (s == null) return;
+    _s = jsonDecode(s) as Map<String, dynamic>;
+    _v = _s['v'] as int;
+    _syncVoiceService();
+    notifyListeners();
+  }
+
+  void _pollLive() {
+    final s = _take(_live());
+    if (s == null) return;
+    final j = jsonDecode(s) as Map<String, dynamic>;
+    final sp = (j['speaking'] as List).map((e) => e as int).toSet();
+    final talking = j['me_talking'] as bool;
+    if (!setEquals(sp, speaking) || talking != meTalking) {
+      speaking = sp;
+      meTalking = talking;
+      levelDb = (j['level_db'] as num).toDouble();
+      notifyListeners();
+    }
+  }
+
+  /// 发操作；返回 null = 成功，否则是错误说明
+  Map<String, dynamic> cmdRaw(Map<String, dynamic> c) {
+    final p = jsonEncode(c).toNativeUtf8();
+    final r = _take(_cmd(p));
+    malloc.free(p);
+    final j = jsonDecode(r ?? '{"error":"?"}') as Map<String, dynamic>;
+    _pollState();
+    return j;
+  }
+
+  String? cmd(String op, [Map<String, dynamic> args = const {}]) => cmdRaw({'op': op, ...args})['error'] as String?;
+
+  /// 进频道前要麦克风权限
+  Future<bool> requestMic() async => await _ch.invokeMethod<bool>('requestMic') ?? false;
+
+  Future<void> setSpeaker(bool on) => _ch.invokeMethod('speaker', {'on': on});
+
+  String voiceTitle = 'VOC', voiceText = '';
+
+  /// 进频道前先打开通话音频（iOS 的音频会话 / Android 的前台服务和通话模式），Rust 开麦克风时已经就绪
+  Future<void> prepareVoice() async {
+    _voiceOn = true;
+    await _ch.invokeMethod('voice', {'on': true, 'title': voiceTitle, 'text': voiceText});
+  }
+
+  /// 在语音频道里：开前台服务（后台不断）
+  void _syncVoiceService() {
+    final on = screen == 'main' && myChannel != null;
+    if (on == _voiceOn) return;
+    _voiceOn = on;
+    _ch.invokeMethod('voice', {'on': on, 'title': voiceTitle, 'text': voiceText});
+  }
+}

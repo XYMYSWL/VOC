@@ -1,41 +1,23 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-mod aec;
 mod app;
-mod applog;
-mod audio;
 mod autostart;
-mod camera;
-mod denoise;
 mod glass;
 mod speedtest;
 mod hotkey;
 mod icons;
 mod images;
-mod loopback;
-mod streams;
-mod e2e;
-mod filexfer;
-mod mf;
-mod net;
-mod netcheck;
 mod notify;
 mod nv12view;
-mod opusx;
 mod overlay;
-mod pathcache;
-mod portmap;
 mod rcinject;
-mod secret;
 mod theme;
-mod traffic;
 mod tray;
 mod update;
-mod vrecv;
-mod wasapi_ll;
 mod wifi;
-mod video;
-mod voice;
+
+// 网络、加密、语音、音频、降噪、文件传输、屏幕共享收发都在 voc-core 里（第 100 项，手机版共用）
+use voc_core::{applog, audio, camera, denoise, e2e, filexfer, loopback, mf, net, netcheck, pathcache, secret, streams, test_env, traffic, video, voice, vrecv};
 
 use eframe::egui;
 use std::sync::Arc;
@@ -112,7 +94,8 @@ pub fn window_icon() -> egui::IconData {
 }
 
 fn main() -> eframe::Result {
-    applog::init();
+    applog::init(if update::is_packaged() { "安装版" } else { "绿色版" });
+    voice::set_ptt_probe(|p| hotkey::Hotkey::unpack(p).held_now());
     applog::install_crash_restart();
     applog::start_watchdog();
     if applog::crash_count() > 0 {
@@ -159,7 +142,3 @@ fn main() -> eframe::Result {
     eframe::run_native("voc", options, Box::new(|cc| Ok(Box::new(app::App::new(cc)))))
 }
 
-/// 测试 / 演示 / 截图模式（VOC_AUTOLOGIN / VOC_DEMO / VOC_SHOT）：不读写真实电脑上的配置和缓存
-pub(crate) fn test_env() -> bool {
-    ["VOC_AUTOLOGIN", "VOC_DEMO", "VOC_SHOT"].iter().any(|k| std::env::var_os(k).is_some())
-}

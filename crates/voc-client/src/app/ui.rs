@@ -3955,7 +3955,12 @@ impl App {
             if v.popped {
                 // 独立窗口（第 53-4 项），自己刷新（第 56-b 项）：新帧到了解码线程直接唤醒这个窗口，不跟着主窗口一起排队画
                 let vid = egui::ViewportId::from_hash_of(("viewer-window", *id));
-                *v.view.repaint_target.lock().unwrap() = Some(vid);
+                let mut rt = v.view.repaint_target.lock().unwrap();
+                if rt.is_none() {
+                    let c = ctx.clone();
+                    *rt = Some(std::sync::Arc::new(move || c.request_repaint_of(vid)));
+                }
+                drop(rt);
                 drop(v);
                 let (va2, voice2, mixer2, id2) = (va.clone(), voice.clone(), mixer.clone(), *id);
                 let title = tr!("{name} 的屏幕 - VOC", "name" => name);

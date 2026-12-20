@@ -1,0 +1,279 @@
+// 登录后的主界面：频道（谁在哪、进出语音）+ 消息（频道聊天、私聊）+ 底部语音条
+import 'package:material_ui/material_ui.dart';
+
+import 'chat.dart';
+import 'main.dart';
+import 'native.dart';
+import 'strings.dart';
+import 'widgets.dart';
+
+class HomePage extends StatefulWidget {
+  const HomePage({super.key});
+
+  @override
+  State<HomePage> createState() => _HomePageState();
+}
+
+class _HomePageState extends State<HomePage> {
+  int _tab = 0;
+  bool _speaker = true;
+
+  void _snack(String text) => ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+
+  Future<void> _join(int channel) async {
+    if (!await voc.requestMic()) {
+      _snack(t('mic_denied'));
+      return;
+    }
+    final ch = voc.channels.where((c) => c.id == channel).firstOrNull;
+    voc.voiceTitle = 'VOC · ${t('in_voice')}';
+    voc.voiceText = '${voc.serverName} · ${ch?.name ?? ''}';
+    await voc.prepareVoice();
+    final e = voc.cmd('join', {'channel': channel});
+    if (e != null) _snack(e);
+  }
+
+  void _openDm(Member u) {
+    if (u.id == voc.me) return;
+    Navigator.of(context).push(MaterialPageRoute(builder: (_) => ChatPage(peer: u.id, title: u.name)));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final unread = voc.dms.fold<int>(0, (a, d) => a + d.unread);
+    return Scaffold(
+      appBar: AppBar(
+        backgroundColor: VocColors.bg,
+        titleSpacing: 16,
+        title: Row(children: [
+          const VocLogo(size: 28),
+          const SizedBox(width: 10),
+          Expanded(child: Text(voc.serverName.isEmpty ? 'VOC' : voc.serverName, overflow: TextOverflow.ellipsis)),
+        ]),
+        actions: [IconButton(icon: const Icon(Icons.settings_rounded), tooltip: t('settings'), onPressed: _settings)],
+      ),
+      body: IndexedStack(index: _tab, children: [_channels(), const MessagesTab()]),
+      bottomNavigationBar: Column(mainAxisSize: MainAxisSize.min, children: [
+        if (voc.myChannel != null) const VoiceBar(),
+        NavigationBar(
+          backgroundColor: VocColors.panel,
+          selectedIndex: _tab,
+          onDestinationSelected: (i) => setState(() => _tab = i),
+          destinations: [
+            NavigationDestination(icon: const Icon(Icons.graphic_eq_rounded), label: t('channels')),
+            NavigationDestination(icon: Badge(isLabelVisible: unread > 0, label: Text('$unread'), child: const Icon(Icons.chat_bubble_outline_rounded)), label: t('messages')),
+          ],
+        ),
+      ]),
+    );
+  }
+
+  Widget _channels() {
+    final chans = voc.channels;
+    final users = voc.users;
+    if (chans.isEmpty) return Center(child: Text(t('empty_server'), style: const TextStyle(color: VocColors.dim)));
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(12, 8, 12, 16),
+      children: [
+        if (voc.myChannel == null)
+          Padding(padding: const EdgeInsets.fromLTRB(6, 4, 6, 10), child: Text(t('tap_to_join'), style: const TextStyle(color: VocColors.dim))),
+        if (voc.audioError != null)
+          Padding(padding: const EdgeInsets.fromLTRB(6, 0, 6, 10), child: Text(voc.audioError!, style: const TextStyle(color: VocColors.danger))),
+        for (final c in chans) _channelCard(c, users.where((u) => u.channel == c.id).toList()),
+      ],
+    );
+  }
+
+  Widget _channelCard(Channel c, List<Member> inside) {
+    final mine = voc.myChannel == c.id;
+    return Card(
+      color: mine ? VocColors.card : VocColors.panel,
+      margin: const EdgeInsets.only(bottom: 10),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16), side: BorderSide(color: mine ? VocColors.accent.withValues(alpha: 0.6) : VocColors.line)),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: mine ? null : () => _join(c.id),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(14, 12, 10, 12),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Row(children: [
+              Icon(Icons.volume_up_rounded, size: 18, color: mine ? VocColors.teal : VocColors.dim),
+              const SizedBox(width: 8),
+              Expanded(child: Text(c.name, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600))),
+              if (inside.isNotEmpty) Text(t('members', {'n': inside.length}), style: const TextStyle(color: VocColors.dim, fontSize: 12)),
+              const SizedBox(width: 6),
+              if (!mine) TextButton(onPressed: () => _join(c.id), child: Text(t('join'))),
+            ]),
+            if (inside.isNotEmpty) const SizedBox(height: 6),
+            for (final u in inside) _memberRow(u, c),
+          ]),
+        ),
+      ),
+    );
+  }
+
+  Widget _memberRow(Member u, Channel c) {
+    final isMe = u.id == voc.me;
+    final speaking = isMe ? voc.meTalking : voc.speaking.contains(u.id);
+    final sub = u.sharing ? t('sharing') : (u.music != null ? t('music', {'x': u.music!}) : null);
+    return InkWell(
+      borderRadius: BorderRadius.circular(10),
+      onTap: isMe ? null : () => _openDm(u),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 4),
+        child: Row(children: [
+          Avatar(name: u.name, id: u.id, size: 30, speaking: speaking && !u.muted),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text.rich(TextSpan(children: [
+                TextSpan(text: u.name),
+                if (isMe) TextSpan(text: ' ${t('me')}', style: const TextStyle(color: VocColors.dim)),
+                if (c.commander == u.id) const WidgetSpan(child: Padding(padding: EdgeInsets.only(left: 6), child: Icon(Icons.campaign_rounded, size: 16, color: VocColors.violet))),
+              ])),
+              if (sub != null) Text(sub, style: const TextStyle(color: VocColors.dim, fontSize: 12)),
+            ]),
+          ),
+          if (u.muted) const Padding(padding: EdgeInsets.only(left: 4), child: Icon(Icons.mic_off_rounded, size: 18, color: VocColors.danger)),
+          if (u.deafened) const Padding(padding: EdgeInsets.only(left: 4), child: Icon(Icons.headset_off_rounded, size: 18, color: VocColors.danger)),
+        ]),
+      ),
+    );
+  }
+
+  void _settings() {
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: VocColors.panel,
+      showDragHandle: true,
+      builder: (c) => StatefulBuilder(builder: (c, set) {
+        return SafeArea(
+          child: ListView(shrinkWrap: true, children: [
+            SwitchListTile(
+              title: Text(t('push_to_talk')),
+              subtitle: Text(t('push_to_talk_desc')),
+              value: voc.ptt,
+              onChanged: (v) {
+                voc.cmd('ptt_mode', {'on': v});
+                set(() {});
+              },
+            ),
+            SwitchListTile(
+              title: Text(t('speaker')),
+              subtitle: Text(t('speaker_desc')),
+              value: _speaker,
+              onChanged: (v) {
+                voc.setSpeaker(v);
+                set(() => _speaker = v);
+                setState(() {});
+              },
+            ),
+            ListTile(
+              title: Text(t('language')),
+              trailing: SegmentedButton<Lang>(
+                showSelectedIcon: false,
+                segments: const [ButtonSegment(value: Lang.zh, label: Text('中文')), ButtonSegment(value: Lang.en, label: Text('EN')), ButtonSegment(value: Lang.ja, label: Text('日本語'))],
+                selected: {lang},
+                onSelectionChanged: (s) {
+                  lang = s.first;
+                  voc.cmd('lang', {'code': langCode(lang)});
+                  set(() {});
+                  setState(() {});
+                },
+              ),
+            ),
+            ListTile(leading: const Icon(Icons.logout_rounded), title: Text(t('sign_out')), onTap: () {
+              Navigator.pop(c);
+              voc.cmd('logout');
+            }),
+            ListTile(leading: const Icon(Icons.key_off_rounded), title: Text(t('forget_code')), onTap: () {
+              voc.cmd('forget_code');
+              Navigator.pop(c);
+            }),
+            Padding(padding: const EdgeInsets.fromLTRB(16, 8, 16, 16), child: Text(t('about'), style: const TextStyle(color: VocColors.dim, fontSize: 12))),
+          ]),
+        );
+      }),
+    );
+  }
+}
+
+/// 底部语音条：在哪个频道、闭麦、静音、按住说话、离开
+class VoiceBar extends StatelessWidget {
+  const VoiceBar({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final ch = voc.channels.where((c) => c.id == voc.myChannel).firstOrNull;
+    return Container(
+      color: VocColors.card,
+      padding: const EdgeInsets.fromLTRB(14, 8, 10, 8),
+      child: Row(children: [
+        Icon(Icons.graphic_eq_rounded, color: voc.meTalking ? VocColors.teal : VocColors.dim),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+            Text(t('in_voice'), style: const TextStyle(color: VocColors.teal, fontSize: 12)),
+            Text(ch?.name ?? '', overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600)),
+          ]),
+        ),
+        if (voc.ptt)
+          Listener(
+            onPointerDown: (_) => voc.cmd('ptt', {'down': true}),
+            onPointerUp: (_) => voc.cmd('ptt', {'down': false}),
+            onPointerCancel: (_) => voc.cmd('ptt', {'down': false}),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+              decoration: BoxDecoration(color: voc.meTalking ? VocColors.teal : VocColors.accent, borderRadius: BorderRadius.circular(22)),
+              child: Text(t('hold_to_talk'), style: const TextStyle(fontWeight: FontWeight.w600, color: Colors.white)),
+            ),
+          ),
+        IconButton(
+          tooltip: voc.muted ? t('unmute') : t('mute'),
+          icon: Icon(voc.muted ? Icons.mic_off_rounded : Icons.mic_rounded, color: voc.muted ? VocColors.danger : null),
+          onPressed: () => voc.cmd('mute', {'on': !voc.muted}),
+        ),
+        IconButton(
+          tooltip: voc.deafened ? t('undeafen') : t('deafen'),
+          icon: Icon(voc.deafened ? Icons.headset_off_rounded : Icons.headset_rounded, color: voc.deafened ? VocColors.danger : null),
+          onPressed: () => voc.cmd('deafen', {'on': !voc.deafened}),
+        ),
+        IconButton.filled(
+          style: IconButton.styleFrom(backgroundColor: VocColors.danger),
+          tooltip: t('leave'),
+          icon: const Icon(Icons.call_end_rounded, color: Colors.white),
+          onPressed: () => voc.cmd('leave'),
+        ),
+      ]),
+    );
+  }
+}
+
+class MessagesTab extends StatelessWidget {
+  const MessagesTab({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final dms = voc.dms;
+    final ch = voc.channels.where((c) => c.id == voc.myChannel).firstOrNull;
+    return ListView(padding: const EdgeInsets.symmetric(vertical: 8), children: [
+      ListTile(
+        leading: const CircleAvatar(backgroundColor: VocColors.card, child: Icon(Icons.tag_rounded, color: VocColors.accent)),
+        title: Text(t('channel_chat')),
+        subtitle: Text(ch?.name ?? t('chat_need_channel'), style: const TextStyle(color: VocColors.dim)),
+        onTap: ch == null ? null : () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => ChatPage(peer: null, title: ch.name))),
+      ),
+      const Divider(color: VocColors.line),
+      Padding(padding: const EdgeInsets.fromLTRB(16, 8, 16, 4), child: Text(t('dms'), style: const TextStyle(color: VocColors.dim))),
+      if (dms.isEmpty) Padding(padding: const EdgeInsets.all(16), child: Text(t('no_dms'), style: const TextStyle(color: VocColors.dim))),
+      for (final d in dms)
+        ListTile(
+          leading: Avatar(name: d.name, id: d.peer),
+          title: Text(d.name),
+          subtitle: Text(d.lines.isEmpty ? '' : d.lines.last.text, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: VocColors.dim)),
+          trailing: d.unread > 0 ? Badge(label: Text('${d.unread}')) : null,
+          onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => ChatPage(peer: d.peer, title: d.name))),
+        ),
+    ]);
+  }
+}

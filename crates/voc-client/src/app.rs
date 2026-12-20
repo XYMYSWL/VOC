@@ -796,6 +796,12 @@ pub struct Dropped {
 
 /// 关闭 VOC 时清空聊天：先把内容覆盖成 0 再释放（阅后即焚）
 /// 把字符串内容覆盖成 0 再清空（全 0 字节仍是合法 UTF-8）
+/// voc-core 要叫醒界面时调这个（第 100 项）
+pub fn wake_of(ctx: &egui::Context) -> voc_core::Wake {
+    let c = ctx.clone();
+    std::sync::Arc::new(move || c.request_repaint())
+}
+
 fn wipe_string(s: &mut String) {
     unsafe { s.as_bytes_mut().fill(0) };
     s.clear();
@@ -1279,7 +1285,7 @@ impl App {
             video::BUFFER_MAX_MS.store(ms, Ordering::Relaxed);
         }
         audio::LOW_LATENCY_DEVICE.store(cfg.low_latency_device, Ordering::Relaxed);
-        voice.video.set_ctx(cc.egui_ctx.clone()); // 收到新视频帧时唤醒界面
+        voice.video.set_wake(wake_of(&cc.egui_ctx)); // 收到新视频帧时唤醒界面
         let (frames_tx, frames_rx) = mpsc::sync_channel(100);
         let denoise: DenoiseSlot = Arc::new(Mutex::new(None));
         voice::spawn_encoder(frames_rx, settings.clone(), voice.clone(), mixer.clone(), denoise.clone());
@@ -1331,7 +1337,7 @@ impl App {
             quitting: false,
             hidden: false,
             autostart: crate::autostart::AutoStart::Off,
-            devices: audio::watch_devices(cc.egui_ctx.clone()),
+            devices: audio::watch_devices(wake_of(&cc.egui_ctx)),
             last_device_check: std::time::Instant::now(),
             big_audio_buffer: false,
             hotkeys,
@@ -1409,7 +1415,7 @@ impl App {
             rc: Default::default(),
             invite_filled: false,
         };
-        app.files.set_ctx(&cc.egui_ctx);
+        app.files.set_wake(wake_of(&cc.egui_ctx));
         if !app.cfg.file_dir.is_empty() {
             app.files.save_dir = Some(std::path::PathBuf::from(&app.cfg.file_dir));
         }

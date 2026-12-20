@@ -1172,3 +1172,9 @@ UDP 不通	UDP blocked	UDP 不通
 霓虹	Neon	ネオン
 音频设置 / 麦克风测试	Audio settings / mic test	オーディオ設定 / マイクテスト
 预览	Preview	プレビュー
+先进一个频道才能在频道里发消息	Join a channel before chatting in it	チャンネルに参加してからチャットしてください
+和对方的加密通道还没建立好，请稍等再发	The encrypted link with this person isn’t ready yet. Try again in a moment	この相手との暗号化接続がまだ準備できていません。少し待ってから送ってください
+端到端加密还没准备好，请稍等	End-to-end encryption isn’t ready yet. Please wait	エンドツーエンド暗号化の準備中です。少しお待ちください
+请填写服务器地址、昵称和授权码	Enter the server address, nickname and access code	サーバーアドレス、ニックネーム、アクセスコードを入力してください
+还没连上服务器	Not connected to the server yet	まだサーバーに接続していません
+这不是 VOC 的邀请码	This isn’t a VOC invite	VOC の招待コードではありません

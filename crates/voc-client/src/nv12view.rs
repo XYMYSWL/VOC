@@ -5,11 +5,10 @@
 use eframe::egui;
 use eframe::egui_wgpu::{self, wgpu, CallbackResources, CallbackTrait, ScreenDescriptor};
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 
-/// 界面能在显卡上画 NV12（解码线程据此决定交 NV12 还是 RGBA）
-pub static GPU_NV12: AtomicBool = AtomicBool::new(false);
+pub use crate::video::GPU_NV12;
 /// 关掉的观看窗口：下一帧释放它的贴图
 static FORGET: Mutex<Vec<u32>> = Mutex::new(Vec::new());
 

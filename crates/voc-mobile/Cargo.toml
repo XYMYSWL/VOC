@@ -1,0 +1,24 @@
+[package]
+name = "voc-mobile"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "VOC 手机版（Android / iOS）给 Flutter 界面用的 Rust 层：登录、频道、语音、聊天（第 100 项）"
+
+[lib]
+# Android 用 .so（cdylib），iOS 静态链接进 App（staticlib），测试用 rlib
+crate-type = ["cdylib", "staticlib", "rlib"]
+
+[dependencies]
+# 不带 DeepFilterNet3（模型太大，手机上用 RNNoise）
+voc-core = { path = "../voc-core", default-features = false }
+voc-proto = { path = "../voc-proto" }
+voc-i18n = { path = "../voc-i18n" }
+serde.workspace = true
+serde_json.workspace = true
+
+[target.'cfg(target_os = "android")'.dependencies]
+# cpal 在 Android 上要用 JavaVM 和应用的 Context（列声卡设备）：启动时由 Kotlin 传进来
+jni-sys = "0.3"
+ndk-context = "0.1"

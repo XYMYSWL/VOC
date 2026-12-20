@@ -1,0 +1,46 @@
+[package]
+name = "voc-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "VOC 电脑版和手机版共用的核心：网络、端到端加密、语音、音频、降噪、文件传输、屏幕共享收发（第 100 项）"
+
+[features]
+default = ["dfn"]
+# DeepFilterNet3 降噪（电脑版用；手机版不带，省 20 多 MB）
+dfn = ["dep:deep_filter", "dep:ndarray"]
+
+[dependencies]
+voc-i18n = { path = "../voc-i18n" }
+voc-proto = { path = "../voc-proto" }
+serde.workspace = true
+serde_json.workspace = true
+# DeepFilterNet3 降噪（第 67 / 68 项）：libDF v0.5.6 放在 crates/deep_filter
+deep_filter = { path = "../deep_filter", default-features = false, features = ["tract", "default-model"], optional = true }
+ndarray = { version = "0.15", optional = true }
+cpal = "0.18"
+nnnoiseless = { version = "0.5.2", default-features = false }
+libloading = "0.9.1"
+opus = "0.4"
+# 打开 Opus 1.5 的 DRED（深度冗余，语音抗丢包），opus 这个封装库会一起用上
+opusic-sys = { version = "0.7", features = ["dred"] }
+socket2 = { version = "0.6", features = ["all"] }
+openh264 = "0.9"
+igd-next = "0.18"
+sha2 = "0.11"
+sonora = "0.3"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp"] }
+
+# 只有 Windows 版用的：声卡低延迟、按程序录音、截屏、显卡编解码、摄像头、文件对话框
+[target.'cfg(windows)'.dependencies]
+windows-capture = "2"
+rfd = "0.15"
+windows = { version = "0.62", features = ["Win32_Security_Cryptography", "Win32_Media_MediaFoundation", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Ole", "Win32_System_Variant", "Win32_Foundation", "Win32_Graphics_Dxgi", "Win32_Graphics_Dxgi_Common", "Win32_Graphics_Direct3D11", "Win32_Graphics_Direct3D", "Win32_Storage_Packaging_Appx", "Win32_System_Registry", "Win32_System_Threading", "Win32_System_Time", "Win32_Devices_FunctionDiscovery", "Win32_UI_Shell_PropertiesSystem", "Win32_Media_KernelStreaming", "Win32_Media_Multimedia", "Win32_UI_Input_KeyboardAndMouse", "Win32_NetworkManagement_IpHelper", "Win32_NetworkManagement_Ndis", "Win32_Networking_WinSock", "Win32_Media_Audio", "Win32_Graphics_Gdi", "Win32_UI_WindowsAndMessaging", "Win32_UI_Shell", "Win32_System_LibraryLoader"] }
+windows-core = "0.62"
+
+[dev-dependencies]
+pollster = "1"
+
+[build-dependencies]
+cc = "1"

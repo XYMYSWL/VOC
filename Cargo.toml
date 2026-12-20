@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/voc-i18n", "crates/voc-proto", "crates/voc-server", "crates/voc-client", "crates/voc-setup", "crates/voc-denoise-example"]
+members = ["crates/voc-i18n", "crates/voc-proto", "crates/voc-server", "crates/voc-core", "crates/voc-client", "crates/voc-mobile", "crates/voc-setup", "crates/voc-denoise-example"]
 # 第三方库（DeepFilterNet 的 libDF）：作为 voc-client 的路径依赖，不当成工作区成员（不跑它的测试 / clippy）
 exclude = ["crates/deep_filter"]
 
