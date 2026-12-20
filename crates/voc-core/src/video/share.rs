@@ -52,6 +52,13 @@ pub struct ShareConfig {
     #[serde(skip)]
     pub camera: Option<crate::camera::CamDevice>,
     pub camera_id: String,
+    /// 画中画（第 104 项）：共享屏幕 / 窗口时把这个摄像头叠在画面角上（空 = 不叠）。
+    /// 还是一路视频：不用升级服务器，旧版本也看得到
+    pub pip_camera_id: String,
+    /// 叠在哪个角：0 左上、1 右上、2 左下、3 右下
+    pub pip_corner: u8,
+    /// 小窗宽度占画面宽度的百分比
+    pub pip_size: u8,
 }
 
 /// 共享说明里的「仅 AV1」标记：观看者靠它知道共享者强制了 AV1（不用改协议，旧服务器照样转发）
@@ -122,6 +129,9 @@ impl Default for ShareConfig {
             allow_rc: false,
             camera: None,
             camera_id: String::new(),
+            pip_camera_id: String::new(),
+            pip_corner: 3,
+            pip_size: 25,
         }
     }
 }
@@ -727,6 +737,99 @@ struct CapFlags {
     interval: Duration,
     /// 缩略图（第 98-59 项）：要的话每 3 秒从采集到的画面里拷一张（缩小、压 JPEG 在另一个线程做）
     thumb: Option<Arc<Mutex<Option<Vec<u8>>>>>,
+    /// 画中画（第 104 项）：摄像头最新一帧，每帧叠到角上
+    pip: Option<Arc<Pip>>,
+}
+
+/// 画中画（第 104 项）：摄像头线程放进最新一帧；采集线程按画面大小缩好、加一圈边框，叠到角上（缩好的按帧号缓存）
+pub(crate) struct Pip {
+    corner: u8,
+    size: u8,
+    cam: Mutex<Option<(usize, usize, Vec<u8>, u64)>>,
+    cache: Mutex<Option<(u64, u32, u32, Arc<Overlay>)>>,
+}
+
+/// 叠到画面上的一块：位置、大小、BGRA（紧凑排列）
+pub(crate) struct Overlay {
+    pub x: u32,
+    pub y: u32,
+    pub w: u32,
+    pub h: u32,
+    pub bgra: Vec<u8>,
+}
+
+impl Pip {
+    fn new(corner: u8, size: u8) -> Self {
+        Self { corner, size: size.clamp(10, 50), cam: Mutex::new(None), cache: Mutex::new(None) }
+    }
+
+    fn push(&self, w: usize, h: usize, bgra: &[u8]) {
+        let mut c = self.cam.lock().unwrap();
+        let seq = c.as_ref().map(|x| x.3 + 1).unwrap_or(1);
+        *c = Some((w, h, bgra.to_vec(), seq));
+    }
+
+    /// 给 fw × fh 的画面用的那一块（摄像头还没出画面时 None）
+    fn overlay_for(&self, fw: u32, fh: u32) -> Option<Arc<Overlay>> {
+        let cam = self.cam.lock().unwrap();
+        let (cw, ch, data, seq) = cam.as_ref()?;
+        if let Some((s, w, h, o)) = self.cache.lock().unwrap().as_ref() {
+            if s == seq && *w == fw && *h == fh {
+                return Some(o.clone());
+            }
+        }
+        let o = Arc::new(pip_overlay(fw, fh, *cw, *ch, data, self.corner, self.size)?);
+        *self.cache.lock().unwrap() = Some((*seq, fw, fh, o.clone()));
+        Some(o)
+    }
+}
+
+/// 算位置、缩放（双线性）、加 2 像素浅色边框
+fn pip_overlay(fw: u32, fh: u32, cw: usize, ch: usize, cam: &[u8], corner: u8, size: u8) -> Option<Overlay> {
+    if cw < 2 || ch < 2 || cam.len() < cw * ch * 4 || fw < 160 || fh < 120 {
+        return None;
+    }
+    let w = ((fw * size as u32 / 100).max(64) & !1).min(fw - 8);
+    let h = (((w as u64 * ch as u64 / cw as u64) as u32).max(36) & !1).min(fh - 8);
+    let m = (fw / 60).max(4);
+    let x = if corner % 2 == 0 { m } else { fw - w - m };
+    let y = if corner < 2 { m } else { fh - h - m };
+    let mut out = vec![0u8; (w * h * 4) as usize];
+    let (sx, sy) = ((cw - 1) as f32 / (w - 1).max(1) as f32, (ch - 1) as f32 / (h - 1).max(1) as f32);
+    for oy in 0..h as usize {
+        let fy = oy as f32 * sy;
+        let (y0, ty) = (fy as usize, fy.fract());
+        let y1 = (y0 + 1).min(ch - 1);
+        for ox in 0..w as usize {
+            let fx = ox as f32 * sx;
+            let (x0, tx) = (fx as usize, fx.fract());
+            let x1 = (x0 + 1).min(cw - 1);
+            let px = |xx: usize, yy: usize, c: usize| cam[(yy * cw + xx) * 4 + c] as f32;
+            let o = (oy * w as usize + ox) * 4;
+            for c in 0..3 {
+                let top = px(x0, y0, c) * (1.0 - tx) + px(x1, y0, c) * tx;
+                let bot = px(x0, y1, c) * (1.0 - tx) + px(x1, y1, c) * tx;
+                out[o + c] = (top * (1.0 - ty) + bot * ty) as u8;
+            }
+            out[o + 3] = 255;
+            if ox < 2 || oy < 2 || ox >= w as usize - 2 || oy >= h as usize - 2 {
+                out[o..o + 3].copy_from_slice(&[0xE8, 0xE8, 0xE8]);
+            }
+        }
+    }
+    Some(Overlay { x, y, w, h, bgra: out })
+}
+
+/// 叠到拷回内存的一帧上（BGRA 紧凑排列）
+fn pip_blit(dst: &mut [u8], dw: usize, dh: usize, o: &Overlay) {
+    if (o.x + o.w) as usize > dw || (o.y + o.h) as usize > dh || dst.len() < dw * dh * 4 {
+        return;
+    }
+    let row = o.w as usize * 4;
+    for r in 0..o.h as usize {
+        let d = ((o.y as usize + r) * dw + o.x as usize) * 4;
+        dst[d..d + row].copy_from_slice(&o.bgra[r * row..(r + 1) * row]);
+    }
 }
 
 struct CapHandler {
@@ -832,8 +935,8 @@ impl windows_capture::capture::GraphicsCaptureApiHandler for CapHandler {
             return Ok(());
         }
         self.sec.1 += 1;
-        // 画面不动时少发：系统报告这一帧没有变化区域就跳过
-        if self.flags.skip_static {
+        // 画面不动时少发：系统报告这一帧没有变化区域就跳过（画中画时不跳：屏幕不动、摄像头在动）
+        if self.flags.skip_static && self.flags.pip.is_none() {
             let total = (frame.width() as i64 * frame.height() as i64).max(1);
             let dirty = frame.dirty_regions().ok().map(|r| {
                 let area: i64 = r.iter().map(|x| x.width as i64 * x.height as i64).sum();
@@ -867,9 +970,12 @@ impl windows_capture::capture::GraphicsCaptureApiHandler for CapHandler {
                 }
             }
         }
+        // 画中画（第 104 项）：按这一帧的大小缩好的摄像头画面
+        let ov = self.flags.pip.as_ref().and_then(|p| p.overlay_for(frame.width(), frame.height()));
         // 显卡直通：只在显卡内部拷一份，画面不回内存
         if self.flags.gpu.load(Ordering::Relaxed) {
-            match self.side.copy(frame.device(), frame.device_context(), frame.as_raw_texture()) {
+            let o = ov.as_deref().map(|o| (o.x, o.y, o.w, o.h, o.bgra.as_slice()));
+            match self.side.copy(frame.device(), frame.device_context(), frame.as_raw_texture(), o) {
                 Ok(Some(g)) => {
                     return match self.flags.tx.try_send(CapFrame::Gpu(g)) {
                         Ok(()) | Err(TrySendError::Full(_)) => Ok(()),
@@ -885,7 +991,10 @@ impl windows_capture::capture::GraphicsCaptureApiHandler for CapHandler {
         }
         let fb = frame.buffer()?;
         let (w, h) = (fb.width() as usize, fb.height() as usize);
-        let data = fb.as_nopadding_buffer(&mut self.scratch).to_vec();
+        let mut data = fb.as_nopadding_buffer(&mut self.scratch).to_vec();
+        if let Some(o) = &ov {
+            pip_blit(&mut data, w, h, o);
+        }
         // 编码跟不上就丢帧，只保留最新的（低延迟）
         match self.flags.tx.try_send(CapFrame::Cpu(RawFrame { w, h, data })) {
             Ok(()) | Err(TrySendError::Full(_)) => Ok(()),
@@ -932,6 +1041,7 @@ impl CaptureCfg {
             stop: f.stop.clone(),
             interval: f.interval,
             thumb: f.thumb.clone(),
+            pip: f.pip.clone(),
         };
         // 系统不支持的设置不设（第 79 项：硬设的话老系统上整个截屏开不起来，报「not supported by the Graphics Capture API」）
         let (cursor_ok, border_ok, min_iv_ok) = capture_support();
@@ -1203,6 +1313,17 @@ impl Sharer {
         let key_requests = Arc::new(AtomicU32::new(0));
         let thumb = Arc::new(Mutex::new(None));
         let interval = Duration::from_secs_f64(1.0 / cfg.fps as f64);
+        // 画中画（第 104 项）：摄像头在自己的线程里跑，最新一帧给采集线程叠上去；摄像头打不开只记下原因，屏幕照常共享
+        let pip = (!cfg.pip_camera_id.is_empty()).then(|| Arc::new(Pip::new(cfg.pip_corner, cfg.pip_size)));
+        if let Some(p) = &pip {
+            let (p, stop, stats, id) = (p.clone(), stop.clone(), stats.clone(), cfg.pip_camera_id.clone());
+            let _ = std::thread::Builder::new().name("pip-camera".into()).spawn(move || {
+                if let Err(e) = crate::camera::run(&id, 360, 30, stop, |w, h, bgra| p.push(w, h, bgra)) {
+                    crate::applog::log(format!("画中画：摄像头打不开：{e}"));
+                    *stats.error.lock().unwrap() = Some(tr!("画中画的摄像头打不开：{e}", "e" => e));
+                }
+            });
+        }
         let area = match &cfg.window {
             Some(w) => CursorArea::Window(w.hwnd),
             None => CursorArea::Monitor(monitor.device_name().unwrap_or_default()),
@@ -1220,6 +1341,7 @@ impl Sharer {
                 stop: stop.clone(),
                 interval,
                 thumb: cfg.thumbs.then(|| thumb.clone()),
+                pip: pip.clone(),
             },
         };
         // 一开始把鼠标画进画面；观看者全都会自己画鼠标时换成不带鼠标的截屏、单独发鼠标位置
@@ -1855,6 +1977,28 @@ pub fn with_dims(ef: &EncodedFrame) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 第 104 项画中画：右下角、占宽 25%、按摄像头比例、2 像素边框；叠到拷回内存的画面上位置对
+    #[test]
+    fn pip_overlay_size_position_and_blit() {
+        let (cw, ch) = (640usize, 360usize);
+        let cam: Vec<u8> = (0..cw * ch).flat_map(|_| [10u8, 120, 200, 255]).collect();
+        let o = pip_overlay(1920, 1080, cw, ch, &cam, 3, 25).unwrap();
+        assert_eq!((o.w, o.h), (480, 270));
+        let m = 1920 / 60;
+        assert_eq!((o.x, o.y), (1920 - 480 - m, 1080 - 270 - m));
+        let px = |x: u32, y: u32| &o.bgra[((y * o.w + x) * 4) as usize..((y * o.w + x) * 4 + 4) as usize];
+        assert_eq!(px(0, 0), &[0xE8, 0xE8, 0xE8, 255], "border");
+        assert_eq!(px(100, 100), &[10, 120, 200, 255], "camera colour inside");
+        let o2 = pip_overlay(1920, 1080, cw, ch, &cam, 0, 25).unwrap();
+        assert_eq!((o2.x, o2.y), (m, m), "top-left corner");
+        let mut frame = vec![0u8; 1920 * 1080 * 4];
+        pip_blit(&mut frame, 1920, 1080, &o);
+        let at = |x: usize, y: usize| &frame[(y * 1920 + x) * 4..(y * 1920 + x) * 4 + 4];
+        assert_eq!(at(o.x as usize + 100, o.y as usize + 100), &[10, 120, 200, 255]);
+        assert_eq!(at(10, 10), &[0, 0, 0, 0], "rest of the screen untouched");
+        assert!(pip_overlay(100, 80, cw, ch, &cam, 3, 25).is_none(), "frame too small");
+    }
 
     fn test_frame(w: usize, h: usize, t: usize) -> Vec<u8> {
         let mut v = vec![0u8; w * h * 4];

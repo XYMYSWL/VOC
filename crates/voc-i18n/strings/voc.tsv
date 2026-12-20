@@ -1202,3 +1202,14 @@ UDP 不通	UDP blocked	UDP 不通
 立体声时也降噪	Noise suppression in stereo too	ステレオでもノイズ抑制
 左右声道各用一个 RNNoise 降噪（不管上面选的是哪种降噪）。唱歌、弹琴时可能把乐器也压掉一些。	Uses one RNNoise per channel (whatever noise suppression is selected above). It may also turn down instruments when singing or playing.	左右それぞれ RNNoise でノイズを抑えます（上で選んだ方式に関係なく）。歌や演奏では楽器の音も少し抑えられることがあります。
 麦克风是立体声（外置声卡、双麦克风）时，左右分开按 128 kbps 立体声发，适合唱歌、弹琴、直播。\n默认不做降噪和回声消除（这两样容易把乐器和立体声当噪音处理），需要时可以在下面分别打开。\n麦克风只有一个声道时照常按单声道发；旧版本的人听到的是混成一路的声音。	When the microphone is stereo (external audio interface, dual mics), left and right are sent separately as 128 kbps stereo, good for singing, instruments and streaming.\nNoise suppression and echo cancellation are off by default (they tend to treat instruments and stereo as noise); you can turn each on below.\nA one-channel microphone is sent as mono as usual; people on older versions hear a mono mix.	マイクがステレオ（外付けオーディオインターフェース、デュアルマイク）のとき、左右を分けて 128 kbps ステレオで送ります。歌、楽器、配信向けです。\nノイズ抑制とエコー除去は既定でオフです（楽器やステレオをノイズとして扱いがちなため）。必要なら下でそれぞれオンにできます。\n1 チャンネルのマイクは通常どおりモノラルで送ります。旧バージョンの人にはモノラルにまとめた音が聞こえます。
+不叠加摄像头	No camera overlay	カメラを重ねない
+中	Medium	中
+右上	Top right	右上
+右下	Bottom right	右下
+大	Large	大
+小	Small	小
+左上	Top left	左上
+左下	Bottom left	左下
+把摄像头画面叠在共享画面的一角，大家看到的是同一个画面（不用升级服务器，旧版本也看得到）。	Overlays your camera in a corner of the shared screen; everyone sees one combined picture (no server upgrade needed, older versions can watch too).	共有画面の隅にカメラ映像を重ねます。全員が同じ 1 つの映像を見ます（サーバーの更新は不要、旧バージョンでも見られます）。
+画中画	Picture in picture	ピクチャーインピクチャー
+画中画的摄像头打不开：{e}	Couldn't open the picture-in-picture camera: {e}	ピクチャーインピクチャーのカメラを開けません：{e}

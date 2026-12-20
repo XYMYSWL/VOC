@@ -3782,6 +3782,11 @@ impl App {
         if std::env::var_os("VOC_DEMO_VERIFY").is_some() {
             self.verify_id = Some(5);
         }
+        // 第 104 项截图：VOC_DEMO_PIP=1 共享窗口里选好画中画的摄像头
+        if std::env::var_os("VOC_DEMO_PIP").is_some() {
+            self.cameras = vec![crate::camera::CamDevice { name: "USB Camera".into(), id: "demo-cam".into() }];
+            self.cfg.share.pip_camera_id = "demo-cam".into();
+        }
         // VOC_GLASS=1：弹框后面的毛玻璃（截图用）
         self.cfg.glass = std::env::var_os("VOC_GLASS").is_some();
         // VOC_DEMO_KEYS=1：按键页演示冲突提示；=2 再打开录键框（第 58 项）

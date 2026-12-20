@@ -3789,6 +3789,46 @@ impl App {
                             }
                         });
                     }
+                    // 画中画（第 104 项）：共享屏幕 / 窗口时把摄像头叠在画面角上，还是一路视频
+                    if !self.share_pick_camera {
+                        ui.add_space(6.0);
+                        th::section(ui, tr("画中画"));
+                        let on = !self.cfg.share.pip_camera_id.is_empty();
+                        let cur = if on {
+                            self.cameras.iter().find(|c| c.id == self.cfg.share.pip_camera_id).map(|c| c.name.clone()).unwrap_or_else(|| tr("摄像头").into())
+                        } else {
+                            tr("不叠加摄像头").into()
+                        };
+                        let mut refresh = false;
+                        ui.horizontal(|ui| {
+                            let r = egui::ComboBox::from_id_salt("pip").width(ui.available_width() - 60.0).selected_text(cur).show_ui(ui, |ui| {
+                                if ui.selectable_label(!on, tr("不叠加摄像头")).clicked() {
+                                    self.cfg.share.pip_camera_id.clear();
+                                }
+                                for c in &self.cameras {
+                                    if ui.selectable_label(self.cfg.share.pip_camera_id == c.id, &c.name).clicked() {
+                                        self.cfg.share.pip_camera_id = c.id.clone();
+                                    }
+                                }
+                            });
+                            let opened = r.response.clicked();
+                            r.response.on_hover_text(tr("把摄像头画面叠在共享画面的一角，大家看到的是同一个画面（不用升级服务器，旧版本也看得到）。"));
+                            if ui.button(tr("刷新")).clicked() || (opened && self.cameras.is_empty()) {
+                                refresh = true;
+                            }
+                        });
+                        if refresh {
+                            self.cameras = crate::camera::list();
+                        }
+                        if !self.cfg.share.pip_camera_id.is_empty() {
+                            ui.horizontal(|ui| {
+                                for (v, l) in [(0u8, tr("左上")), (1, tr("右上")), (2, tr("左下")), (3, tr("右下"))] {
+                                    ui.radio_value(&mut self.cfg.share.pip_corner, v, l);
+                                }
+                            });
+                            th::segmented(ui, &mut self.cfg.share.pip_size, &[(18u8, tr("小")), (25, tr("中")), (33, tr("大"))]);
+                        }
+                    }
                     ui.add_space(6.0);
                     th::section(ui, tr("分辨率"));
                     th::segmented(ui, &mut self.cfg.share.height, &[(480, "480P"), (720, "720P"), (1080, "1080P")]);

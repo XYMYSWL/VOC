@@ -67,7 +67,8 @@ pub struct GpuFrame {
 
 impl CaptureSide {
     /// 拷贝一帧；编码端还在处理上一帧时返回 Ok(None)（丢帧）
-    pub fn copy(&mut self, dev: &ID3D11Device, ctx: &ID3D11DeviceContext, src: &ID3D11Texture2D) -> Result<Option<GpuFrame>> {
+    /// overlay = (x, y, 宽, 高, BGRA)：拷完再把这一块写上去（画中画，第 104 项）
+    pub fn copy(&mut self, dev: &ID3D11Device, ctx: &ID3D11DeviceContext, src: &ID3D11Texture2D, overlay: Option<(u32, u32, u32, u32, &[u8])>) -> Result<Option<GpuFrame>> {
         let mut desc = D3D11_TEXTURE2D_DESC::default();
         unsafe { src.GetDesc(&mut desc) };
         let fresh = !matches!(&self.tex, Some((_, _, _, w, h)) if *w == desc.Width && *h == desc.Height);
@@ -99,6 +100,12 @@ impl CaptureSide {
             return Ok(None);
         }
         unsafe { ctx.CopyResource(t, src) };
+        if let Some((x, y, ow, oh, bgra)) = overlay {
+            if x + ow <= *w && y + oh <= *h && bgra.len() >= (ow * oh * 4) as usize {
+                let b = D3D11_BOX { left: x, top: y, front: 0, right: x + ow, bottom: y + oh, back: 1 };
+                unsafe { ctx.UpdateSubresource(t, 0, Some(&b), bgra.as_ptr() as *const _, ow * 4, 0) };
+            }
+        }
         release(km, 1);
         Ok(Some(GpuFrame { handle: *handle, width: *w, height: *h, luid: adapter_luid(dev)?, generation: self.generation }))
     }
