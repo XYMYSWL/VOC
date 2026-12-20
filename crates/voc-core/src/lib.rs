@@ -14,6 +14,7 @@ pub mod audio;
 pub mod denoise;
 pub mod e2e;
 pub mod filexfer;
+pub mod images;
 pub mod net;
 pub mod netcheck;
 pub mod opusx;

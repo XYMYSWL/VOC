@@ -1376,7 +1376,7 @@ impl App {
             unread: 0,
             unread_new: 0,
             pending_notes: Vec::new(),
-            images: crate::images::ImageStore::default(),
+            images: crate::images::new_store(),
             files: crate::filexfer::Files::new(files_voice),
             test_file_sent: false,
             file_req: None,
