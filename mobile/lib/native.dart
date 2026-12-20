@@ -123,8 +123,11 @@ class Voc extends ChangeNotifier {
   /// 看的画面的尺寸（解码器报上来的）
   final Map<int, Size> videoSizes = {};
 
-  /// 屏幕共享 / 摄像头 / 看别人的画面：现在只有 Android 版有
-  bool get canVideo => Platform.isAndroid;
+  /// 摄像头、看别人的画面：Android 和 iOS 都有
+  bool get canVideo => Platform.isAndroid || Platform.isIOS;
+
+  /// 共享屏幕：iOS 要单独的 ReplayKit 扩展，还没做
+  bool get canShareScreen => Platform.isAndroid;
 
   /// 启动 Rust 层。lang：zh / en / ja
   Future<void> start(String lang) async {

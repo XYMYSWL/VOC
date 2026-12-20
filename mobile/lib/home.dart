@@ -237,12 +237,13 @@ class VoiceBar extends StatelessWidget {
               child: Text(t('hold_to_talk'), style: const TextStyle(fontWeight: FontWeight.w600, color: Colors.white)),
             ),
           ),
-        if (voc.canVideo) ...[
+        if (voc.canShareScreen)
           IconButton(
             tooltip: voc.myShare == 'screen' ? t('stop_share') : t('share_screen'),
             icon: Icon(voc.myShare == 'screen' ? Icons.stop_screen_share_rounded : Icons.screen_share_rounded, color: voc.myShare == 'screen' ? VocColors.teal : null),
             onPressed: () => _toggleShare(context, null),
           ),
+        if (voc.canVideo) ...[
           IconButton(
             tooltip: voc.myShare == 'camera' ? t('stop_camera') : t('camera'),
             icon: Icon(voc.myShare == 'camera' ? Icons.videocam_off_rounded : Icons.videocam_rounded, color: voc.myShare == 'camera' ? VocColors.teal : null),
