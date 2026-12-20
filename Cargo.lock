@@ -6287,6 +6287,7 @@ version = "7.0.0"
 dependencies = [
  "jni-sys 0.3.1",
  "ndk-context",
+ "openh264",
  "serde",
  "serde_json",
  "voc-core",
