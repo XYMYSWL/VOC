@@ -1067,8 +1067,17 @@ impl RateLimit {
 // ------------------------------------------------------------ 链路
 
 pub struct Link {
-    /// 经服务器收的声音：发现缺号先等一下、问服务器要（第 98-88 / 91 项）
+    /// 经服务器收的声音：发现缺号先等一下、问服务器要（第 98-88 / 91 项）；直连收的也用它，问对方要（第 104 项）
     audio_reorder: Mutex<HashMap<(u32, u8), Reorder>>,
+    /// 最近 1 秒直连发出的语音 / 伴奏 / 共享声音（明文，按种类、序号）：对方问就补发（第 104 项）
+    audio_sent: Mutex<HashMap<u8, VecDeque<(u16, Instant, Vec<u8>)>>>,
+    /// 能直连补发声音的人（端到端公告过 FEATURE_AUDIO_NACK_P2P，每秒更新）
+    nack_peers: Mutex<std::collections::HashSet<u32>>,
+    /// 直连补发了几包声音（诊断、测试用）
+    audio_resent: AtomicU32,
+    /// 测试：直连收到这些（种类, 序号）时丢掉一次，模拟丢包
+    #[cfg(test)]
+    test_drop_once: Mutex<Vec<(u8, u16)>>,
     sock: UdpSocket,
     dual: bool,
     server: SocketAddr,
@@ -1358,13 +1367,22 @@ impl Link {
 
     /// 经服务器收到一包语音 / 伴奏 / 共享声音（第 98-88 / 91 项）：缺号就先扣住后面的、问服务器要，
     /// 补到了或等够了再按顺序交给 handle（缺的交不出来时由解码那边照常补音）
-    fn reorder_audio(&self, kind: u8, payload: &[u8], mut handle: impl FnMut(&[u8])) {
-        let Some((from, seq, _)) = udp::read_server_voice(payload) else { return };
+    fn reorder_audio(&self, kind: u8, payload: &[u8], handle: impl FnMut(&[u8])) {
         let rtt = self.server_rtt.load(Ordering::Relaxed);
-        // 补发要一个往返：伴奏缓冲大，最多等 120 ms；语音最多 60 ms。服务器太远、等不起就不等（只靠冗余 / FEC）
+        let on = SERVER_AUDIO_NACK.load(Ordering::Relaxed);
+        self.reorder_audio_via(kind, payload, rtt, on, |from, nack| {
+            let mut buf = Vec::new();
+            self.send_server(udp::AUDIO_NACK, &udp::audio_nack(kind, from, &nack), &mut buf);
+        }, handle);
+    }
+
+    /// 缺号先扣住后面的、问 ask 要（经服务器或直连），补到了或等够了再按顺序交给 handle
+    fn reorder_audio_via(&self, kind: u8, payload: &[u8], rtt: u32, on: bool, ask: impl FnOnce(u32, Vec<u16>), mut handle: impl FnMut(&[u8])) {
+        let Some((from, seq, _)) = udp::read_server_voice(payload) else { return };
+        // 补发要一个往返：伴奏缓冲大，最多等 120 ms；语音最多 60 ms。太远、等不起就不等（只靠冗余 / FEC）
         let cap = if kind == udp::VOICE { 60 } else { 120 };
         let wait = rtt * 3 / 2 + 20;
-        if !SERVER_AUDIO_NACK.load(Ordering::Relaxed) || rtt == 0 || wait > cap {
+        if !on || rtt == 0 || wait > cap {
             handle(payload);
             return;
         }
@@ -1374,12 +1392,96 @@ impl Link {
             m.entry((from, kind)).or_default().admit(seq, payload, now, Duration::from_millis(wait as u64))
         };
         if !nack.is_empty() {
-            let mut buf = Vec::new();
-            self.send_server(udp::AUDIO_NACK, &udp::audio_nack(kind, from, &nack), &mut buf);
+            ask(from, nack);
         }
         for p in ready {
             handle(&p);
         }
+    }
+
+    /// 直连收到的声音（第 104 项）：对方也认识直连补发时，缺号问对方要（和经服务器的一样等、一样排序）
+    fn reorder_audio_direct(&self, peer: u32, kind: u8, payload: &[u8], handle: impl FnMut(&[u8])) {
+        let on = self.nack_peers.lock().unwrap().contains(&peer);
+        // 本机 / 局域网往返不到 1 ms 时记成 0：直连确认过的就按 1 ms 算（0 = 不知道，不等）
+        let rtt = if on { self.peers.lock().unwrap().map.get(&peer).filter(|p| p.confirmed).map(|p| p.quality.rtt_ms.max(1)).unwrap_or(0) } else { 0 };
+        self.reorder_audio_via(kind, payload, rtt, on, |from, nack| {
+            // 只问发这包的人本人（经队友转来的包 from ≠ peer，不问）
+            if from != peer {
+                return;
+            }
+            let mut buf = Vec::new();
+            let mut peers = self.peers.lock().unwrap();
+            if let Some(p) = peers.map.get_mut(&peer) {
+                if let (true, Some(path), Some(s)) = (p.confirmed, p.path, p.sealer.as_mut()) {
+                    s.seal(udp::AUDIO_NACK, &udp::audio_nack(kind, from, &nack), &mut buf);
+                    drop(peers);
+                    self.send_peer(udp::AUDIO_NACK, &buf, path);
+                }
+            }
+        }, handle);
+    }
+
+    /// 记下直连发出的一包声音，留 1 秒给对方补发用
+    fn remember_sent(&self, kind: u8, seq: u16, payload: Vec<u8>) {
+        let now = Instant::now();
+        let mut m = self.audio_sent.lock().unwrap();
+        let q = m.entry(kind).or_default();
+        q.push_back((seq, now, payload));
+        while q.front().is_some_and(|(_, t, _)| now.duration_since(*t) > Duration::from_secs(1)) || q.len() > 200 {
+            q.pop_front();
+        }
+    }
+
+    /// 直连的人问我补发（第 104 项）：从最近 1 秒里找到就再发一次，每次最多 16 包
+    fn resend_audio_direct(&self, peer: u32, req: &[u8]) {
+        let Some((kind, from, seqs)) = udp::read_audio_nack(req) else { return };
+        if from != self.my_id {
+            return;
+        }
+        let found: Vec<Vec<u8>> = {
+            let m = self.audio_sent.lock().unwrap();
+            let Some(q) = m.get(&kind) else { return };
+            seqs.iter().take(16).filter_map(|s| q.iter().find(|(x, _, _)| x == s).map(|(_, _, p)| p.clone())).collect()
+        };
+        let mut buf = Vec::new();
+        let mut peers = self.peers.lock().unwrap();
+        let Some(p) = peers.map.get_mut(&peer) else { return };
+        let (true, Some(path), Some(s)) = (p.confirmed, p.path, p.sealer.as_mut()) else { return };
+        let mut out = Vec::new();
+        for payload in &found {
+            s.seal(kind, payload, &mut buf);
+            out.push(buf.clone());
+        }
+        drop(peers);
+        self.audio_resent.fetch_add(out.len() as u32, Ordering::Relaxed);
+        for b in out {
+            self.send_peer(kind, &b, path);
+        }
+    }
+
+    /// 测试：直连收到的这一包要不要假装丢了
+    #[cfg(test)]
+    fn test_drop(&self, kind: u8, v: &[u8]) -> bool {
+        let Some((_, seq, _)) = udp::read_server_voice(v) else { return false };
+        let mut d = self.test_drop_once.lock().unwrap();
+        match d.iter().position(|x| *x == (kind, seq)) {
+            Some(i) => {
+                d.remove(i);
+                true
+            }
+            None => false,
+        }
+    }
+    #[cfg(not(test))]
+    fn test_drop(&self, _kind: u8, _v: &[u8]) -> bool {
+        false
+    }
+
+    /// 每秒：哪些直连的人能补发声音（端到端公告过 FEATURE_AUDIO_NACK_P2P）
+    fn refresh_nack_peers(&self, e2e: &crate::e2e::E2e) {
+        let ids: Vec<u32> = self.peers.lock().unwrap().map.keys().copied().collect();
+        let set = ids.into_iter().filter(|id| e2e.member_has(*id, voc_proto::e2e::FEATURE_AUDIO_NACK_P2P)).collect();
+        *self.nack_peers.lock().unwrap() = set;
     }
 
     /// 等够了的缺号放弃（收包循环里时不时调一次，说完话后面不再来包时也能把扣着的放出去）
@@ -1514,6 +1616,9 @@ impl Link {
                         self.send_peer(udp::VOICE, buf, path);
                         sent.push(*id);
                     }
+                }
+                if !sent.is_empty() {
+                    self.remember_sent(udp::VOICE, seq, payload);
                 }
             }
         }
@@ -1875,14 +1980,19 @@ impl Link {
         let mut sent = Vec::new();
         if self.p2p_active() {
             let payload = udp::server_voice(self.my_id, seq, blob);
-            let mut peers = self.peers.lock().unwrap();
-            for id in targets.iter().filter(|i| chosen.contains(i)) {
-                let Some(p) = peers.map.get_mut(id) else { continue };
-                if let (true, Some(path), Some(s)) = (p.confirmed, p.path, p.sealer.as_mut()) {
-                    s.seal(kind, &payload, buf);
-                    self.send_peer(kind, buf, path);
-                    sent.push(*id);
+            {
+                let mut peers = self.peers.lock().unwrap();
+                for id in targets.iter().filter(|i| chosen.contains(i)) {
+                    let Some(p) = peers.map.get_mut(id) else { continue };
+                    if let (true, Some(path), Some(s)) = (p.confirmed, p.path, p.sealer.as_mut()) {
+                        s.seal(kind, &payload, buf);
+                        self.send_peer(kind, buf, path);
+                        sent.push(*id);
+                    }
                 }
+            }
+            if !sent.is_empty() {
+                self.remember_sent(kind, seq, payload);
             }
         }
         if !music && SHARE_P2P_ONLY.load(Ordering::Relaxed) {
@@ -3181,7 +3291,7 @@ impl Link {
                     p.on_pong(&data);
                     p.path = Some(from);
                 }
-                udp::VOICE | udp::VIDEO | udp::MUSIC | udp::SHARE_AUDIO | udp::NACK | udp::CURSOR | udp::FILE => return Some((id, kind, data)),
+                udp::VOICE | udp::VIDEO | udp::MUSIC | udp::SHARE_AUDIO | udp::NACK | udp::CURSOR | udp::FILE | udp::AUDIO_NACK => return Some((id, kind, data)),
                 _ => {}
             }
             return None;
@@ -4016,6 +4126,11 @@ pub fn connect(
     let link = Arc::new(Link {
         alt_socks: Mutex::new(HashMap::new()),
         audio_reorder: Mutex::new(HashMap::new()),
+        audio_sent: Mutex::new(HashMap::new()),
+        nack_peers: Mutex::new(Default::default()),
+        audio_resent: AtomicU32::new(0),
+        #[cfg(test)]
+        test_drop_once: Mutex::new(Vec::new()),
         alt_active: AtomicBool::new(false),
         alt_tx: Mutex::new(alt_tx),
         alt_rx: Mutex::new(Some(alt_rx)),
@@ -4151,6 +4266,13 @@ pub fn connect(
                     l.on_network_change(now_local);
                     spawn_upnp(l.clone(), l.local_port);
                     n = 0; // 重新快速探测 NAT
+                }
+            }
+            if n % 10 == 5 {
+                // 每秒：哪些直连的人能直连补发声音（第 104 项）
+                let e2e = st.e2e.lock().unwrap().clone();
+                if let Some(e) = e2e {
+                    l.refresh_nack_peers(&e.lock().unwrap());
                 }
             }
             if n % 10 == 0 {
@@ -4360,14 +4482,18 @@ pub fn connect(
                         on_server_video(&v, &state, true);
                     }
                     udp::NACK => l.resend_video(Some(peer), &v),
-                    udp::MUSIC | udp::SHARE_AUDIO => on_stream_audio(kind, &v, &state, &mixer, &mut pcm),
+                    // 直连的人问我补发声音（第 104 项）
+                    udp::AUDIO_NACK => l.resend_audio_direct(peer, &v),
+                    udp::MUSIC | udp::SHARE_AUDIO if test_drop_stream() || l.test_drop(kind, &v) => {}
+                    udp::MUSIC | udp::SHARE_AUDIO => l.reorder_audio_direct(peer, kind, &v, |p| on_stream_audio(kind, p, &state, &mixer, &mut pcm)),
                     udp::CURSOR => on_cursor(&v, &state),
                     // 文件传输（第 92 项）：只走直连，交给对应的传输线程
                     udp::FILE => crate::filexfer::on_packet(peer, &v),
                     udp::VOICE if test_drop_voice() => {}
                     _ => {
+                        // 帮队友转发不等（马上转），自己听的缺号时问对方补
                         l.relay_forward(peer, &v, &mut out);
-                        on_server_voice(&v, &state, &mixer, &mut pcm);
+                        l.reorder_audio_direct(peer, udp::VOICE, &v, |p| on_server_voice(p, &state, &mixer, &mut pcm));
                     }
                 }
             }
@@ -5786,6 +5912,70 @@ mod tests {
         }
         while let Ok(o) = rxa.try_recv() {
             assert!(!matches!(o, Outgoing::Voice(_)), "voice must not go via server when all peers are direct");
+        }
+        sa.disconnect();
+        sb.disconnect();
+    }
+
+    /// 第 104 项：直连收伴奏丢了一包 → 直接问发的人要 → 对方从最近 1 秒里补发（不经服务器）
+    #[test]
+    fn direct_audio_loss_is_resent_by_peer() {
+        use std::sync::mpsc;
+        let keys = SessionKeys {
+            tcp_c2s: [1; 32],
+            tcp_s2c: [2; 32],
+            udp_c2s: [3; 32],
+            udp_s2c: [4; 32],
+            udp_c2s_hp: [5; 32],
+            udp_s2c_hp: [6; 32],
+        };
+        let (ea, eb) = e2e_pair(3, 7);
+        let dummy_server: SocketAddr = "127.0.0.1:9".parse().unwrap();
+        let mk = |id: u32, e2e: Arc<Mutex<E2e>>| {
+            let (tx, rx) = mpsc::channel::<Outgoing>();
+            let st = Arc::new(VoiceState::default());
+            let mx = Arc::new(Mutex::new(Mixer::default()));
+            connect(dummy_server, 0, None, &keys, id, true, e2e, tx, st.clone(), mx).unwrap();
+            (st.current_link().unwrap(), st, rx)
+        };
+        let (la, sa, rxa) = mk(3, ea.clone());
+        let (lb, sb, _rxb) = mk(7, eb.clone());
+        let addr = |l: &Link| format!("127.0.0.1:{}", l.sock.local_addr().unwrap().port());
+        la.set_others(vec![7]);
+        lb.set_others(vec![3]);
+        la.on_peers(vec![PeerInfo { id: 7, addrs: vec![addr(&lb)], nat: None }]);
+        lb.on_peers(vec![PeerInfo { id: 3, addrs: vec![addr(&la)], nat: None }]);
+        let t = Instant::now();
+        while !(la.direct_peers().contains_key(&7) && lb.direct_peers().contains_key(&3)) {
+            assert!(t.elapsed() < Duration::from_secs(5), "hole punching did not complete");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let t = Instant::now();
+        while !la.allocation().0.contains(&7) {
+            assert!(t.elapsed() < Duration::from_secs(3), "B never allocated as direct");
+            let _ = rxa.recv_timeout(Duration::from_millis(100));
+        }
+        // 双方都公告过直连补发（e2e_pair 交换过能力公告）
+        assert!(ea.lock().unwrap().member_has(7, voc_proto::e2e::FEATURE_AUDIO_NACK_P2P));
+        la.refresh_nack_peers(&ea.lock().unwrap());
+        lb.refresh_nack_peers(&eb.lock().unwrap());
+        assert!(lb.nack_peers.lock().unwrap().contains(&3));
+
+        // 伴奏 3 包，乙那边第 2 包（序号 1）丢掉
+        lb.test_drop_once.lock().unwrap().push((udp::MUSIC, 1));
+        let mut scratch = Vec::new();
+        for i in 0..3u8 {
+            la.send_stream(udp::MUSIC, &[i; 40], &mut scratch);
+            std::thread::sleep(Duration::from_millis(15));
+        }
+        let t = Instant::now();
+        while la.audio_resent.load(Ordering::Relaxed) == 0 {
+            assert!(t.elapsed() < Duration::from_secs(2), "peer was never asked to resend");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(la.audio_resent.load(Ordering::Relaxed), 1, "exactly the lost packet is resent");
+        while let Ok(o) = rxa.try_recv() {
+            assert!(!matches!(o, Outgoing::Stream(..)), "music must not go via server");
         }
         sa.disconnect();
         sb.disconnect();
