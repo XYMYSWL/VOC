@@ -140,6 +140,10 @@ pub fn start(kind: u8, target: Target, state: Arc<VoiceState>, gain: Arc<AtomicF
                     _ => 0,
                 }
                 .min(recent.len());
+                // 每个听众丢了包都能补到（服务器或直连补发，第 104 项 / 95-4）：冗余少带一档，省上行
+                if k > 0 && link.audio_resend_ok(kind) {
+                    k -= 1;
+                }
                 while k > 0 && n + recent.iter().rev().take(k).map(|v| v.len() + 2).sum::<usize>() + 2 > RED_MAX_BYTES {
                     k -= 1;
                 }

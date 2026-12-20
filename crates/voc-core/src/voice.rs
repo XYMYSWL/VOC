@@ -1421,6 +1421,25 @@ impl Link {
         }, handle);
     }
 
+    /// 伴奏 / 共享声音的每个听众丢了包都能补到吗（第 104 项，95-4）：直连的人公告过直连补发、经服务器的服务器能补，
+    /// 而且往返都来得及（补发要一个往返 × 1.5 + 20 ms，伴奏最多等 120 ms）。都能补就少带一档冗余，省上行
+    pub fn audio_resend_ok(&self, kind: u8) -> bool {
+        let others = self.others.lock().unwrap().clone();
+        let targets: Vec<u32> = if kind == udp::MUSIC { others } else { self.watchers.lock().unwrap().iter().copied().filter(|w| others.contains(w)).collect() };
+        if targets.is_empty() {
+            return false;
+        }
+        let cap = if kind == udp::VOICE { 60 } else { 120 };
+        let in_time = |rtt: u32| rtt > 0 && rtt * 3 / 2 + 20 <= cap;
+        let server_ok = SERVER_AUDIO_NACK.load(Ordering::Relaxed) && in_time(self.server_rtt.load(Ordering::Relaxed));
+        let direct = self.direct_peers();
+        let nack = self.nack_peers.lock().unwrap();
+        targets.iter().all(|t| match direct.get(t) {
+            Some(q) => nack.contains(t) && in_time(q.rtt_ms.max(1)),
+            None => server_ok,
+        })
+    }
+
     /// 记下直连发出的一包声音，留 1 秒给对方补发用
     fn remember_sent(&self, kind: u8, seq: u16, payload: Vec<u8>) {
         let now = Instant::now();
@@ -5960,6 +5979,8 @@ mod tests {
         la.refresh_nack_peers(&ea.lock().unwrap());
         lb.refresh_nack_peers(&eb.lock().unwrap());
         assert!(lb.nack_peers.lock().unwrap().contains(&3));
+        // 唯一的听众能直连补发：伴奏可以少带一档冗余
+        assert!(la.audio_resend_ok(udp::MUSIC));
 
         // 伴奏 3 包，乙那边第 2 包（序号 1）丢掉
         lb.test_drop_once.lock().unwrap().push((udp::MUSIC, 1));
