@@ -464,6 +464,11 @@ pub fn pill(ui: &mut egui::Ui, text: impl Into<String>, fg: Color32, bg: Color32
 }
 
 /// 分区标题（小号、偏灰）
+/// 设置页里的说明小字
+pub fn hint(ui: &mut egui::Ui, text: &str) {
+    ui.label(egui::RichText::new(text).size(12.0).color(TEXT_DIM()));
+}
+
 pub fn section(ui: &mut egui::Ui, text: &str) {
     ui.add_space(4.0);
     ui.label(RichText::new(text).size(12.0).strong().color(TEXT_FAINT()));
@@ -486,8 +491,6 @@ pub enum Tone {
     Normal,
     /// 开着某个「关闭」状态（例如闭麦）：红色
     Danger,
-    /// 强调（例如正在共享）
-    Accent,
 }
 
 /// 方形图标按钮（线条图标，第 59 项）
@@ -497,7 +500,6 @@ pub fn icon_button(ui: &mut egui::Ui, icon: crate::icons::Icon, tooltip: &str, t
     let hover = resp.hovered();
     let (bg, fg) = match (tone, hover) {
         (Tone::Danger, _) => (RED_SOFT(), RED()),
-        (Tone::Accent, _) => (ACCENT_SOFT(), ACCENT_HOVER()),
         (Tone::Normal, true) => (BG_HOVER(), TEXT()),
         (Tone::Normal, false) => (Color32::TRANSPARENT, TEXT_DIM()),
     };
@@ -509,64 +511,310 @@ pub fn icon_button(ui: &mut egui::Ui, icon: crate::icons::Icon, tooltip: &str, t
     resp.on_hover_text(tooltip)
 }
 
-/// 控制栏按钮：图标在上、字在下（语音房间底部，第 59 项）
-pub fn tool_button(ui: &mut egui::Ui, icon: crate::icons::Icon, label: &str, on: bool, danger: bool) -> egui::Response {
-    // 英文 / 日文的字比中文长：按字宽加宽，不够时不挤出按钮
-    let text_w = ui.painter().layout_no_wrap(label.to_string(), FontId::proportional(12.0), Color32::PLACEHOLDER).size().x;
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new((if danger { 84.0_f32 } else { 72.0 }).max(text_w + 16.0), 54.0), Sense::click());
-    let hover = resp.hovered();
-    let (bg, fg) = if danger {
-        (if hover { RED().gamma_multiply(0.85) } else { RED() }, Color32::WHITE)
-    } else if on {
-        (ACCENT_SOFT(), ACCENT_HOVER())
-    } else {
-        (if hover { BG_HOVER() } else { BG_ELEVATED() }, TEXT_DIM())
-    };
+/// 控制台按钮的状态
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Btn {
+    Normal,
+    /// 开着（共享中、伴奏中）
+    On,
+    /// 「关」的状态（闭麦、静音）：红色
+    Danger,
+    /// 离开：红底白图标
+    Leave,
+}
+
+/// 只显示图标、不显示文字（设置 → 外观 → 底部按钮，第 99-2 项）
+static CONSOLE_ICONS_ONLY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub fn set_console_icons_only(on: bool) {
+    CONSOLE_ICONS_ONLY.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+pub fn console_icons_only() -> bool {
+    CONSOLE_ICONS_ONLY.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+fn btn_colors(state: Btn, hover: bool) -> (Color32, Color32) {
+    match state {
+        Btn::Leave => (if hover { RED().gamma_multiply(0.85) } else { RED() }, Color32::WHITE),
+        Btn::Danger => (if hover { RED_SOFT().gamma_multiply(1.3) } else { RED_SOFT() }, RED()),
+        Btn::On => (ACCENT_SOFT(), ACCENT_HOVER()),
+        Btn::Normal => (if hover { BG_HOVER() } else { BG_ELEVATED() }, TEXT_DIM()),
+    }
+}
+
+/// 控制台按钮：图标在上、字在下（第 99-3 项）。left_only：右边连着设备下拉箭头，右侧不圆角
+pub fn tool_button_ex(ui: &mut egui::Ui, icon: crate::icons::Icon, label: &str, state: Btn, left_only: bool) -> egui::Response {
+    use crate::icons::{self, Slot, Tint};
+    let icons_only = console_icons_only();
+    let text_w = ui.painter().layout_no_wrap(label.to_string(), FontId::proportional(11.5), Color32::PLACEHOLDER).size().x;
+    let base_w = if state == Btn::Leave { 84.0_f32 } else { 64.0 };
+    let size = if icons_only { Vec2::new(if state == Btn::Leave { 64.0 } else { 48.0 }, 48.0) } else { Vec2::new(base_w.max(text_w + 16.0), 58.0) };
+    let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
+    let (bg, fg) = btn_colors(state, resp.hovered());
     let p = ui.painter();
-    p.rect_filled(rect, CornerRadius::same(12), bg);
-    let ic = egui::Rect::from_center_size(egui::pos2(rect.center().x, rect.top() + 19.0), Vec2::splat(20.0));
-    crate::icons::paint(p, ic, icon, fg);
-    p.text(egui::pos2(rect.center().x, rect.bottom() - 13.0), egui::Align2::CENTER_CENTER, label, FontId::proportional(12.0), fg);
+    let cr = if left_only { CornerRadius { nw: 12, sw: 12, ne: 0, se: 0 } } else { CornerRadius::same(12) };
+    // 磁贴样式：离开按钮是淡红底 + 红色磁贴（和效果图一样），不是整块红
+    let tile = icons::style() == icons::Style::Tile;
+    let bg = if tile && state == Btn::Leave { RED_SOFT() } else { bg };
+    p.rect_filled(rect, cr, bg);
+    let ic_c = if icons_only { rect.center() } else { egui::pos2(rect.center().x, rect.top() + 21.0) };
+    let ic = egui::Rect::from_center_size(ic_c, Vec2::splat(if tile { 26.0 } else { 22.0 }));
+    let tint = match state {
+        Btn::Leave if tile => Tint::Fixed(RED()),
+        Btn::Leave => Tint::Fixed(Color32::WHITE),
+        Btn::Danger => Tint::Fixed(RED()),
+        Btn::On => Tint::On,
+        Btn::Normal => Tint::Auto(fg),
+    };
+    icons::paint_with(p, ic, icon, tint, Slot::Button);
+    if !icons_only {
+        let tc = if tile && state == Btn::Leave { RED() } else { fg };
+        p.text(egui::pos2(rect.center().x, rect.bottom() - 12.0), egui::Align2::CENTER_CENTER, label, FontId::proportional(11.5), tc);
+    }
+    if icons_only {
+        resp.on_hover_text(label)
+    } else {
+        resp
+    }
+}
+
+pub fn tool_button(ui: &mut egui::Ui, icon: crate::icons::Icon, label: &str, state: Btn) -> egui::Response {
+    tool_button_ex(ui, icon, label, state, false)
+}
+
+/// 控制台按钮右边的小箭头（选麦克风 / 扬声器）：点开用 egui::Popup::menu 挂菜单
+pub fn tool_chevron(ui: &mut egui::Ui, state: Btn) -> egui::Response {
+    let h = if console_icons_only() { 48.0 } else { 58.0 };
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(22.0, h), Sense::click());
+    let (bg, fg) = btn_colors(state, resp.hovered());
+    let p = ui.painter();
+    p.rect_filled(rect, CornerRadius { nw: 0, sw: 0, ne: 12, se: 12 }, bg);
+    crate::icons::paint_with(p, egui::Rect::from_center_size(rect.center(), Vec2::splat(14.0)), crate::icons::Icon::ChevronDown, crate::icons::Tint::Fixed(if state == Btn::Danger { RED() } else { TEXT_FAINT() }), crate::icons::Slot::Inline);
+    let _ = fg;
     resp
 }
 
-/// 标签页按钮：图标 + 字，选中时强调色底（第 59 项）
+/// 小方块图标按钮（标签页上的关闭、搜索的上下条……代替「✕ ▲ ▼」文字）
+pub fn mini_icon_button(ui: &mut egui::Ui, icon: crate::icons::Icon, tooltip: &str) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::splat(24.0), Sense::click());
+    let hover = resp.hovered();
+    let p = ui.painter();
+    if hover {
+        p.rect_filled(rect, CornerRadius::same(6), BG_HOVER());
+    }
+    crate::icons::paint(p, rect.shrink(5.0), icon, if hover { TEXT() } else { TEXT_FAINT() });
+    resp.on_hover_text(tooltip)
+}
+
+/// 设置页左侧导航的一项：彩色磁贴图标 + 名字（第 99-4 项）
+pub fn nav_item(ui: &mut egui::Ui, icon: crate::icons::Icon, text: &str, selected: bool) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width().max(140.0), 36.0), Sense::click());
+    let p = ui.painter();
+    if selected {
+        p.rect_filled(rect, CornerRadius::same(8), BG_ACTIVE());
+    } else if resp.hovered() {
+        p.rect_filled(rect, CornerRadius::same(8), BG_HOVER());
+    }
+    crate::icons::paint_nav(p, egui::Rect::from_center_size(egui::pos2(rect.left() + 20.0, rect.center().y), Vec2::splat(24.0)), icon);
+    let g = p.layout_no_wrap(text.to_string(), FontId::proportional(13.5), if selected { TEXT() } else { TEXT_DIM() });
+    p.galley(egui::pos2(rect.left() + 40.0, rect.center().y - g.size().y / 2.0), g, TEXT());
+    resp
+}
+
+/// 一段会换行的提示，前面一个图标（警告、注意）
+pub fn warn_text(ui: &mut egui::Ui, text: &str, color: Color32) {
+    ui.horizontal_top(|ui| {
+        ui.spacing_mut().item_spacing.x = 6.0;
+        crate::icons::show(ui, crate::icons::Icon::Warn, 16.0, color);
+        ui.add(egui::Label::new(RichText::new(text).size(12.0).color(color)).wrap());
+    });
+}
+
+/// 带图标的圆角小标签（第 99-1 项：代替文字前面的表情符号）
+pub fn pill_icon(ui: &mut egui::Ui, icon: crate::icons::Icon, text: impl Into<String>, fg: Color32, bg: Color32) -> egui::Response {
+    let galley = egui::WidgetText::from(RichText::new(text.into()).size(12.0).color(fg)).into_galley(ui, Some(egui::TextWrapMode::Extend), f32::INFINITY, egui::TextStyle::Body);
+    let pad = egui::vec2(7.0, 2.0);
+    let ic = 13.0;
+    let size = egui::vec2(pad.x * 2.0 + ic + 4.0 + galley.size().x + 2.0, galley.size().y.max(ic) + pad.y * 2.0 + 2.0);
+    let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::hover());
+    if ui.is_rect_visible(rect) {
+        let p = ui.painter();
+        p.rect(rect, CornerRadius::same(6), bg, Stroke::new(1.0, Color32::from_rgba_unmultiplied(fg.r(), fg.g(), fg.b(), 38)), egui::StrokeKind::Inside);
+        let ir = egui::Rect::from_center_size(egui::pos2(rect.left() + pad.x + 1.0 + ic / 2.0, rect.center().y), Vec2::splat(ic));
+        crate::icons::paint(p, ir, icon, fg);
+        p.galley(egui::pos2(ir.right() + 4.0, rect.center().y - galley.size().y / 2.0), galley, fg);
+    }
+    resp
+}
+
+/// 不带底色的小标签：图标 + 一小段彩色字（侧栏的线路、伴奏这类次要信息，第 99-3 项）
+pub fn chip(ui: &mut egui::Ui, icon: crate::icons::Icon, text: impl Into<String>, fg: Color32) -> egui::Response {
+    let galley = egui::WidgetText::from(RichText::new(text.into()).size(12.0).color(fg)).into_galley(ui, Some(egui::TextWrapMode::Extend), f32::INFINITY, egui::TextStyle::Body);
+    let ic = 14.0;
+    let size = egui::vec2(ic + 4.0 + galley.size().x, galley.size().y.max(ic) + 2.0);
+    let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::hover());
+    if ui.is_rect_visible(rect) {
+        let p = ui.painter();
+        let ir = egui::Rect::from_center_size(egui::pos2(rect.left() + ic / 2.0, rect.center().y), Vec2::splat(ic));
+        crate::icons::paint(p, ir, icon, fg);
+        p.galley(egui::pos2(ir.right() + 4.0, rect.center().y - galley.size().y / 2.0), galley, fg);
+    }
+    resp
+}
+
+/// 紧凑：侧栏成员行、卡片矮一些（设置 → 外观 → 界面密度，第 99-2 项）
+static COMPACT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub fn set_compact(on: bool) {
+    COMPACT.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+pub fn compact() -> bool {
+    COMPACT.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// 卡片底色：比面板亮一点点（深色），浅色主题是很淡的灰
+pub fn card_bg() -> Color32 {
+    if is_light() {
+        c(0xF7F7F9)
+    } else {
+        let (a, b) = (BG_PANEL(), BG_ELEVATED());
+        let m = |x: u8, y: u8| ((x as u16 + y as u16) / 2) as u8;
+        Color32::from_rgb(m(a.r(), b.r()), m(a.g(), b.g()), m(a.b(), b.b()))
+    }
+}
+
+/// 只有图标的分段按钮（卡片 / 列表切换）
+pub fn icon_tab(ui: &mut egui::Ui, icon: crate::icons::Icon, selected: bool, tooltip: &str) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(32.0, 30.0), Sense::click());
+    let p = ui.painter();
+    if selected {
+        p.rect_filled(rect, CornerRadius::same(7), if is_light() { Color32::WHITE } else { BG_ACTIVE() });
+    } else if resp.hovered() {
+        p.rect_filled(rect, CornerRadius::same(7), BG_HOVER());
+    }
+    crate::icons::paint(p, egui::Rect::from_center_size(rect.center(), Vec2::splat(16.0)), icon, if selected { TEXT() } else { TEXT_FAINT() });
+    resp.on_hover_text(tooltip)
+}
+
+/// 主按钮带图标（例如「观看」）
+pub fn primary_icon_button(ui: &mut egui::Ui, icon: crate::icons::Icon, text: &str, width: f32) -> egui::Response {
+    let img = crate::icons::image(ui.ctx(), icon, 18.0, Color32::WHITE);
+    let btn = egui::Button::image_and_text(img, RichText::new(text).strong().color(Color32::WHITE))
+        .fill(ACCENT())
+        .corner_radius(CornerRadius::same(10))
+        .min_size(Vec2::new(width, 38.0));
+    ui.add(btn)
+}
+
+/// 说话提示用细边框（不画声纹环，设置 → 外观，第 99-2 项）
+static SPEAK_BORDER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub fn set_speak_border(on: bool) {
+    SPEAK_BORDER.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+pub fn speak_border() -> bool {
+    SPEAK_BORDER.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// 声纹环（第 99-3 项）：说话的人头像外一圈长短跳动的小竖线。r = 头像半径，t = 时间（秒），level 0～1
+pub fn voice_ring(p: &egui::Painter, c: egui::Pos2, r: f32, t: f64, level: f32) {
+    let n = if r > 24.0 { 40 } else { 28 };
+    let base = r + 4.0;
+    let max_len = (r * 0.28).clamp(4.0, 10.0);
+    p.circle_stroke(c, r + 1.5, Stroke::new(2.0, GREEN()));
+    for i in 0..n {
+        let a = i as f32 / n as f32 * std::f32::consts::TAU - std::f32::consts::FRAC_PI_2;
+        let k = i as f64;
+        let wob = (0.5 + 0.5 * (t * 7.0 + k * 1.7).sin()) * (0.55 + 0.45 * (t * 3.1 + k * 0.53).cos().abs());
+        let len = 2.0 + max_len * level * wob as f32;
+        let (sn, cs) = a.sin_cos();
+        let d = Vec2::new(cs, sn);
+        let alpha = 0.55 + 0.45 * wob as f32;
+        p.line_segment([c + d * base, c + d * (base + len)], Stroke::new(2.0, GREEN().gamma_multiply(alpha)));
+    }
+}
+
+/// VOC 的图标（方案 A「声纹 V」，第 99-5 项）：深色圆角底板 + 七根沿 V 排开的渐变竖线
+pub fn paint_logo(p: &egui::Painter, rect: egui::Rect) {
+    let s = rect.width().min(rect.height()) / 120.0;
+    let o = rect.center() - Vec2::splat(60.0 * s);
+    let at = |x: f32, y: f32| o + Vec2::new(x * s, y * s);
+    p.rect_filled(egui::Rect::from_min_size(o, Vec2::splat(120.0 * s)), CornerRadius::same((28.0 * s).round() as u8), c(0x161B28));
+    let lens = [40.0f32, 30.0, 36.0, 28.0, 36.0, 30.0, 40.0];
+    let (c0, c1, c2) = (c(0x3BE0C8), c(0x6F7BFF), c(0xC06BFF));
+    let grad = |x: f32, y: f32| {
+        // 左上 → 右下的渐变（和设计稿一样）
+        let t = (((x - 20.0) + (y - 14.0)) / 170.0).clamp(0.0, 1.0);
+        let (a, b, u) = if t < 0.55 { (c0, c1, t / 0.55) } else { (c1, c2, (t - 0.55) / 0.45) };
+        let m = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * u).round() as u8;
+        Color32::from_rgb(m(a.r(), b.r()), m(a.g(), b.g()), m(a.b(), b.b()))
+    };
+    for (i, l) in lens.iter().enumerate() {
+        let cy = 43.0 + (3.0 - (i as f32 - 3.0).abs()) * 13.5;
+        let x = 21.5 + i as f32 * 12.6;
+        let r = egui::Rect::from_min_max(at(x, cy - l / 2.0), at(x + 7.4, cy + l / 2.0));
+        // 竖线：上下两端颜色不同（顶点着色），两头画圆
+        let (top, bot) = (grad(x, cy - l / 2.0), grad(x, cy + l / 2.0));
+        let w = r.width() / 2.0;
+        let body = egui::Rect::from_min_max(r.min + Vec2::new(0.0, w), r.max - Vec2::new(0.0, w));
+        let mut mesh = egui::Mesh::default();
+        mesh.colored_vertex(body.left_top(), top);
+        mesh.colored_vertex(body.right_top(), top);
+        mesh.colored_vertex(body.left_bottom(), bot);
+        mesh.colored_vertex(body.right_bottom(), bot);
+        mesh.add_triangle(0, 1, 2);
+        mesh.add_triangle(2, 1, 3);
+        p.add(egui::Shape::mesh(mesh));
+        p.circle_filled(body.center_top(), w, top);
+        p.circle_filled(body.center_bottom(), w, bot);
+    }
+}
+
+/// 标签页按钮：图标 + 字（第 99-3 项：放在 tab_bar 里，选中是亮一档的底、粗字）
 pub fn tab(ui: &mut egui::Ui, icon: crate::icons::Icon, text: &str, selected: bool, badge: u32) -> egui::Response {
-    let text = if badge > 0 { format!("{text} ({badge})") } else { text.to_string() };
-    let galley = ui.painter().layout_no_wrap(text, FontId::proportional(13.5), Color32::PLACEHOLDER);
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new(galley.size().x + 40.0, 30.0), Sense::click());
+    let font = FontId::proportional(13.5);
+    let galley = ui.painter().layout_no_wrap(text.to_string(), font.clone(), Color32::PLACEHOLDER);
+    let badge_w = if badge > 0 { 22.0 } else { 0.0 };
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(galley.size().x + 38.0 + badge_w, 30.0), Sense::click());
     let fg = if selected {
-        ACCENT_HOVER()
-    } else if badge > 0 {
-        ACCENT_HOVER()
+        TEXT()
     } else if resp.hovered() {
         TEXT()
     } else {
         TEXT_DIM()
     };
     let p = ui.painter();
-    if selected || resp.hovered() {
-        p.rect_filled(rect, CornerRadius::same(8), if selected { ACCENT_SOFT() } else { BG_HOVER() });
+    if selected {
+        p.rect_filled(rect, CornerRadius::same(7), if is_light() { Color32::WHITE } else { BG_ACTIVE() });
+        if is_light() {
+            p.rect_stroke(rect, CornerRadius::same(7), Stroke::new(1.0, BORDER()), egui::StrokeKind::Inside);
+        }
+    } else if resp.hovered() {
+        p.rect_filled(rect, CornerRadius::same(7), BG_HOVER());
     }
-    crate::icons::paint(p, egui::Rect::from_center_size(egui::pos2(rect.left() + 18.0, rect.center().y), Vec2::splat(16.0)), icon, fg);
-    p.galley(egui::pos2(rect.left() + 30.0, rect.center().y - galley.size().y / 2.0), galley, fg);
+    crate::icons::paint(p, egui::Rect::from_center_size(egui::pos2(rect.left() + 18.0, rect.center().y), Vec2::splat(16.0)), icon, if selected { ACCENT_HOVER() } else { TEXT_FAINT() });
+    let g = ui.painter().layout_no_wrap(text.to_string(), font, fg);
+    p.galley(egui::pos2(rect.left() + 30.0, rect.center().y - g.size().y / 2.0), g, fg);
+    if badge > 0 {
+        let bc = egui::pos2(rect.right() - 14.0, rect.center().y);
+        let txt = if badge > 99 { "99+".to_string() } else { badge.to_string() };
+        let bg = p.layout_no_wrap(txt, FontId::proportional(11.0), Color32::WHITE);
+        let br = egui::Rect::from_center_size(bc, Vec2::new(bg.size().x.max(8.0) + 8.0, 16.0));
+        p.rect_filled(br, CornerRadius::same(8), RED());
+        p.galley(br.center() - bg.size() / 2.0, bg, Color32::WHITE);
+    }
     resp
 }
 
-/// 文字当图标的方形按钮（少数没有对应线条图标的地方）
-pub fn glyph_button(ui: &mut egui::Ui, icon: &str, tooltip: &str, tone: Tone) -> egui::Response {
-    let size = Vec2::splat(34.0);
-    let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
-    let (bg, fg) = match (tone, resp.hovered()) {
-        (Tone::Danger, _) => (RED_SOFT(), RED()),
-        (Tone::Accent, _) => (ACCENT_SOFT(), ACCENT_HOVER()),
-        (Tone::Normal, true) => (BG_HOVER(), TEXT()),
-        (Tone::Normal, false) => (Color32::TRANSPARENT, TEXT_DIM()),
-    };
-    let p = ui.painter();
-    p.rect_filled(rect, CornerRadius::same(8), bg);
-    p.text(rect.center(), egui::Align2::CENTER_CENTER, icon, FontId::proportional(16.0), fg);
-    resp.on_hover_text(tooltip)
+/// 一排标签页的外框（分段控件的样子）
+pub fn tab_bar<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    egui::Frame::new()
+        .fill(if is_light() { c(0xF0F0F3) } else { BG_BASE() })
+        .stroke(Stroke::new(1.0, BORDER()))
+        .corner_radius(CornerRadius::same(10))
+        .inner_margin(Margin::same(3))
+        .show(ui, |ui| {
+            ui.spacing_mut().item_spacing.x = 2.0;
+            ui.horizontal(add).inner
+        })
+        .inner
 }
 
 /// 主按钮（强调色，可指定宽度）
@@ -595,8 +843,53 @@ pub fn name_color(name: &str) -> Color32 {
     P[h as usize % P.len()]
 }
 
-/// 圆形头像；说话时外圈绿色光环
-pub fn avatar(ui: &mut egui::Ui, name: &str, size: f32, speaking: bool) -> egui::Response {
+/// 名字颜色（第 98-79 项）：12 种，深色 / 浅色主题下都看得清（浅色主题用深一档）
+pub fn chosen_name_color(i: u8) -> Color32 {
+    const DARK: [Color32; 12] = [
+        c(0xF2777A), c(0xF99157), c(0xFFCC66), c(0x99CC99), c(0x66CCCC), c(0x6699CC),
+        c(0xCC99CC), c(0xE8A0BF), c(0xB5BD68), c(0x81A2BE), c(0xDE935F), c(0xA3BE8C),
+    ];
+    const LIGHT: [Color32; 12] = [
+        c(0xC0392B), c(0xC25A16), c(0x9A7400), c(0x2E7D32), c(0x00838F), c(0x1F5FA8),
+        c(0x7B3F9E), c(0xB0306A), c(0x6B7A00), c(0x3E5F82), c(0xA0522D), c(0x4F7A3A),
+    ];
+    let i = i as usize % 12;
+    if is_light() {
+        LIGHT[i]
+    } else {
+        DARK[i]
+    }
+}
+
+/// 标注用的颜色：总用深色主题那一组（画在视频画面上，和界面主题无关）
+pub fn chosen_name_color_dark(i: u8) -> Color32 {
+    const DARK: [Color32; 12] = [
+        c(0xF2777A), c(0xF99157), c(0xFFCC66), c(0x99CC99), c(0x66CCCC), c(0x6699CC),
+        c(0xCC99CC), c(0xE8A0BF), c(0xB5BD68), c(0x81A2BE), c(0xDE935F), c(0xA3BE8C),
+    ];
+    DARK[i as usize % 12]
+}
+
+/// 头像上要画的额外信息（第 98-75 / 98-76 项）
+#[derive(Default)]
+pub struct Face<'a> {
+    /// 自定义头像（没有就画字母）
+    pub tex: Option<&'a egui::TextureHandle>,
+    /// 在线状态：None = 对方是旧版本 / 不知道，不画点
+    pub status: Option<u8>,
+}
+
+/// 状态点颜色：在线绿、离开黄、勿扰红
+pub fn status_color(s: u8) -> Color32 {
+    match s {
+        voc_proto::e2e::STATUS_AWAY => YELLOW(),
+        voc_proto::e2e::STATUS_DND => RED(),
+        _ => GREEN(),
+    }
+}
+
+/// 圆形头像（说话时外圈绿色光环）：有自定义图片就画图片，右下角画在线状态点
+pub fn avatar_face(ui: &mut egui::Ui, name: &str, size: f32, speaking: bool, face: &Face) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(Vec2::splat(size), Sense::hover());
     let p = ui.painter();
     let c = rect.center();
@@ -604,31 +897,59 @@ pub fn avatar(ui: &mut egui::Ui, name: &str, size: f32, speaking: bool) -> egui:
     if speaking {
         p.circle_filled(c, r, GREEN_SOFT());
         p.circle_stroke(c, r - 1.0, Stroke::new(2.0, GREEN()));
+        ui.ctx().request_repaint_after(std::time::Duration::from_millis(80));
     }
-    p.circle_filled(c, r - 3.0, name_color(name));
-    let ch: String = name.chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_default();
-    p.text(c, egui::Align2::CENTER_CENTER, ch, FontId::proportional(size * 0.42), Color32::WHITE);
+    paint_face(p, c, r - 3.0, name, face.tex, size * 0.42);
+    if let Some(st) = face.status {
+        paint_status_dot(p, c, r, st);
+    }
     resp
 }
 
-/// 直连状态小标签。`voice_direct`：语音是否正在直连（否则是超出预算走中转）。
-pub fn quality_chip(ui: &mut egui::Ui, q: &PeerQuality, voice_direct: bool, video_direct: bool) {
+/// 在 c 画一个半径 r 的圆形头像：有图贴图（圆形裁切），没图画名字首字
+pub fn paint_face(p: &egui::Painter, c: egui::Pos2, r: f32, name: &str, tex: Option<&egui::TextureHandle>, font: f32) {
+    if let Some(tex) = tex {
+        // egui 没有圆形遮罩：用细分的扇形网格贴图
+        let mut mesh = egui::Mesh::with_texture(tex.id());
+        let n = 48u32;
+        mesh.vertices.push(egui::epaint::Vertex { pos: c, uv: egui::pos2(0.5, 0.5), color: Color32::WHITE });
+        for k in 0..=n {
+            let a = k as f32 / n as f32 * std::f32::consts::TAU;
+            let (sn, cs) = a.sin_cos();
+            mesh.vertices.push(egui::epaint::Vertex { pos: c + Vec2::new(cs, sn) * r, uv: egui::pos2(0.5 + cs * 0.5, 0.5 + sn * 0.5), color: Color32::WHITE });
+            if k > 0 {
+                mesh.indices.extend_from_slice(&[0, k, k + 1]);
+            }
+        }
+        p.add(mesh);
+    } else {
+        p.circle_filled(c, r, name_color(name));
+        let ch: String = name.chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_default();
+        p.text(c, egui::Align2::CENTER_CENTER, ch, FontId::proportional(font), Color32::WHITE);
+    }
+}
+
+/// 头像右下角的状态点（r = 头像外圈半径）
+pub fn paint_status_dot(p: &egui::Painter, c: egui::Pos2, r: f32, status: u8) {
+    let dr = (r * 0.28).max(3.5);
+    let dc = c + Vec2::splat(r * 0.70);
+    p.circle_filled(dc, dr + 1.5, BG_PANEL());
+    p.circle_filled(dc, dr, status_color(status));
+}
+
+/// 直连状态小标签。`voice_direct`：语音是否正在直连（否则是超出预算走中转）。第 99-3 项：图标 + 字，不带底色
+pub fn quality_chip(ui: &mut egui::Ui, q: &PeerQuality, voice_direct: bool, video_direct: bool) -> egui::Response {
+    use crate::icons::Icon;
     let detail = tr!("延迟 {0} ms · 丢包 {1}% · 抖动 {2} ms", "0" => q.rtt_ms, "1" => q.loss_pct, "2" => q.jitter_ms);
     if q.unstable {
-        pill(ui, tr("⇄ 不稳·中转"), YELLOW(), YELLOW_SOFT()).on_hover_text(tr!("P2P 直连不稳定（{detail}），已自动改走服务器中转；连续稳定后会自动切回直连", "detail" => detail));
+        chip(ui, Icon::Warn, tr("不稳·中转"), YELLOW()).on_hover_text(tr!("P2P 直连不稳定（{detail}），已自动改走服务器中转；连续稳定后会自动切回直连", "detail" => detail))
     } else if voice_direct {
-        let (fg, bg) = if q.rtt_ms < 80 {
-            (GREEN(), GREEN_SOFT())
-        } else if q.rtt_ms < 200 {
-            (YELLOW(), YELLOW_SOFT())
-        } else {
-            (RED(), RED_SOFT())
-        };
+        let fg = latency_colors(q.rtt_ms).0;
         let tip = if video_direct { tr("P2P 直连：语音和你共享的画面都不经过服务器") } else { tr("P2P 直连：语音不经过服务器") };
-        pill(ui, format!("⇄ {} ms", q.rtt_ms), fg, bg).on_hover_text(format!("{tip}\n{detail}"));
+        chip(ui, Icon::Direct, format!("{} ms", q.rtt_ms), fg).on_hover_text(format!("{tip}\n{detail}"))
     } else {
-        pill(ui, tr!("⇄ {0} ms·中转", "0" => q.rtt_ms), TEXT_FAINT(), BG_ELEVATED())
-            .on_hover_text(tr!("已打通 P2P，但超出你设置的上行带宽预算，你的语音经服务器中转给他\n{detail}", "detail" => detail));
+        chip(ui, Icon::Server, tr!("{0} ms·中转", "0" => q.rtt_ms), TEXT_FAINT())
+            .on_hover_text(tr!("已打通 P2P，但超出你设置的上行带宽预算，你的语音经服务器中转给他\n{detail}", "detail" => detail))
     }
 }
 
@@ -762,7 +1083,7 @@ pub fn relay_compare(via_name: &str, ms: u32, server_ms: u32, direct: Option<&Pe
     };
     [
         tr("线路对比（往返延迟，按实测链路估算）").to_string(),
-        tr!("✔ 经 {via_name} 中转：{ms} ms（当前）", "via_name" => via_name, "ms" => ms),
+        tr!("● 经 {via_name} 中转：{ms} ms（当前）", "via_name" => via_name, "ms" => ms),
         tr!("    经服务器中转：{server_ms} ms（慢 {saved} ms）", "server_ms" => server_ms, "saved" => saved),
         format!("    {direct_line}"),
         tr!("语音仍是端到端加密的，{via_name} 只是原样转交。", "via_name" => via_name),
@@ -771,10 +1092,10 @@ pub fn relay_compare(via_name: &str, ms: u32, server_ms: u32, direct: Option<&Pe
 ")
 }
 
-/// 「↪ 经 某人 62 ms」徽章，悬停显示线路对比
+/// 「经 某人 62 ms」小标签，悬停显示线路对比
 pub fn relay_chip(ui: &mut egui::Ui, via_name: &str, ms: u32, server_ms: u32, direct: Option<&PeerQuality>) -> egui::Response {
-    let (fg, bg) = latency_colors(ms);
-    pill(ui, tr!("↪ 经 {via_name} {ms} ms", "via_name" => via_name, "ms" => ms), fg, bg).on_hover_text(relay_compare(via_name, ms, server_ms, direct))
+    let fg = latency_colors(ms).0;
+    chip(ui, crate::icons::Icon::Relay, format!("{ms} ms"), fg).on_hover_text(relay_compare(via_name, ms, server_ms, direct))
 }
 
 /// 和某个成员之间的直连状态（成员名字下面显示）
@@ -791,45 +1112,51 @@ pub enum LinkState {
     Preparing,
 }
 
-/// 打洞状态徽章（已打通的用 quality_chip，不走这里）
+/// 打洞状态小标签（已打通的用 quality_chip，不走这里）
 pub fn link_state_chip(ui: &mut egui::Ui, st: LinkState) -> egui::Response {
     use crate::voice::PunchState::*;
     let fast = crate::voice::PUNCH_FAST_SECS;
     let (text, tip, fg, bg) = match st {
         LinkState::Punch(WaitingKeys) | LinkState::Preparing => (
-            tr("⇄ 准备直连").to_string(),
+            tr("准备直连").to_string(),
             tr("正在交换端到端密钥和地址，马上开始打洞。现在语音走服务器。").to_string(),
             TEXT_FAINT(),
             BG_ELEVATED(),
         ),
         LinkState::Punch(Punching(s)) => (
-            tr!("⇄ 打洞中 {s}s", "s" => s),
+            tr!("打洞 {s}s", "s" => s),
             tr!("正在和他建立 P2P 直连（最多快速尝试 {fast} 秒）。打通前语音走服务器。", "fast" => fast),
             YELLOW(),
             YELLOW_SOFT(),
         ),
         LinkState::Punch(Failed(s)) => (
-            tr("⇄ 打不通·走服务器").to_string(),
+            tr("走服务器").to_string(),
             tr!("已经尝试 {s} 秒还没打通（通常是两边的路由器都比较严格），语音走服务器；有合适的队友时会改由队友中继。\n仍会每 2 秒重试一次。", "s" => s),
             TEXT_FAINT(),
             BG_ELEVATED(),
         ),
-        LinkState::Punch(Connected(_)) => (tr("⇄ 已打通").to_string(), String::new(), GREEN(), GREEN_SOFT()),
+        LinkState::Punch(Connected(_)) => (tr("已打通").to_string(), String::new(), GREEN(), GREEN_SOFT()),
         LinkState::MeOff => (
-            tr("⇄ 你未开直连").to_string(),
+            tr("未开直连").to_string(),
             tr("你关闭了 P2P 直连，语音走服务器。可以在 设置 → 网络 打开。").to_string(),
             TEXT_FAINT(),
             BG_ELEVATED(),
         ),
-        LinkState::ThemOff => (tr("⇄ 对方未开直连").to_string(), tr("对方关闭了 P2P 直连，语音走服务器。").to_string(), TEXT_FAINT(), BG_ELEVATED()),
+        LinkState::ThemOff => (tr("对方未开直连").to_string(), tr("对方关闭了 P2P 直连，语音走服务器。").to_string(), TEXT_FAINT(), BG_ELEVATED()),
         LinkState::ThemTcp => (
-            tr("⇄ 对方 UDP 不通").to_string(),
+            tr("UDP 不通").to_string(),
             tr("对方的网络封锁了 UDP，只能经服务器的加密 TCP 通道，无法直连，延迟会高一些。").to_string(),
             TEXT_FAINT(),
             BG_ELEVATED(),
         ),
     };
-    let r = pill(ui, text, fg, bg);
+    let _ = bg;
+    let icon = match st {
+        LinkState::Punch(Connected(_)) => crate::icons::Icon::Direct,
+        LinkState::Punch(Punching(_)) => crate::icons::Icon::Refresh,
+        _ => crate::icons::Icon::Server,
+    };
+    let r = chip(ui, icon, text, fg);
     if tip.is_empty() {
         r
     } else {
@@ -840,14 +1167,16 @@ pub fn link_state_chip(ui: &mut egui::Ui, st: LinkState) -> egui::Response {
 /// 分段选择（像一排胶囊按钮）
 pub fn segmented<T: PartialEq + Copy>(ui: &mut egui::Ui, value: &mut T, options: &[(T, &str)]) -> bool {
     let mut changed = false;
-    egui::Frame::new().fill(BG_BASE()).corner_radius(CornerRadius::same(10)).inner_margin(Margin::same(3)).show(ui, |ui| {
+    egui::Frame::new().fill(if is_light() { c(0xF0F0F3) } else { BG_BASE() }).stroke(Stroke::new(1.0, BORDER())).corner_radius(CornerRadius::same(10)).inner_margin(Margin::same(3)).show(ui, |ui| {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 2.0;
             for (v, label) in options {
                 let sel = *value == *v;
-                let btn = egui::Button::new(RichText::new(*label).color(if sel { Color32::WHITE } else { TEXT_DIM() }))
-                    .fill(if sel { ACCENT() } else { Color32::TRANSPARENT })
-                    .corner_radius(CornerRadius::same(8))
+                let rt = RichText::new(*label).color(if sel { TEXT() } else { TEXT_DIM() });
+                let btn = egui::Button::new(if sel { rt.strong() } else { rt })
+                    .fill(if sel { if is_light() { Color32::WHITE } else { BG_ACTIVE() } } else { Color32::TRANSPARENT })
+                    .stroke(if sel && is_light() { Stroke::new(1.0, BORDER()) } else { Stroke::NONE })
+                    .corner_radius(CornerRadius::same(7))
                     .min_size(Vec2::new(64.0, 28.0));
                 if ui.add(btn).clicked() && !sel {
                     *value = *v;

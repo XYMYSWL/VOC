@@ -72,6 +72,9 @@ const PACE_STALE: Duration = Duration::from_millis(250);
 const OPUS_BITRATE: i32 = 24_000;
 /// 低带宽模式的语音码率（Opus 在 12 kbps 下人声仍然清楚）
 const LOW_OPUS_BITRATE: i32 = 12_000;
+/// 立体声麦克风（第 98-17 项）：音乐模式立体声的码率；低带宽模式时
+const STEREO_MIC_BITRATE: i32 = 128_000;
+const STEREO_MIC_LOW_BITRATE: i32 = 48_000;
 /// 麦克风连续这么多帧（20 ms 一帧，共 5 秒）全 0 就提示
 const MIC_SILENT_FRAMES: u32 = 250;
 /// 端口预测：对方公网端口上下各试几个
@@ -985,6 +988,8 @@ struct Peers {
 pub static SHARE_P2P_ONLY: AtomicBool = AtomicBool::new(false);
 /// 语音 10 ms 一包（第 36-3 项）：用户打开了、并且同频道的人都认识（端到端 Hello 里的 voice10）
 pub static VOICE_10MS: AtomicBool = AtomicBool::new(false);
+/// 服务器能补发语音 / 伴奏 / 共享声音（第 98-88 / 91 项，FEATURE_AUDIO_NACK）
+pub static SERVER_AUDIO_NACK: AtomicBool = AtomicBool::new(false);
 /// 同频道的人都认识带冗余的语音包（第 34-3 项）
 pub static VOICE_RED_OK: AtomicBool = AtomicBool::new(false);
 /// 同频道的人都认识带冗余的伴奏 / 共享声音包（第 90 / 91 项）
@@ -1052,6 +1057,8 @@ impl RateLimit {
 // ------------------------------------------------------------ 链路
 
 pub struct Link {
+    /// 经服务器收的声音：发现缺号先等一下、问服务器要（第 98-88 / 91 项）
+    audio_reorder: Mutex<HashMap<(u32, u8), Reorder>>,
     sock: UdpSocket,
     dual: bool,
     server: SocketAddr,
@@ -1337,6 +1344,47 @@ impl Link {
         self.alt_socks.lock().unwrap().insert(from, sock.clone());
         self.alt_active.store(true, Ordering::Relaxed);
         let _ = self.alt_tx.lock().unwrap().send((from, pkt.to_vec()));
+    }
+
+    /// 经服务器收到一包语音 / 伴奏 / 共享声音（第 98-88 / 91 项）：缺号就先扣住后面的、问服务器要，
+    /// 补到了或等够了再按顺序交给 handle（缺的交不出来时由解码那边照常补音）
+    fn reorder_audio(&self, kind: u8, payload: &[u8], mut handle: impl FnMut(&[u8])) {
+        let Some((from, seq, _)) = udp::read_server_voice(payload) else { return };
+        let rtt = self.server_rtt.load(Ordering::Relaxed);
+        // 补发要一个往返：伴奏缓冲大，最多等 120 ms；语音最多 60 ms。服务器太远、等不起就不等（只靠冗余 / FEC）
+        let cap = if kind == udp::VOICE { 60 } else { 120 };
+        let wait = rtt * 3 / 2 + 20;
+        if !SERVER_AUDIO_NACK.load(Ordering::Relaxed) || rtt == 0 || wait > cap {
+            handle(payload);
+            return;
+        }
+        let now = Instant::now();
+        let (ready, nack) = {
+            let mut m = self.audio_reorder.lock().unwrap();
+            m.entry((from, kind)).or_default().admit(seq, payload, now, Duration::from_millis(wait as u64))
+        };
+        if !nack.is_empty() {
+            let mut buf = Vec::new();
+            self.send_server(udp::AUDIO_NACK, &udp::audio_nack(kind, from, &nack), &mut buf);
+        }
+        for p in ready {
+            handle(&p);
+        }
+    }
+
+    /// 等够了的缺号放弃（收包循环里时不时调一次，说完话后面不再来包时也能把扣着的放出去）
+    fn flush_audio(&self, mut handle: impl FnMut(u8, &[u8])) {
+        let now = Instant::now();
+        let out: Vec<(u8, Vec<Vec<u8>>)> = {
+            let mut m = self.audio_reorder.lock().unwrap();
+            m.retain(|_, r| r.alive(now));
+            m.iter_mut().map(|((_, k), r)| (*k, r.expire(now))).filter(|(_, v)| !v.is_empty()).collect()
+        };
+        for (k, v) in out {
+            for p in v {
+                handle(k, &p);
+            }
+        }
     }
 
     fn send_server(&self, kind: u8, data: &[u8], buf: &mut Vec<u8>) {
@@ -3145,11 +3193,13 @@ struct UserDecoder {
     frame_len: usize,
     /// 丢了的帧里有多少是用包里顺带的旧包原样还原的（不算「补出来的」，第 70 项统计用）
     red_restored: u32,
+    /// 解码出几路：1 = 单声道；2 = 立体声（对方开了立体声麦克风，第 98-17 项；伴奏 / 共享声音也是 2）
+    ch: usize,
 }
 
 impl UserDecoder {
     fn new(dec: crate::opusx::Decoder) -> Self {
-        Self { dec, last_seq: None, epoch: None, old_epochs: Vec::new(), frame_len: FRAME_SAMPLES, red_restored: 0 }
+        Self { dec, last_seq: None, epoch: None, old_epochs: Vec::new(), frame_len: FRAME_SAMPLES, red_restored: 0, ch: 1 }
     }
 
     /// 这一包（已解密验证过）用的是哪把密钥：
@@ -3202,7 +3252,8 @@ fn decode_with_concealment(d: &mut UserDecoder, seq: u16, data: &[u8], pcm: &mut
         Some((o, p)) => (o, p),
         None => (Vec::new(), data),
     };
-    pcm.resize(FRAME_SAMPLES * 3, 0);
+    let ch = d.ch;
+    pcm.resize(FRAME_SAMPLES * 3 * ch, 0);
     let mut frames: Vec<(u16, Vec<i16>)> = Vec::new();
     if let Some(last) = d.last_seq {
         let gap = seq.wrapping_sub(last).wrapping_sub(1);
@@ -3211,10 +3262,10 @@ fn decode_with_concealment(d: &mut UserDecoder, seq: u16, data: &[u8], pcm: &mut
             frames.extend(conceal_gap(d, last, gap, seq, &older, data, pcm));
         }
     }
-    let n = d.dec.decode(data, &mut pcm[..], false)?;
+    let n = d.dec.decode_ch(data, &mut pcm[..], false, ch)?;
     d.frame_len = n.clamp(FRAME_SAMPLES / 4, FRAME_SAMPLES * 3);
     d.last_seq = Some(seq);
-    frames.push((seq, pcm[..n].to_vec()));
+    frames.push((seq, pcm[..n * ch].to_vec()));
     Some(frames)
 }
 
@@ -3228,14 +3279,16 @@ fn blob_epoch(blob: &[u8]) -> u16 {
 fn conceal_gap(d: &mut UserDecoder, last: u16, gap: u16, cur: u16, older: &[&[u8]], data: &[u8], pcm: &mut [i16]) -> Vec<(u16, Vec<i16>)> {
     let mut frames = Vec::new();
     let fl = d.frame_len;
-    let dred = d.dec.dred_recover(data, gap as usize, fl);
+    let ch = d.ch;
+    // DRED 只在单声道语音里有（立体声麦克风不带）
+    let dred = if ch == 1 { d.dec.dred_recover(data, gap as usize, fl) } else { Vec::new() };
     for i in 0..gap {
         let seq = last.wrapping_add(1 + i);
         // 这包里顺带的旧包：older[k-1] 是 cur-1，older[0] 是 cur-k
         let back = cur.wrapping_sub(seq) as usize;
         if (1..=older.len()).contains(&back) {
-            if let Some(n) = d.dec.decode(older[older.len() - back], &mut pcm[..], false) {
-                frames.push((seq, pcm[..n].to_vec()));
+            if let Some(n) = d.dec.decode_ch(older[older.len() - back], &mut pcm[..], false, ch) {
+                frames.push((seq, pcm[..n * ch].to_vec()));
                 d.red_restored += 1;
                 continue;
             }
@@ -3245,12 +3298,12 @@ fn conceal_gap(d: &mut UserDecoder, last: u16, gap: u16, cur: u16, older: &[&[u8
             continue;
         }
         let n = if i + 1 == gap {
-            d.dec.decode(data, &mut pcm[..fl], true)
+            d.dec.decode_ch(data, &mut pcm[..fl * ch], true, ch)
         } else {
-            d.dec.decode(&[], &mut pcm[..fl], false)
+            d.dec.decode_ch(&[], &mut pcm[..fl * ch], false, ch)
         };
         if let Some(n) = n {
-            frames.push((seq, pcm[..n].to_vec()));
+            frames.push((seq, pcm[..n * ch].to_vec()));
         }
     }
     frames
@@ -3700,6 +3753,22 @@ fn test_drop_voice() -> bool {
     (x % 10_000) < loss as u64
 }
 
+/// 测试用：环境变量 VOC_TEST_STREAM_LOSS=百分比，随机丢掉经服务器收到的伴奏 / 共享声音（第 98-88 项对比补发效果）
+fn test_drop_stream() -> bool {
+    static LOSS: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    static RNG: AtomicU64 = AtomicU64::new(0x2545_F491_4F6C_DD1D);
+    let loss = *LOSS.get_or_init(|| std::env::var("VOC_TEST_STREAM_LOSS").ok().and_then(|v| v.parse::<f32>().ok()).map(|p| (p * 100.0) as u32).unwrap_or(0));
+    if loss == 0 {
+        return false;
+    }
+    let mut x = RNG.load(Ordering::Relaxed);
+    x ^= x << 13;
+    x ^= x >> 7;
+    x ^= x << 17;
+    RNG.store(x, Ordering::Relaxed);
+    (x % 10_000) < loss as u64
+}
+
 /// 测试用：环境变量 VOC_TEST_LOSS=百分比，随机丢掉收到的画面包（模拟网络丢包）
 fn test_drop_video() -> bool {
     static LOSS: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
@@ -3757,6 +3826,105 @@ fn apply_video_actions(state: &VoiceState, acts: crate::video::RxActions) {
     }
 }
 
+/// 补发等待（第 98-88 / 91 项）：按序号交出；缺号时后面的先扣住，补到了或超时再一起按顺序交出
+#[derive(Default)]
+pub(crate) struct Reorder {
+    expect: Option<u16>,
+    held: Vec<(u16, Vec<u8>)>,
+    gap_since: Option<Instant>,
+    wait: Duration,
+    asked: Vec<u16>,
+    last: Option<Instant>,
+}
+
+impl Reorder {
+    /// 收到 seq：返回 (现在可以交出的包, 要问服务器补的序号)
+    pub(crate) fn admit(&mut self, seq: u16, payload: &[u8], now: Instant, wait: Duration) -> (Vec<Vec<u8>>, Vec<u16>) {
+        self.last = Some(now);
+        self.wait = wait;
+        let Some(exp) = self.expect else {
+            self.expect = Some(seq.wrapping_add(1));
+            return (vec![payload.to_vec()], Vec::new());
+        };
+        let d = seq.wrapping_sub(exp) as i16;
+        let mut ready = Vec::new();
+        let mut nack = Vec::new();
+        if d < 0 {
+            // 晚到的（补发来的、或已经放弃了的）：照样交出，解码那边过期的会丢
+            ready.push(payload.to_vec());
+            return (ready, nack);
+        }
+        if d > 25 || (d > 0 && self.held.len() >= 50) {
+            // 跳了一大段（说话停顿后重新开始、对方换了密钥）：不等了
+            ready.extend(self.take_all());
+            ready.push(payload.to_vec());
+            self.expect = Some(seq.wrapping_add(1));
+            return (ready, nack);
+        }
+        if d == 0 {
+            ready.push(payload.to_vec());
+            self.expect = Some(seq.wrapping_add(1));
+        } else {
+            if !self.held.iter().any(|(s, _)| *s == seq) {
+                self.held.push((seq, payload.to_vec()));
+            }
+            if self.gap_since.is_none() {
+                self.gap_since = Some(now);
+            }
+            let mut s = exp;
+            while s != seq && nack.len() < 16 {
+                if !self.asked.contains(&s) && !self.held.iter().any(|(h, _)| *h == s) {
+                    nack.push(s);
+                    self.asked.push(s);
+                }
+                s = s.wrapping_add(1);
+            }
+        }
+        ready.extend(self.drain_in_order());
+        ready.extend(self.expire(now));
+        (ready, nack)
+    }
+
+    /// 从 expect 起连续的都交出
+    fn drain_in_order(&mut self) -> Vec<Vec<u8>> {
+        let mut out = Vec::new();
+        while let Some(exp) = self.expect {
+            let Some(i) = self.held.iter().position(|(s, _)| *s == exp) else { break };
+            out.push(self.held.remove(i).1);
+            self.expect = Some(exp.wrapping_add(1));
+        }
+        if self.held.is_empty() {
+            self.gap_since = None;
+            self.asked.clear();
+        }
+        out
+    }
+
+    /// 等够了：放弃缺的，把扣着的按顺序全交出
+    pub(crate) fn expire(&mut self, now: Instant) -> Vec<Vec<u8>> {
+        match self.gap_since {
+            Some(t) if now.duration_since(t) >= self.wait => self.take_all(),
+            _ => Vec::new(),
+        }
+    }
+
+    fn take_all(&mut self) -> Vec<Vec<u8>> {
+        let exp = self.expect.unwrap_or(0);
+        self.held.sort_by_key(|(s, _)| s.wrapping_sub(exp));
+        if let Some((s, _)) = self.held.last() {
+            self.expect = Some(s.wrapping_add(1));
+        }
+        self.gap_since = None;
+        self.asked.clear();
+        std::mem::take(&mut self.held).into_iter().map(|(_, p)| p).collect()
+    }
+
+    /// 10 秒没收到这个人的包了：可以扔掉
+    fn alive(&self, now: Instant) -> bool {
+        self.last.is_some_and(|t| now.duration_since(t) < Duration::from_secs(10)) || !self.held.is_empty()
+    }
+}
+
 /// 处理一帧语音（服务器中转 / P2P 直连 / TCP 隧道共用）：去重、丢包补偿、解码、送混音器
 pub fn on_server_voice(payload: &[u8], state: &VoiceState, mixer: &Mutex<Mixer>, pcm: &mut Vec<i16>) {
     let Some((from, _, blob)) = udp::read_server_voice(payload) else { return };
@@ -3779,6 +3947,17 @@ pub fn on_server_voice(payload: &[u8], state: &VoiceState, mixer: &Mutex<Mixer>,
     if !keep {
         return;
     }
+    // 对方开 / 关了立体声麦克风（第 98-17 项）：按 Opus 包头的立体声标记换解码器（换的时候丢包补偿从头算）
+    let toc_stereo = udp::read_voice_red(data).map(|(_, p)| p).unwrap_or(data).first().is_some_and(|t| t & 0x04 != 0);
+    if toc_stereo != (d.ch == 2) {
+        let want = if toc_stereo { 2 } else { 1 };
+        if let Some(dec) = crate::opusx::Decoder::with_channels(SAMPLE_RATE, want as u32) {
+            d.dec = dec;
+            d.ch = want;
+            d.last_seq = None;
+        }
+    }
+    let ch = d.ch;
     let red0 = d.red_restored;
     let Some(frames) = decode_with_concealment(d, seq, data, pcm) else { return };
     let red = d.red_restored.wrapping_sub(red0);
@@ -3795,7 +3974,7 @@ pub fn on_server_voice(payload: &[u8], state: &VoiceState, mixer: &Mutex<Mixer>,
         m.restart_seq(from);
     }
     for (s, f) in frames {
-        m.push(from, s, &f);
+        m.push_ch(from, s, &f, ch);
     }
     drop(m);
     state.last_heard.lock().unwrap().insert(from, Instant::now());
@@ -3826,6 +4005,7 @@ pub fn connect(
     let (alt_tx, alt_rx) = std::sync::mpsc::channel();
     let link = Arc::new(Link {
         alt_socks: Mutex::new(HashMap::new()),
+        audio_reorder: Mutex::new(HashMap::new()),
         alt_active: AtomicBool::new(false),
         alt_tx: Mutex::new(alt_tx),
         alt_rx: Mutex::new(Some(alt_rx)),
@@ -4032,6 +4212,11 @@ pub fn connect(
         let mut srv_q: std::collections::BinaryHeap<std::cmp::Reverse<(Instant, u64, u8, Vec<u8>)>> = Default::default();
         let (mut srv_seq, mut srv_rng) = (0u64, 0x1357_9BDF_2468_ACE1u64);
         while !l.closed.load(Ordering::Relaxed) {
+            // 等补发等够了的声音：放出来（第 98-88 / 91 项）
+            l.flush_audio(|k, p| match k {
+                udp::VOICE => on_server_voice(p, &state, &mixer, &mut pcm),
+                _ => on_stream_audio(k, p, &state, &mixer, &mut pcm),
+            });
             while srv_q.peek().is_some_and(|r| r.0 .0 <= Instant::now()) {
                 let std::cmp::Reverse((_, _, kind, data)) = srv_q.pop().unwrap();
                 match kind {
@@ -4146,12 +4331,13 @@ pub fn connect(
                     udp::VOICE if test_drop_voice() => {}
                     udp::VOICE => {
                         l.note_server_voice(&data);
-                        on_server_voice(&data, &state, &mixer, &mut pcm)
+                        l.reorder_audio(kind, &data, |p| on_server_voice(p, &state, &mixer, &mut pcm));
                     }
                     udp::VIDEO if test_drop_video() => {}
                     udp::VIDEO => on_server_video(&data, &state, false),
                     udp::NACK => l.resend_video(None, &data),
-                    udp::MUSIC | udp::SHARE_AUDIO => on_stream_audio(kind, &data, &state, &mixer, &mut pcm),
+                    udp::MUSIC | udp::SHARE_AUDIO if test_drop_stream() => {}
+                    udp::MUSIC | udp::SHARE_AUDIO => l.reorder_audio(kind, &data, |p| on_stream_audio(kind, p, &state, &mixer, &mut pcm)),
                     udp::CURSOR => on_cursor(&data, &state),
                     _ => {}
                 }
@@ -4502,6 +4688,11 @@ pub fn spawn_encoder(
             let mut acc: Vec<f32> = Vec::with_capacity(FRAME_SAMPLES * 2);
             let mut tx = Transmitter::new(settings.clone(), state, mixer);
             let mut ec = crate::aec::EchoCanceller::new();
+            // 自动灵敏度用的人声概率（第 98-8 项）、压键盘声（第 98-11 项）
+            let mut probe = crate::denoise::VadProbe::new();
+            let mut kc = crate::denoise::KeyClick::default();
+            // 立体声麦克风攒帧（第 98-17 项）
+            let mut acc_st: Vec<f32> = Vec::with_capacity(FRAME_SAMPLES * 4);
             // 测试：VOC_TEST_TONE=1 → 不用麦克风，每 20 ms 送一帧有起伏的声音（一直在说话），测语音线路用
             if std::env::var_os("VOC_TEST_TONE").is_some() {
                 let mut next = Instant::now();
@@ -4539,14 +4730,41 @@ pub fn spawn_encoder(
                 for x in frame.iter_mut() {
                     *x = (*x * gain).clamp(-1.0, 1.0);
                 }
+                // 立体声麦克风（第 98-17 项）：左右交错的一帧；不消回声、不降噪（这两样都是单声道的），原样按立体声编码
+                if frame.len() == crate::audio::CAPTURE_FRAME * 2 && down.is_none() {
+                    ec.discard_render();
+                    let mono: Vec<f32> = frame.chunks_exact(2).map(|c| (c[0] + c[1]) * 0.5).collect();
+                    if let Some(p) = probe.as_mut() {
+                        settings.voice_prob.set(p.prob(&mono));
+                    }
+                    acc.clear();
+                    acc_st.extend_from_slice(&frame);
+                    let flen = if VOICE_10MS.load(Ordering::Relaxed) { FRAME_SAMPLES / 2 } else { FRAME_SAMPLES };
+                    while acc_st.len() >= flen * 2 {
+                        tx.on_frame_ch(&acc_st[..flen * 2], 2);
+                        acc_st.drain(..flen * 2);
+                    }
+                    continue;
+                }
+                if frame.len() == crate::audio::CAPTURE_FRAME * 2 {
+                    // 采集和编码采样率不一样（极少见）：退回单声道
+                    frame = frame.chunks_exact(2).map(|c| (c[0] + c[1]) * 0.5).collect();
+                }
+                acc_st.clear();
                 // 先消回声（要用原始麦克风信号），再降噪
                 if settings.aec.load(Ordering::Relaxed) {
                     ec.process(&mut frame);
                 } else {
                     ec.discard_render();
                 }
+                // 人声概率按降噪前的声音算（RNNoise 本来就是给带噪声的输入设计的）
+                let prob = probe.as_mut().map(|p| p.prob(&frame)).unwrap_or(0.0);
+                settings.voice_prob.set(prob);
                 if let Some(d) = denoise.lock().unwrap().as_mut() {
                     d.process(&mut frame);
+                }
+                if settings.keyclick.load(Ordering::Relaxed) {
+                    kc.process(&mut frame, prob);
                 }
                 match down.as_mut() {
                     Some(d) => {
@@ -4616,6 +4834,11 @@ struct Transmitter {
     recent: std::collections::VecDeque<Vec<u8>>,
     /// 现在每包顺带几份旧包（0 / 1 / 2）
     red_copies: usize,
+    /// 立体声麦克风的编码器（第 98-17 项，用到时才建）
+    enc_st: Option<crate::opusx::Encoder>,
+    /// 自动灵敏度（第 98-8 项）：噪声底（dBFS）、现在是否判成在说话
+    floor_db: f32,
+    auto_on: bool,
 }
 
 impl Transmitter {
@@ -4638,13 +4861,37 @@ impl Transmitter {
             red_copies: 0,
             loss_mode: 0,
             loss_checked: Instant::now(),
+            enc_st: None,
+            floor_db: -60.0,
+            auto_on: false,
         }
     }
 
-    /// frame：10 ms（480）或 20 ms（960）
+    /// 单声道一帧
     fn on_frame(&mut self, frame: &[f32]) {
+        self.on_frame_ch(frame, 1);
+    }
+
+    /// 自动灵敏度（第 98-8 项）：噪声底跟着最安静的时候走（降得快、涨得慢，说话时不涨）；
+    /// 人声概率高、而且比噪声底响一截才算说话；已经在说就放宽一点（不会说着说着断）
+    fn auto_gate(&mut self, db: f32, frame_ms: u32) -> bool {
         let s = &self.settings;
-        let frame_ms = (frame.len() * 1000 / SAMPLE_RATE as usize) as u32;
+        if db < self.floor_db {
+            self.floor_db = db;
+        } else if !self.auto_on {
+            self.floor_db += 0.02 * frame_ms as f32 / 10.0; // 约 2 dB / 秒
+        }
+        self.floor_db = self.floor_db.clamp(-90.0, -25.0);
+        let line = (self.floor_db + 8.0).max(-62.0);
+        s.vad_auto_line_db.set(line);
+        let p = s.voice_prob.get();
+        self.auto_on = if self.auto_on { p > 0.35 && db > line - 3.0 } else { p > 0.6 && db > line };
+        self.auto_on
+    }
+
+    /// frame：10 ms（480）或 20 ms（960）个样本 × ch 路（ch = 2 时左右交错，立体声麦克风）
+    fn on_frame_ch(&mut self, frame: &[f32], ch: usize) {
+        let frame_ms = (frame.len() / ch.max(1) * 1000 / SAMPLE_RATE as usize) as u32;
         self.pcm.resize(frame.len(), 0);
         let mut energy = 0.0f32;
         for (o, &v) in self.pcm.iter_mut().zip(frame) {
@@ -4653,6 +4900,9 @@ impl Transmitter {
         }
         let rms = (energy / frame.len().max(1) as f32).sqrt();
         let db = 20.0 * (rms + 1e-9).log10();
+        let auto = self.settings.vad_auto.load(Ordering::Relaxed);
+        let auto_speaking = auto && self.auto_gate(db, frame_ms);
+        let s = &self.settings;
         s.input_level_db.set(db);
         // 麦克风连续 5 秒给的全是 0：多半是 Windows 隐私设置不让 VOC 用麦克风，或设备坏了（真实环境总有底噪）
         self.zero_ms = if energy < 1e-12 { self.zero_ms.saturating_add(frame_ms) } else { 0 };
@@ -4662,6 +4912,8 @@ impl Transmitter {
         let speaking = if ptt != 0 {
             // 按键说话：可以带修饰键、可以只在 VOC 前台时有效；录键时暂停（第 58 项）
             !s.keys_paused.load(Ordering::Relaxed) && crate::hotkey::Hotkey::unpack(ptt).held_now()
+        } else if auto {
+            auto_speaking
         } else {
             db >= s.vad_threshold_db.get()
         };
@@ -4734,7 +4986,31 @@ impl Transmitter {
                 self.state.dred_active.store(mode > 0, Ordering::Relaxed);
             }
         }
-        let Some(n) = self.enc.encode(&self.pcm, &mut self.bytes) else { return };
+        let n = if ch == 2 {
+            // 立体声麦克风：音乐模式、128 kbps（低带宽模式 48 kbps），带内 FEC 按丢包开
+            if self.enc_st.is_none() {
+                self.recent.clear();
+                self.enc_st = crate::opusx::Encoder::new_audio(SAMPLE_RATE, 2).map(|mut e| {
+                    e.set_inband_fec(true);
+                    e
+                });
+            }
+            let Some(e) = self.enc_st.as_mut() else { return };
+            e.set_bitrate(if low { STEREO_MIC_LOW_BITRATE } else { STEREO_MIC_BITRATE });
+            e.set_packet_loss_perc(self.loss_mode.clamp(5, 30) as i32);
+            match e.encode_ch(&self.pcm, &mut self.bytes, 2) {
+                Some(n) => n,
+                None => return,
+            }
+        } else {
+            if self.enc_st.take().is_some() {
+                self.recent.clear();
+            }
+            match self.enc.encode(&self.pcm, &mut self.bytes) {
+                Some(n) => n,
+                None => return,
+            }
+        };
         let packet = &self.bytes[..n];
         if let Some(l) = self.state.current_link().filter(|l| l.in_channel.load(Ordering::Relaxed)) {
             // 端到端加密后再发：服务器中转时只看得到密文
@@ -5060,6 +5336,50 @@ mod epoch_tests {
     }
 
     /// 第 36-3 / 34-3 项：10 ms 一包，丢了第 3 包，第 4 包里顺带了它 → 原样还原（和没丢时解出来的一样），补出来的长度也是 10 ms
+    /// 立体声麦克风（第 98-17 项）：新版本按立体声解出左右不同的两路，丢包时也按立体声补；旧版本的单声道解码器照样能解（混成单声道）
+    #[test]
+    fn stereo_mic_voice_decodes_in_stereo_and_old_clients_get_mono() {
+        let mut enc = crate::opusx::Encoder::new_audio(SAMPLE_RATE, 2).unwrap();
+        enc.set_bitrate(128_000);
+        let pk: Vec<Vec<u8>> = (0..5)
+            .map(|i| {
+                // 左边一个音、右边另一个音
+                let pcm: Vec<i16> = (0..FRAME_SAMPLES)
+                    .flat_map(|j| {
+                        let t = (i * FRAME_SAMPLES + j) as f32;
+                        [((t * 0.03).sin() * 9000.0) as i16, ((t * 0.11).sin() * 9000.0) as i16]
+                    })
+                    .collect();
+                let mut out = vec![0u8; 1500];
+                let n = enc.encode_ch(&pcm, &mut out, 2).unwrap();
+                out.truncate(n);
+                out
+            })
+            .collect();
+        assert!(pk.iter().all(|p| p[0] & 0x04 != 0), "TOC says stereo");
+        let mut d = UserDecoder::new(crate::opusx::Decoder::with_channels(SAMPLE_RATE, 2).unwrap());
+        d.ch = 2;
+        let mut pcm = Vec::new();
+        for i in 0..3 {
+            let f = decode_with_concealment(&mut d, i as u16, &pk[i], &mut pcm).unwrap();
+            assert_eq!(f.last().unwrap().1.len(), FRAME_SAMPLES * 2);
+        }
+        let last = decode_with_concealment(&mut d, 2, &pk[2], &mut pcm);
+        assert!(last.is_none(), "duplicate dropped");
+        // 丢了序号 3：补出来的也是立体声长度
+        let got = decode_with_concealment(&mut d, 4, &pk[4], &mut pcm).unwrap();
+        assert_eq!(got.len(), 2);
+        assert!(got.iter().all(|(_, f)| f.len() == FRAME_SAMPLES * 2));
+        // 左右确实不一样
+        let f = &got[1].1;
+        let diff: i64 = f.chunks_exact(2).map(|c| (c[0] as i64 - c[1] as i64).abs()).sum();
+        assert!(diff > 100_000, "{diff}");
+        // 旧版本：单声道解码器
+        let mut old = UserDecoder::new(crate::opusx::Decoder::new(SAMPLE_RATE).unwrap());
+        let f = decode_with_concealment(&mut old, 0, &pk[0], &mut pcm).unwrap();
+        assert_eq!(f[0].1.len(), FRAME_SAMPLES);
+    }
+
     #[test]
     fn red_recovers_lost_10ms_packet() {
         let mut enc = crate::opusx::Encoder::new_voip(SAMPLE_RATE).unwrap();
@@ -5712,10 +6032,15 @@ mod tests {
         let mut enc = opus::Encoder::new(SAMPLE_RATE, opus::Channels::Mono, opus::Application::Audio).unwrap();
         let mut out = vec![0u8; 1500];
         let n = enc.encode(&vec![0i16; FRAME_SAMPLES], &mut out).unwrap();
-        let blob = ea.lock().unwrap().encrypt_stream(voc_proto::e2e::STREAM_MUSIC, &out[..n]);
-        let mut pkt = Vec::new();
-        la.send_stream(udp::MUSIC, &blob, &mut pkt);
-        wait("music via the alt socket reaches B", &|| music_buffered(&mb, 3));
+        // 测试机很忙时一个 UDP 包可能被丢（全部测试一起跑时偶尔会）：隔一会儿再发一包，直到 B 收到
+        let t = Instant::now();
+        while !music_buffered(&mb, 3) {
+            assert!(t.elapsed() < Duration::from_secs(5), "music via the alt socket reaches B");
+            let blob = ea.lock().unwrap().encrypt_stream(voc_proto::e2e::STREAM_MUSIC, &out[..n]);
+            let mut pkt = Vec::new();
+            la.send_stream(udp::MUSIC, &blob, &mut pkt);
+            std::thread::sleep(Duration::from_millis(200));
+        }
         assert!(lb.peers.lock().unwrap().map[&3].reflexive.contains(&alt_addr), "B learned A's new port");
         // B 往 A 的备用端口发 PING：A 的备用端口收到、主循环处理、从备用端口回 PONG，B 收到（算出往返）
         let mut buf = Vec::new();
@@ -5943,5 +6268,40 @@ mod tests {
         drop(sharer);
         sa.disconnect();
         sb.disconnect();
+    }
+}
+
+#[cfg(test)]
+mod reorder_tests {
+    use super::Reorder;
+    use std::time::{Duration, Instant};
+
+    /// 第 98-88 / 91 项：缺号先扣住、要补；补到了按顺序交出；等够了放弃；跳一大段不等
+    #[test]
+    fn hold_ask_and_release() {
+        let mut r = Reorder::default();
+        let t = Instant::now();
+        let w = Duration::from_millis(60);
+        let p = |s: u16| vec![s as u8];
+        assert_eq!(r.admit(10, &p(10), t, w).0, vec![p(10)]);
+        assert_eq!(r.admit(11, &p(11), t, w).0, vec![p(11)]);
+        // 12、13 丢了，14 先到：扣住，要 12 和 13
+        let (ready, nack) = r.admit(14, &p(14), t, w);
+        assert!(ready.is_empty());
+        assert_eq!(nack, vec![12, 13]);
+        // 15 也到了：不再重复要
+        let (ready, nack) = r.admit(15, &p(15), t + Duration::from_millis(10), w);
+        assert!(ready.is_empty() && nack.is_empty());
+        // 补来了 12、13：按顺序全部交出
+        assert_eq!(r.admit(13, &p(13), t + Duration::from_millis(30), w).0, Vec::<Vec<u8>>::new());
+        assert_eq!(r.admit(12, &p(12), t + Duration::from_millis(31), w).0, vec![p(12), p(13), p(14), p(15)]);
+        // 再丢 16，17 到了，一直没补：等够 60 ms 放弃，17 交出
+        assert!(r.admit(17, &p(17), t + Duration::from_millis(40), w).0.is_empty());
+        assert!(r.expire(t + Duration::from_millis(80)).is_empty());
+        assert_eq!(r.expire(t + Duration::from_millis(101)), vec![p(17)]);
+        // 放弃后补来的 16：照样交出（解码那边按过期丢）
+        assert_eq!(r.admit(16, &p(16), t + Duration::from_millis(120), w).0, vec![p(16)]);
+        // 跳了一大段：不等
+        assert_eq!(r.admit(500, &p(244), t + Duration::from_millis(130), w).0, vec![p(244)]);
     }
 }

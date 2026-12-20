@@ -91,11 +91,17 @@ fn read_frame(r: &mut TcpStream, op: &mut FrameOpener) -> Option<(u8, Vec<u8>)> 
 /// 阻塞连接（请在后台线程调用）。
 /// - `notify`：收到新事件时调用（唤醒 UI）
 /// - `on_media`：收到 TCP 隧道里的语音 / 视频时**在读线程里直接调用**（kind, 数据），不经过 UI，保证低延迟
+/// 登录时服务器说「这个授权码在别的设备上在线」（第 98-86 项）：connect 返回的错误以它开头，后面是「设备名\t登录时刻」
+pub const ALREADY_ONLINE: &str = "\u{1}already-online\u{1}";
+
+#[allow(clippy::too_many_arguments)]
 pub fn connect(
     addr: &str,
     name: &str,
     code: &str,
     resume: Option<(u32, String)>,
+    device: &str,
+    takeover: bool,
     notify: impl Fn() + Send + 'static,
     mut on_media: impl FnMut(u8, &[u8]) + Send + 'static,
 ) -> Result<(Conn, Receiver<NetEvent>), String> {
@@ -123,6 +129,8 @@ pub fn connect(
         version: PROTOCOL_VERSION,
         can_resume: true,
         resume: resume.map(|(id, token)| voc_proto::ResumeToken { id, token }),
+        device: device.to_string(),
+        takeover,
     };
     stream
         .write_all(&sealer.seal(KIND_JSON, serde_json::to_string(&hello).unwrap().as_bytes()))
@@ -130,6 +138,9 @@ pub fn connect(
     // 等第一条回复（Welcome 或 Error），确认登录成功
     let first = read_frame(&mut stream, &mut opener).ok_or(tr("登录失败：服务器断开了连接"))?;
     let first: ServerMsg = serde_json::from_slice(&first.1).map_err(|_| tr("服务器回复格式错误"))?;
+    if let ServerMsg::AlreadyOnline { device, since } = &first {
+        return Err(format!("{ALREADY_ONLINE}{device}\t{since}"));
+    }
     if let ServerMsg::Error { message } = first {
         if message == voc_proto::RESUME_FAILED {
             return Err(message);

@@ -9,6 +9,8 @@ PURGE=0
 [ "${1:-}" = "--purge" ] && PURGE=1
 
 systemctl disable --now voc-server >/dev/null 2>&1 || true
+systemctl disable --now voc-autoupdate.timer >/dev/null 2>&1 || true
+rm -f /etc/systemd/system/voc-autoupdate.timer /etc/systemd/system/voc-autoupdate.service
 rm -f /etc/systemd/system/voc-server.service /usr/local/bin/voc-server /usr/local/bin/voc
 rm -rf /usr/local/lib/voc
 systemctl daemon-reload || true

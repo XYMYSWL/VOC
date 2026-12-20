@@ -256,6 +256,12 @@ pub const SERVER_TEMPLATES: &[&str] = &[
     tn!("{name} 进入了语音频道「{channel}」"),
     tn!("{name} 创建了语音频道「{channel}」"),
     tn!("{name} 开始了屏幕共享"),
+    // 0.7：频道管理、指挥、同码两处登录（第 98-30 / 26 / 86 项）
+    tn!("{name} 把语音频道「{old}」改名为「{new}」"),
+    tn!("{name} 删除了语音频道「{channel}」"),
+    tn!("{name} 把 {target} 设为「{channel}」的指挥"),
+    tn!("{name} 取消了「{channel}」的指挥"),
+    tn!("你的授权码在「{device}」登录了；如果不是你本人，请找管理员吊销这个授权码"),
 ];
 
 /// 模板里的片段：字面文字或占位符名

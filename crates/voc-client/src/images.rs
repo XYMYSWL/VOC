@@ -405,3 +405,53 @@ mod tests {
         assert!(unsafe { std::slice::from_raw_parts(p, 100) }.iter().all(|&b| b == 0));
     }
 }
+
+/// 头像（第 98-75 项）：裁成正方形、缩到 128×128，压成 JPEG，直到不超过 [`voc_proto::e2e::AVATAR_MAX_BYTES`]
+pub fn prepare_avatar(path: &std::path::Path) -> Result<Vec<u8>, String> {
+    let img = image::open(path).map_err(|e| voc_i18n::tr!("图片打不开：{e}", "e" => e))?;
+    avatar_from_image(&img)
+}
+
+pub fn avatar_from_image(img: &image::DynamicImage) -> Result<Vec<u8>, String> {
+    let (w, h) = (img.width(), img.height());
+    let side = w.min(h);
+    if side == 0 {
+        return Err(voc_i18n::tr("图片是空的").into());
+    }
+    let sq = img.crop_imm((w - side) / 2, (h - side) / 2, side, side);
+    let small = sq.resize_exact(128, 128, image::imageops::FilterType::Lanczos3).to_rgb8();
+    for q in [85u8, 75, 65, 55, 45, 35] {
+        let mut out = Vec::new();
+        let enc = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, q);
+        small.write_with_encoder(enc).map_err(|e| e.to_string())?;
+        if out.len() <= voc_proto::e2e::AVATAR_MAX_BYTES {
+            return Ok(out);
+        }
+    }
+    Err(voc_i18n::tr("头像压不到足够小，换一张简单点的图试试").into())
+}
+
+/// 解码共享缩略图（第 98-59 项，最多 480×480，否则不显示）
+pub fn decode_thumb(bytes: &[u8]) -> Option<egui::ColorImage> {
+    let img = image::load_from_memory(bytes).ok()?;
+    (img.width() <= 480 && img.height() <= 480 && img.width() > 0).then(|| to_display(&img))
+}
+
+/// 解码头像（别人发来的，最多 256×256，否则不显示）
+pub fn decode_avatar(bytes: &[u8]) -> Option<egui::ColorImage> {
+    let img = image::load_from_memory(bytes).ok()?;
+    (img.width() <= 256 && img.height() <= 256 && img.width() > 0).then(|| to_display(&img))
+}
+
+#[cfg(test)]
+mod avatar_tests {
+    #[test]
+    fn avatar_is_small_square_jpeg() {
+        // 一张有噪声的大图（最难压）
+        let img = image::RgbImage::from_fn(900, 600, |x, y| image::Rgb([(x * 7 % 251) as u8, (y * 13 % 241) as u8, ((x ^ y) % 256) as u8]));
+        let out = super::avatar_from_image(&image::DynamicImage::ImageRgb8(img)).unwrap();
+        assert!(out.len() <= voc_proto::e2e::AVATAR_MAX_BYTES, "{}", out.len());
+        let back = super::decode_avatar(&out).unwrap();
+        assert_eq!(back.size, [128, 128]);
+    }
+}

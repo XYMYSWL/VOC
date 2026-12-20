@@ -65,6 +65,12 @@ pub enum ClientMsg {
         /// 换了网络 / 断了一下：接回原来的身份（编号、频道、UDP 密钥都不变，语音不用重新建立）
         #[serde(default, skip_serializing_if = "Option::is_none")]
         resume: Option<ResumeToken>,
+        /// 这台设备的名字（第 98-86 项，用户可改，默认不含个人信息）。带了它，同一授权码已在别的设备在线时服务器先问（[`ServerMsg::AlreadyOnline`]）
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        device: String,
+        /// 确认顶掉别处在线的同一授权码
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        takeover: bool,
     },
     /// 主动退出（关闭 / 退出登录）：服务器马上把我移除，不保留 20 秒
     Bye,
@@ -93,6 +99,24 @@ pub enum ClientMsg {
     },
     CreateChannel {
         name: String,
+    },
+    /// 改频道名 / 删频道 / 挪位置（第 98-30 项，服务器有 [`FEATURE_CHANNELS2`] 才发）：管理员都能做，频道的创建者能改 / 删自己建的
+    RenameChannel {
+        channel_id: u32,
+        name: String,
+    },
+    DeleteChannel {
+        channel_id: u32,
+    },
+    MoveChannel {
+        channel_id: u32,
+        index: u32,
+    },
+    /// 指定 / 取消频道的指挥（第 98-26 项）：管理员或频道创建者
+    SetCommander {
+        channel_id: u32,
+        #[serde(default)]
+        user: Option<u32>,
     },
     Ping,
     /// 公布端到端加密身份（登录后立即发送）
@@ -290,6 +314,12 @@ pub enum ServerMsg {
         channels: Vec<ChannelInfo>,
         users: Vec<UserInfo>,
     },
+    /// 同一授权码已经在别的设备上在线（第 98-86 项）：发完就断开。客户端问用户要不要顶掉，要的话带 takeover 重连
+    AlreadyOnline {
+        device: String,
+        /// 那边登录的时刻（Unix 毫秒）
+        since: u64,
+    },
     System {
         text: String,
     },
@@ -430,6 +460,12 @@ pub const NAT_SYM_RANDOM: u8 = 4;
 pub struct ChannelInfo {
     pub id: u32,
     pub name: String,
+    /// 创建者的授权码标记（第 98-30 项；配置里的默认频道为空 = 只有管理员能改）
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub owner: String,
+    /// 这个频道的指挥（第 98-26 项）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub commander: Option<u32>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
@@ -469,6 +505,9 @@ pub struct UserInfo {
     /// 屏幕共享只走 P2P（画面不经服务器）
     #[serde(default)]
     pub share_p2p_only: bool,
+    /// 管理员（第 98-0a 项）
+    #[serde(default)]
+    pub admin: bool,
 }
 
 /// 断线恢复凭证（第 37-2 项）
@@ -493,6 +532,12 @@ pub const FEATURE_SHARE_AUDIO_ROUTE: &str = "share_audio_route";
 pub const FEATURE_PUNCH: &str = "punch";
 /// 服务器能配合测上行带宽（第 71 项）
 pub const FEATURE_SPEEDTEST: &str = "speedtest";
+/// 服务器认识频道改名 / 删除 / 排序、指挥（第 98-30 / 98-26 项）
+pub const FEATURE_CHANNELS2: &str = "channels2";
+/// 服务器认识 Hello 里的 device / takeover（第 98-86 项）
+pub const FEATURE_TAKEOVER: &str = "takeover";
+/// 服务器缓存最近 1 秒的语音 / 伴奏 / 共享声音，收到 udp::AUDIO_NACK 就重发（第 98-88 / 91 项）
+pub const FEATURE_AUDIO_NACK: &str = "audio_nack";
 
 pub fn encode_line<T: Serialize>(msg: &T) -> String {
     let mut s = serde_json::to_string(msg).expect("serialize");
@@ -530,9 +575,56 @@ mod tests {
             resume: None,
             name: "小明".into(),
             version: PROTOCOL_VERSION,
+            device: "Windows · 1a2b".into(),
+            takeover: true,
         };
         let line = encode_line(&m);
         let back: ClientMsg = serde_json::from_str(line.trim()).unwrap();
         assert_eq!(m, back);
+    }
+}
+
+/// 邀请码（第 98-2 项）：「VOC1:」+ base64(JSON {a: 服务器地址, c: 授权码, n: 备注})。
+/// 等于授权码本身（谁拿到都能登录），只该私下发给要邀请的人
+pub const INVITE_PREFIX: &str = "VOC1:";
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct Invite {
+    #[serde(rename = "a")]
+    pub addr: String,
+    #[serde(rename = "c")]
+    pub code: String,
+    #[serde(rename = "n", default, skip_serializing_if = "String::is_empty")]
+    pub note: String,
+}
+
+impl Invite {
+    pub fn encode(&self) -> String {
+        format!("{INVITE_PREFIX}{}", e2e::b64(&serde_json::to_vec(self).expect("invite json")))
+    }
+
+    /// 从一段文字里认出邀请码（前后有空白、换行也行）
+    pub fn decode(text: &str) -> Option<Self> {
+        let t = text.trim();
+        let body = t.strip_prefix(INVITE_PREFIX).or_else(|| t.find(INVITE_PREFIX).map(|i| &t[i + INVITE_PREFIX.len()..]))?;
+        let body: String = body.chars().take_while(|c| !c.is_whitespace()).collect();
+        let inv: Invite = serde_json::from_slice(&e2e::unb64(&body)?).ok()?;
+        let ok = !inv.addr.trim().is_empty() && inv.addr.len() <= 255 && !inv.code.trim().is_empty() && inv.code.len() <= 128;
+        ok.then(|| Invite { addr: inv.addr.trim().into(), code: inv.code.trim().into(), note: inv.note.chars().take(32).collect() })
+    }
+}
+
+#[cfg(test)]
+mod invite_tests {
+    #[test]
+    fn invite_roundtrip() {
+        let i = super::Invite { addr: "voc.example.com:7878".into(), code: "KH-ABCD-1234".into(), note: "小明".into() };
+        let s = i.encode();
+        assert!(s.starts_with("VOC1:"));
+        assert_eq!(super::Invite::decode(&s), Some(i.clone()));
+        assert_eq!(super::Invite::decode(&format!("  {s}\n")), Some(i.clone()));
+        assert_eq!(super::Invite::decode(&format!("邀请码：{s} 收好")), Some(i));
+        assert!(super::Invite::decode("VOC1:乱码").is_none());
+        assert!(super::Invite::decode("voc.example.com").is_none());
     }
 }

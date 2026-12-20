@@ -105,6 +105,8 @@ struct Client {
 enum ConnErr {
     Silence,
     Rejected(String),
+    /// 同一授权码已经在这台设备上在线（第 98-86 项）
+    AlreadyOnline(String),
 }
 
 fn read_frame(s: &mut TcpStream, op: &mut FrameOpener) -> Option<(u8, Vec<u8>)> {
@@ -127,6 +129,12 @@ impl Client {
 
     /// can_resume / resume：断线恢复（第 37-2 项）
     fn connect_with(host: &str, port: u16, code: &str, name: &str, can_resume: bool, resume: Option<(u32, String)>) -> Result<Client, ConnErr> {
+        Self::connect_full(host, port, code, name, can_resume, resume, "", false)
+    }
+
+    /// device / takeover：同码两处登录（第 98-86 项）
+    #[allow(clippy::too_many_arguments)]
+    fn connect_full(host: &str, port: u16, code: &str, name: &str, can_resume: bool, resume: Option<(u32, String)>, device: &str, takeover: bool) -> Result<Client, ConnErr> {
         let code = AuthCode::parse(code).unwrap();
         let mut s = TcpStream::connect((host, port)).unwrap();
         // 全部测试一起跑时机器很忙，服务器握手可能回得慢：多等一会儿
@@ -161,6 +169,8 @@ impl Client {
             version: PROTOCOL_VERSION,
             can_resume,
             resume: resume.map(|(id, token)| voc_proto::ResumeToken { id, token }),
+            device: device.into(),
+            takeover,
         });
         match c.recv_json() {
             ServerMsg::Welcome { user_id, probe_port, resume, .. } => {
@@ -175,6 +185,7 @@ impl Client {
                 Ok(c)
             }
             ServerMsg::Error { message } => Err(ConnErr::Rejected(message)),
+            ServerMsg::AlreadyOnline { device, .. } => Err(ConnErr::AlreadyOnline(device)),
             m => panic!("unexpected {m:?}"),
         }
     }
@@ -948,6 +959,7 @@ fn resume_after_disconnect() {
     match Client::connect_with("127.0.0.1", srv.port, &codes[0], "alice", true, Some((aid, "00".repeat(16)))) {
         Err(ConnErr::Rejected(m)) => assert_eq!(m, voc_proto::RESUME_FAILED),
         Err(ConnErr::Silence) => panic!("错的凭证应该被拒绝：服务器没回应"),
+        Err(ConnErr::AlreadyOnline(d)) => panic!("没带设备名不该被问：{d}"),
         Ok(c) => panic!("错的凭证应该被拒绝：却登录成功了（#{}，凭证 {:?}）", c.id, c.resume),
     }
     // 带对的凭证回来：同一个编号，还在频道里
@@ -1427,4 +1439,107 @@ fn music_and_share_audio_forwarding() {
     a.udp_send(udp::SHARE_AUDIO, &udp::client_voice(2, &frame()));
     assert!(b.udp_recv().is_some());
     assert!(c.udp_recv().is_none(), "non-viewer does not get shared audio");
+}
+
+
+/// 第 98 项：管理员、频道的创建者能改 / 删自己的频道（别人的不行）、管理员排序、指挥、频道列表存盘、同码两处登录先问、最后上线时间
+#[test]
+fn channel_admin_commander_takeover_and_last_seen() {
+    let srv = Server::start(60);
+    let admin = srv.admin(&["gen-code", "--admin", "--note", "boss"]).lines().find(|l| l.starts_with("KH-")).unwrap().to_string();
+    let bob_code = srv.gen_codes(1).remove(0);
+    let mut a = Client::connect(srv.port, &admin, "boss").unwrap();
+    let mut b = Client::connect_full("127.0.0.1", srv.port, &bob_code, "bob", false, None, "dev1", false).unwrap();
+    let state = |m: &ServerMsg| match m {
+        ServerMsg::State { channels, users } => Some((channels.clone(), users.clone())),
+        _ => None,
+    };
+    // 管理员标记
+    let m = a.wait_for(|m| matches!(m, ServerMsg::State { users, .. } if users.len() == 2));
+    let (_, users) = state(&m).unwrap();
+    assert!(users.iter().find(|u| u.name == "boss").unwrap().admin);
+    assert!(!users.iter().find(|u| u.name == "bob").unwrap().admin);
+    // bob 建频道、改自己的名字可以；改默认频道不行
+    b.send(ClientMsg::CreateChannel { name: "新频道".into() });
+    let m = b.wait_for(|m| matches!(m, ServerMsg::State { channels, .. } if channels.iter().any(|c| c.name == "新频道")));
+    let id = state(&m).unwrap().0.iter().find(|c| c.name == "新频道").unwrap().id;
+    b.send(ClientMsg::RenameChannel { channel_id: 1, name: "被改了".into() });
+    b.send(ClientMsg::RenameChannel { channel_id: id, name: "改过的".into() });
+    let m = b.wait_for(|m| matches!(m, ServerMsg::State { channels, .. } if channels.iter().any(|c| c.name == "改过的")));
+    let (chs, _) = state(&m).unwrap();
+    assert!(chs.iter().all(|c| c.name != "被改了"), "bob can't rename a channel he didn't create");
+    assert!(!chs.iter().find(|c| c.id == id).unwrap().owner.is_empty());
+    // bob 不能排序，管理员能
+    b.send(ClientMsg::MoveChannel { channel_id: id, index: 0 });
+    a.send(ClientMsg::MoveChannel { channel_id: id, index: 1 });
+    let m = a.wait_for(|m| matches!(m, ServerMsg::State { channels, .. } if channels.get(1).is_some_and(|c| c.id == id)));
+    assert_ne!(state(&m).unwrap().0[0].id, id);
+    // 指挥：只能指定频道里的人；离开频道就不再是指挥
+    a.send(ClientMsg::JoinChannel { channel_id: id });
+    b.send(ClientMsg::JoinChannel { channel_id: id });
+    a.wait_for(|m| matches!(m, ServerMsg::State { users, .. } if users.iter().filter(|u| u.channel_id == Some(id)).count() == 2));
+    a.send(ClientMsg::SetCommander { channel_id: id, user: Some(b.id) });
+    a.wait_for(|m| matches!(m, ServerMsg::State { channels, .. } if channels.iter().any(|c| c.id == id && c.commander == Some(b.id))));
+    b.send(ClientMsg::LeaveChannel);
+    a.wait_for(|m| matches!(m, ServerMsg::State { channels, .. } if channels.iter().any(|c| c.id == id && c.commander.is_none())));
+    // 频道列表存盘了
+    let saved = std::fs::read_to_string(srv.codes.with_file_name(format!("{}.channels.json", srv.codes.file_stem().unwrap().to_string_lossy()))).unwrap();
+    assert!(saved.contains("改过的"));
+    // 管理员删频道：里面的人挪到第一个频道
+    a.send(ClientMsg::DeleteChannel { channel_id: id });
+    let m = a.wait_for(|m| matches!(m, ServerMsg::State { channels, .. } if channels.iter().all(|c| c.id != id)));
+    let (chs, users) = state(&m).unwrap();
+    assert_eq!(users.iter().find(|u| u.name == "boss").unwrap().channel_id, Some(chs[0].id));
+    // 同码两处登录：另一台设备先被问；确认顶掉后旧的那边收到是哪台设备
+    match Client::connect_full("127.0.0.1", srv.port, &bob_code, "bob", false, None, "dev2", false) {
+        Err(ConnErr::AlreadyOnline(d)) => assert_eq!(d, "dev1"),
+        Err(e) => panic!("{e:?}"),
+        Ok(_) => panic!("should ask first"),
+    }
+    let _b2 = Client::connect_full("127.0.0.1", srv.port, &bob_code, "bob", false, None, "dev2", true).unwrap();
+    match b.wait_for(|m| matches!(m, ServerMsg::Error { .. })) {
+        ServerMsg::Error { message } => assert!(message.contains("dev2"), "{message}"),
+        _ => unreachable!(),
+    }
+    // 最后上线时间：被顶掉时记下了
+    let list = srv.admin(&["list-codes"]);
+    assert!(list.contains("管理员"), "{list}");
+    assert!(list.lines().any(|l| l.contains("test") && (l.contains("今天") || l.contains("在线"))), "{list}");
+    let _ = std::fs::remove_file(srv.codes.with_file_name(format!("{}.channels.json", srv.codes.file_stem().unwrap().to_string_lossy())));
+}
+
+/// 第 98-88 / 91 项：服务器缓存最近 1 秒的声音，听的人要补发就重发（只给同频道的人）
+#[test]
+fn audio_nack_resends_from_cache() {
+    let srv = Server::start(61);
+    let codes = srv.gen_codes(3);
+    let mut a = Client::connect(srv.port, &codes[0], "alice").unwrap();
+    let mut b = Client::connect(srv.port, &codes[1], "bob").unwrap();
+    let mut c = Client::connect(srv.port, &codes[2], "carol").unwrap();
+    a.enable_udp();
+    b.enable_udp();
+    c.enable_udp();
+    both_in(&mut a, &mut b, 1);
+    let f = frame();
+    // 语音：bob 收到 7、8，要 7 再来一遍
+    a.udp_send(udp::VOICE, &udp::client_voice(7, &f));
+    a.udp_send(udp::VOICE, &udp::client_voice(8, &f));
+    assert!(b.udp_recv().is_some() && b.udp_recv().is_some());
+    b.udp_send(udp::AUDIO_NACK, &udp::audio_nack(udp::VOICE, a.id, &[7, 99]));
+    let (k, d) = b.udp_recv().expect("resent voice");
+    assert_eq!(k, udp::VOICE);
+    assert_eq!(udp::read_server_voice(&d).map(|x| (x.0, x.1)), Some((a.id, 7)));
+    assert!(b.udp_recv().is_none(), "seq 99 was never sent");
+    // 伴奏也能补
+    a.send(ClientMsg::SetMusic { name: Some("音乐".into()) });
+    let aid = a.id;
+    b.wait_state(|u| u.iter().any(|x| x.id == aid && x.music.is_some()));
+    a.udp_send(udp::MUSIC, &udp::client_voice(3, &f));
+    assert!(b.udp_recv().is_some());
+    b.udp_send(udp::AUDIO_NACK, &udp::audio_nack(udp::MUSIC, a.id, &[3]));
+    let (k, _) = b.udp_recv().expect("resent music");
+    assert_eq!(k, udp::MUSIC);
+    // 不在频道里的人要不到
+    c.udp_send(udp::AUDIO_NACK, &udp::audio_nack(udp::VOICE, a.id, &[7]));
+    assert!(c.udp_recv().is_none(), "not in the channel");
 }

@@ -197,8 +197,10 @@ info "安装管理命令 $ADMIN"
 cat > "$ADMIN" <<EOF
 #!/usr/bin/env bash
 # VOC 服务器管理（需要 root）
-#   voc gen-code [-n 数量] [--note 备注] [--days 天数]   生成授权码
-#   voc list-codes                                       查看授权码
+#   voc gen-code [-n 数量] [--note 备注] [--days 天数] [--admin] [--addr 公网IP或域名]   生成授权码（--addr 同时打印邀请码和二维码）
+#   voc list-codes [--unused 天数]                       查看授权码和最后上线时间
+#   voc admin add|remove <ID>                            设 / 取消管理员（能改 / 删所有频道、指定指挥）
+#   voc auto-update on|off|status                        每天自动更新（默认关；只升协议相同的版本，有人在线就等）
 #   voc revoke-code <ID> / voc restore-code <ID>          吊销 / 恢复
 #   voc export-users > 文件                              导出全部授权码（用密码加密，换服务器用）
 #   voc import-users 文件                                在新服务器上导入授权码（已有的不动）
@@ -247,6 +249,47 @@ case "\${1:-}" in
     upgrade)
         [ -n "\${2:-}" ] && export VOC_VERSION="\$2"
         exec bash $LIB/get.sh --upgrade ;;
+    auto-update)
+        case "\${2:-status}" in
+            on)
+                cat > /etc/systemd/system/voc-autoupdate.service <<UNIT
+[Unit]
+Description=VOC 服务器自动更新
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/bin/bash $LIB/autoupdate.sh
+UNIT
+                cat > /etc/systemd/system/voc-autoupdate.timer <<UNIT
+[Unit]
+Description=VOC 服务器每天检查一次更新
+
+[Timer]
+OnCalendar=*-*-* 03:00
+RandomizedDelaySec=3h
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+UNIT
+                systemctl daemon-reload
+                systemctl enable --now voc-autoupdate.timer >/dev/null
+                echo "已打开自动更新：每天凌晨 3～6 点之间检查一次；只升协议相同的版本，有人在线就等。日志：journalctl -u voc-autoupdate" ;;
+            off)
+                systemctl disable --now voc-autoupdate.timer >/dev/null 2>&1 || true
+                rm -f /etc/systemd/system/voc-autoupdate.timer /etc/systemd/system/voc-autoupdate.service
+                systemctl daemon-reload
+                echo "已关闭自动更新" ;;
+            now) exec bash $LIB/autoupdate.sh ;;
+            *)
+                if systemctl is-enabled voc-autoupdate.timer >/dev/null 2>&1; then
+                    echo "自动更新：开（下次检查：\$(systemctl show voc-autoupdate.timer -p NextElapseUSecRealtime --value 2>/dev/null)）"
+                else
+                    echo "自动更新：关（sudo voc auto-update on 打开）"
+                fi ;;
+        esac ;;
     export-users|import-users)
         # 导入：文件由 root 打开后从标准输入交给服务账号（服务账号可能读不了你的文件）；密码在终端里输
         if [ "\$1" = import-users ] && [ -n "\${2:-}" ] && [ "\$2" != "-" ]; then
@@ -259,20 +302,24 @@ case "\${1:-}" in
         else
             exec su -s /bin/sh $SVC_USER -c '$BIN "\$1" - --codes $CODES' -- sh "\$1"
         fi ;;
-    gen-code|list-codes|revoke-code|restore-code)
+    gen-code|list-codes|codes|admin|revoke-code|restore-code)
         cd $DATA
         if command -v runuser >/dev/null 2>&1; then
             exec runuser -u $SVC_USER -- $BIN "\$@" --codes $CODES
         else
             exec su -s /bin/sh $SVC_USER -c '$BIN "\$@" --codes $CODES' -- sh "\$@"
         fi ;;
-    *) sed -n '2,13p' "\$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
+    *) grep '^#   ' "\$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
 esac
 EOF
 chmod 0755 "$ADMIN"
 if [ -f "$HERE/get.sh" ]; then
     install -d -m 0755 "$LIB"
     install -m 0755 "$HERE/get.sh" "$LIB/get.sh"
+fi
+if [ -f "$HERE/autoupdate.sh" ]; then
+    install -d -m 0755 "$LIB"
+    install -m 0755 "$HERE/autoupdate.sh" "$LIB/autoupdate.sh"
 fi
 
 # ---------------------------------------------------------------- 时间同步（握手要求时钟偏差 < 10 分钟）
@@ -315,7 +362,7 @@ fi
 # 第一次安装：自动生成一个管理员授权码
 FIRST_CODE=""
 if [ ! -s "$CODES" ] || ! grep -q '"id"' "$CODES" 2>/dev/null; then
-    FIRST_CODE="$("$ADMIN" gen-code --note 管理员 | grep '^KH-' || true)"
+    FIRST_CODE="$("$ADMIN" gen-code --admin --note 管理员 | grep '^KH-' || true)"
 fi
 
 ADDRS="$(hostname -I 2>/dev/null | tr ' ' '\n' | grep -v '^$' | head -3 | tr '\n' ' ' || true)"
@@ -334,9 +381,12 @@ echo
 echo "常用命令："
 echo "  sudo voc gen-code --note 小明        给小明生成授权码"
 echo "  sudo voc gen-code -n 5 --days 30     生成 5 个 30 天有效的授权码"
-echo "  sudo voc list-codes / revoke-code <ID>"
+echo "  sudo voc gen-code --note 小明 --addr 你的公网IP或域名   同时打印邀请码和二维码，对方粘贴 / 扫码就能登录"
+echo "  sudo voc list-codes / revoke-code <ID>   （list-codes 能看到每个码最后上线的时间）"
+echo "  sudo voc admin add <ID>               让别人也能管理频道（第一个授权码已经是管理员）"
 echo "  sudo voc export-users > 授权码备份.txt   换服务器时导出授权码（新服务器上 sudo voc import-users 授权码备份.txt）"
 echo "  sudo voc status / logs / restart"
+echo "  sudo voc auto-update on               每天自动更新（只升协议相同的版本，有人在线就等；默认关）"
 echo "  sudo voc video-limit 1.5             服务器带宽小：转发屏幕共享画面最多 1.5 Mbps（off = 不限）"
 echo "  sudo voc upgrade                     升级到最新版（保留授权码和配置）"
 echo

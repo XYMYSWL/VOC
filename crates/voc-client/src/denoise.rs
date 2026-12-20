@@ -529,3 +529,126 @@ mod rnnoise2_tests {
         }
     }
 }
+
+// ------------------------------------------------------------ 自动灵敏度用的人声概率（第 98-8 项）
+
+/// 只用来判断「是不是人在说话」的 RNNoise（输出丢掉，只要它算的人声概率）。降噪关着也能用，开销很小
+pub struct VadProbe(Rnnoise2);
+
+impl VadProbe {
+    pub fn new() -> Option<Self> {
+        Rnnoise2::new().ok().map(Self)
+    }
+
+    /// 一帧（CAPTURE_FRAME 个样本，48 kHz 单声道）是人声的概率 0～1
+    pub fn prob(&mut self, frame: &[f32]) -> f32 {
+        let r = &mut self.0;
+        for (b, x) in r.buf.iter_mut().zip(frame.iter()) {
+            *b = x * 32767.0;
+        }
+        unsafe { rnnoise_process_frame(r.st, r.out.as_mut_ptr(), r.buf.as_ptr()) }.clamp(0.0, 1.0)
+    }
+}
+
+// ------------------------------------------------------------ 压键盘 / 鼠标声（第 98-11 项）
+
+/// 瞬态抑制：按 1 ms 一块看能量，突然比最近的平均高 10 dB 以上、而且主要是高频（敲键盘、点鼠标那种「咔」；
+/// 说话开头的能量主要在低频，不算）就压下去：
+/// 不在说话时压 20 dB，说话时只压 6 dB（不伤人声）；压住约 30 ms，再用约 40 ms 慢慢放开。
+/// 没有前瞻（不加延迟），所以冲击声最开头约 1 ms 会漏过去；剩下的大部分能压掉
+pub struct KeyClick {
+    avg: f32,
+    gain: f32,
+    target: f32,
+    hold: u32,
+    /// 上一块最后一个样本（算相邻差分用）
+    last: f32,
+}
+
+const KC_BLOCK: usize = 48; // 1 ms @ 48 kHz
+
+impl Default for KeyClick {
+    fn default() -> Self {
+        Self { avg: 1e-6, gain: 1.0, target: 1.0, hold: 0, last: 0.0 }
+    }
+}
+
+impl KeyClick {
+    /// voice_prob：这一帧是人声的概率（[`VadProbe::prob`]）
+    pub fn process(&mut self, frame: &mut [f32], voice_prob: f32) {
+        for block in frame.chunks_mut(KC_BLOCK) {
+            let e = block.iter().map(|x| x * x).sum::<f32>() / block.len() as f32;
+            // 高频占比：相邻样本差分的能量 / 能量（纯正弦 = 4·sin²(ω/2)：人声 3 kHz 以下 < 0.15，咔哒声 > 0.35）
+            let mut prev = self.last;
+            let d = block.iter().map(|x| {
+                let v = x - prev;
+                prev = *x;
+                v * v
+            });
+            let hf = d.sum::<f32>() / block.len() as f32 / e.max(1e-12);
+            self.last = *block.last().unwrap_or(&0.0);
+            if e > self.avg * 10.0 && e > 1e-6 && hf > 0.35 {
+                self.target = if voice_prob >= 0.5 { 0.5 } else { 0.1 };
+                self.hold = 30;
+            } else if self.hold > 0 {
+                self.hold -= 1;
+            } else {
+                self.target = 1.0;
+            }
+            let start = self.gain;
+            // 压：立刻；放：每毫秒走剩下的 10%（约 40 ms 回到原样）
+            let end = if self.target < self.gain { self.target } else { self.gain + (self.target - self.gain) * 0.1 };
+            let n = block.len() as f32;
+            for (i, x) in block.iter_mut().enumerate() {
+                *x *= start + (end - start) * (i as f32 + 1.0) / n;
+            }
+            self.gain = end;
+            // 平均能量只按「没被当成冲击」的部分慢慢跟，冲击本身不把平均拉高
+            let e_for_avg = e.min(self.avg * 3.0);
+            self.avg = self.avg * 0.95 + e_for_avg * 0.05;
+        }
+    }
+}
+
+#[cfg(test)]
+mod keyclick_tests {
+    use super::*;
+
+    #[test]
+    fn clicks_are_pushed_down_and_steady_sound_is_not() {
+        // 稳定的底噪 + 中间一下「咔」
+        let mut kc = KeyClick::default();
+        let tone = |i: usize| 0.01 * ((i as f32) * 0.07).sin();
+        let mut warm: Vec<f32> = (0..4800).map(tone).collect();
+        kc.process(&mut warm, 0.0);
+        let mut f: Vec<f32> = (0..480).map(|i| tone(i) + if (100..400).contains(&i) { 0.6 * ((i as f32) * 1.3).sin() } else { 0.0 }).collect();
+        let before: f32 = f[150..400].iter().map(|x| x * x).sum();
+        kc.process(&mut f, 0.0);
+        let after: f32 = f[150..400].iter().map(|x| x * x).sum();
+        assert!(after < before * 0.05, "click energy {before} -> {after}");
+        // 说话开头（低频、突然变大）不当成咔哒声
+        let mut kc4 = KeyClick::default();
+        let mut w4: Vec<f32> = (0..4800).map(tone).collect();
+        kc4.process(&mut w4, 0.0);
+        let mut v: Vec<f32> = (0..480).map(|i| tone(i) + if i >= 100 { 0.5 * ((i as f32) * 0.03).sin() } else { 0.0 }).collect();
+        let vb: f32 = v[150..400].iter().map(|x| x * x).sum();
+        kc4.process(&mut v, 0.0);
+        let va: f32 = v[150..400].iter().map(|x| x * x).sum();
+        assert!(va > vb * 0.95, "voice onset kept: {vb} -> {va}");
+        // 说话时压得轻
+        let mut kc2 = KeyClick::default();
+        let mut w2: Vec<f32> = (0..4800).map(tone).collect();
+        kc2.process(&mut w2, 0.9);
+        let mut g: Vec<f32> = (0..480).map(|i| tone(i) + if (100..400).contains(&i) { 0.6 * ((i as f32) * 1.3).sin() } else { 0.0 }).collect();
+        kc2.process(&mut g, 0.9);
+        let after2: f32 = g[150..400].iter().map(|x| x * x).sum();
+        assert!(after2 > after * 5.0 && after2 < before);
+        // 稳定的声音（没有冲击）几乎不变
+        let mut kc3 = KeyClick::default();
+        let mut s: Vec<f32> = (0..9600).map(|i| 0.3 * ((i as f32) * 0.05).sin()).collect();
+        let orig = s.clone();
+        kc3.process(&mut s, 0.0);
+        let diff: f32 = s[4800..].iter().zip(&orig[4800..]).map(|(a, b)| (a - b).abs()).sum::<f32>() / 4800.0;
+        assert!(diff < 1e-3, "{diff}");
+    }
+}

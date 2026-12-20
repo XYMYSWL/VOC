@@ -11,6 +11,7 @@
 #   VOC_TARBALL_URL=...     从指定地址下载安装包（仍用 GitHub 公布的 SHA-256 校验）
 #   VOC_SHA256=...          手动给安装包的 SHA-256（服务器连不上 GitHub 接口、又要经镜像下载时用）
 #   VOC_INSECURE=1          经镜像下载又没有校验值时，确认跳过校验（不建议）
+#   VOC_REQUIRE_PROTOCOL=7  只在新版本的协议版本是这个时才装（自动更新用：协议变了就不自动升）
 #
 # 安全：经镜像 / 自定义地址下载时必须能校验 SHA-256，否则停止安装（0.6 起；以前会跳过校验继续装）。
 #
@@ -119,6 +120,20 @@ fi
 
 tar -xzf "$TMP/$ASSET" -C "$TMP"
 [ -f "$TMP/voc-server-linux/install.sh" ] || die "安装包内容不对"
+
+# 自动更新：新版本的协议和现在的不一样就不装（客户端可能连不上，要管理员自己决定）
+if [ -n "${VOC_REQUIRE_PROTOCOL:-}" ]; then
+    case "$(uname -m)" in
+        x86_64|amd64) ARCH=x86_64 ;;
+        aarch64|arm64) ARCH=aarch64 ;;
+        *) die "不支持的架构：$(uname -m)" ;;
+    esac
+    NEWP="$("$TMP/voc-server-linux/bin/$ARCH/voc-server" --protocol 2>/dev/null || true)"
+    if [ "$NEWP" != "$VOC_REQUIRE_PROTOCOL" ]; then
+        info "新版本 ${TAG:-} 的协议（${NEWP:-未知}）和现在的（$VOC_REQUIRE_PROTOCOL）不一样，不自动升级。要升级请手动运行：sudo voc upgrade"
+        exit 0
+    fi
+fi
 
 ARGS=("$@")
 if [ -n "$OLD" ]; then

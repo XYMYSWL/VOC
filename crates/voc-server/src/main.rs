@@ -38,6 +38,9 @@ const UPLOAD_TTL: Duration = Duration::from_secs(120);
 struct User {
     name: String,
     code_id: String,
+    /// 设备名（第 98-86 项，客户端自己报的，旧版本为空）、登录时刻（Unix 毫秒）
+    device: String,
+    since: u64,
     channel: Option<u32>,
     muted: bool,
     deafened: bool,
@@ -273,6 +276,11 @@ struct State {
     users: HashMap<u32, User>,
     addr_map: HashMap<SocketAddr, u32>,
     channels: Vec<ChannelInfo>,
+    /// 最近转发过的语音 / 伴奏 / 共享声音（第 98-88 / 91 项）：(发送者, 类型) → (序号, 已加好发送者编号的内容, 时刻)，最多 1 秒
+    audio_cache: HashMap<(u32, u8), std::collections::VecDeque<(u16, Vec<u8>, Instant)>>,
+    /// 频道 → 创建者的授权码 ID（第 98-30 项；配置里的默认频道没有）。频道列表存在授权码文件旁边（.channels.json）
+    channel_owner: HashMap<u32, String>,
+    channels_path: PathBuf,
     next_user: u32,
     next_channel: u32,
     codes: CodeStore,
@@ -366,10 +374,17 @@ impl State {
                 simulcast: u.sharing.is_some() && u.simulcast,
                 rtx: u.sharing.is_some() && u.rtx,
                 share_p2p_only: u.sharing.is_some() && u.share_p2p_only,
+                admin: self.codes.find(&u.code_id).is_some_and(|e| e.admin),
             })
             .collect();
         users.sort_by_key(|u| u.id);
-        ServerMsg::State { channels: self.channels.clone(), users }
+        // 指挥（第 98-26 项）离开了这个频道就不再是指挥
+        let channels = self
+            .channels
+            .iter()
+            .map(|c| ChannelInfo { commander: c.commander.filter(|id| self.users.get(id).is_some_and(|u| u.channel == Some(c.id))), ..c.clone() })
+            .collect();
+        ServerMsg::State { channels, users }
     }
 
     fn broadcast(&self, msg: &ServerMsg) {
@@ -380,6 +395,26 @@ impl State {
 
     fn broadcast_state(&self) {
         self.broadcast(&self.snapshot());
+    }
+
+    /// 管理员（第 98-0a 项）
+    fn is_admin(&self, uid: u32) -> bool {
+        self.users.get(&uid).and_then(|u| self.codes.find(&u.code_id)).is_some_and(|e| e.admin)
+    }
+
+    /// 能不能改 / 删这个频道：管理员，或频道的创建者（第 98-30 项）
+    fn can_edit_channel(&self, uid: u32, ch: u32) -> bool {
+        self.is_admin(uid) || self.users.get(&uid).is_some_and(|u| self.channel_owner.get(&ch) == Some(&u.code_id))
+    }
+
+    /// 把频道列表存起来（重启后还在）
+    fn save_channels(&self) {
+        let list: Vec<SavedChannel> = self.channels.iter().map(|c| SavedChannel { name: c.name.clone(), owner: self.channel_owner.get(&c.id).cloned().unwrap_or_default() }).collect();
+        let tmp = self.channels_path.with_extension("json.tmp");
+        let ok = std::fs::write(&tmp, serde_json::to_string_pretty(&list).unwrap_or_default()).and_then(|_| std::fs::rename(&tmp, &self.channels_path));
+        if let Err(e) = ok {
+            eprintln!("[VOC] 保存频道列表失败：{e}");
+        }
     }
 
     fn system(&self, text: String) {
@@ -446,6 +481,16 @@ impl State {
     fn remove_user(&mut self, id: u32) -> Option<User> {
         self.punch_seen.retain(|k| k.0 != id && k.1 != id);
         let u = self.users.remove(&id)?;
+        self.audio_cache.retain(|(f, _), _| *f != id);
+        // 最后上线时间（第 98-111 项）
+        if let Err(e) = codes::touch_last_seen(self.codes.path(), std::slice::from_ref(&u.code_id), now_millis()) {
+            eprintln!("[VOC] 记最后上线时间失败：{e}");
+        }
+        for c in self.channels.iter_mut() {
+            if c.commander == Some(id) {
+                c.commander = None;
+            }
+        }
         for o in self.users.values_mut() {
             o.watching.remove(&id);
         }
@@ -510,6 +555,9 @@ impl State {
             _ => u.direct_video.clone(),
         };
         let payload = udp::server_voice(from, seq, frame);
+        if kind != udp::CURSOR {
+            self.cache_audio(from, kind, seq, &payload);
+        }
         let mut out = Vec::new();
         for (id, other) in self.users.iter_mut() {
             if *id == from || other.channel != Some(ch) || other.deafened || direct.contains(id) {
@@ -1042,12 +1090,45 @@ impl State {
     }
 
     /// 把一帧语音转发给同频道成员。TCP 隧道用户直接塞进其发送队列；返回需要发出的 UDP 包。
+    /// 记下转发过的声音（最近 1 秒、最多 100 包），听的人丢了可以补（第 98-88 / 91 项）
+    fn cache_audio(&mut self, from: u32, kind: u8, seq: u16, payload: &[u8]) {
+        let q = self.audio_cache.entry((from, kind)).or_default();
+        let now = Instant::now();
+        q.push_back((seq, payload.to_vec(), now));
+        while q.len() > 100 || q.front().is_some_and(|(_, _, t)| now.duration_since(*t) > Duration::from_secs(1)) {
+            q.pop_front();
+        }
+    }
+
+    /// 听的人要补发（udp::AUDIO_NACK）：同频道、没静音的人才给；每次最多 16 包
+    fn on_audio_nack(&mut self, uid: u32, data: &[u8]) -> Vec<(SocketAddr, Vec<u8>)> {
+        let Some((kind, from, seqs)) = udp::read_audio_nack(data) else { return Vec::new() };
+        let ch = self.users.get(&from).and_then(|u| u.channel);
+        let Some(me) = self.users.get_mut(&uid) else { return Vec::new() };
+        let (Some(addr), true) = (me.udp, me.voice_udp) else { return Vec::new() };
+        if ch.is_none() || me.channel != ch || me.deafened {
+            return Vec::new();
+        }
+        let Some(q) = self.audio_cache.get(&(from, kind)) else { return Vec::new() };
+        let mut out = Vec::new();
+        for s in seqs {
+            if let Some((_, p, _)) = q.iter().find(|(qs, _, _)| *qs == s) {
+                let mut pkt = Vec::with_capacity(p.len() + 64);
+                me.udp_seal.seal(kind, p, &mut pkt);
+                out.push((addr, pkt));
+            }
+        }
+        self.sec_bytes.0 += out.iter().map(|(_, p)| p.len() as u64).sum::<u64>();
+        out
+    }
+
     fn forward_voice(&mut self, from: u32, seq: u16, frame: &[u8]) -> Vec<(SocketAddr, Vec<u8>)> {
         let Some(u) = self.users.get(&from) else { return Vec::new() };
         let (Some(ch), false) = (u.channel, u.muted) else { return Vec::new() };
         let direct = u.direct.clone();
         let relayed: HashSet<u32> = self.relays.keys().filter(|(f, _)| *f == from).map(|(_, t)| *t).collect();
         let payload = udp::server_voice(from, seq, frame);
+        self.cache_audio(from, udp::VOICE, seq, &payload);
         let mut out = Vec::new();
         for (id, other) in self.users.iter_mut() {
             // 语音优先改经服务器的：不管名单上怎么说都转（说话的人那边也会改发给服务器）
@@ -1117,8 +1198,11 @@ VOC 服务器
   voc-server status [--codes 文件]
 
 管理授权码（服务器运行中也可以执行，立即生效）：
-  voc-server gen-code [-n 数量] [--note 备注] [--days 有效天数] [--codes 文件]
-  voc-server list-codes [--codes 文件]
+  voc-server gen-code [-n 数量] [--note 备注] [--days 有效天数] [--admin] [--addr 公网IP或域名] [--codes 文件]
+                   --admin 生成管理员授权码（能改 / 删所有频道、指定指挥）
+                   --addr  同时打印邀请码和二维码（也可以设环境变量 VOC_PUBLIC_ADDR）
+  voc-server list-codes [--unused 天数] [--codes 文件]   列出授权码和最后上线时间；--unused 只列这么多天没上线的
+  voc-server admin add|remove <ID> [--codes 文件]     设 / 取消管理员
   voc-server revoke-code <ID>   [--codes 文件]   吊销（在线的人会被立即踢下线）
   voc-server restore-code <ID>  [--codes 文件]   取消吊销
 
@@ -1127,7 +1211,8 @@ VOC 服务器
   voc-server import-users [文件] [--codes 文件]    在新服务器上导入（不带文件 = 从标准输入读），已有的授权码不动
   密码在终端里输入（不显示）；脚本里用可以设环境变量 VOC_USERS_PASSWORD
 
-  voc-server --version   显示版本";
+  voc-server --version   显示版本
+  voc-server --protocol  显示协议版本（自动更新用）";
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -1143,6 +1228,10 @@ fn main() {
         } else if a == "-V" || a == "--version" {
             println!("voc-server {}", env!("CARGO_PKG_VERSION"));
             return;
+        } else if a == "--protocol" {
+            // 自动更新用（第 98-110 项）：协议版本一样的新版本才自动升
+            println!("{}", voc_proto::PROTOCOL_VERSION);
+            return;
         } else {
             rest.push(a);
         }
@@ -1151,7 +1240,18 @@ fn main() {
     match rest.first().map(String::as_str) {
         Some("gen-code") => cmd_gen(&codes_path, &rest[1..]),
         Some("status") => cmd_status(&codes_path),
-        Some("list-codes") => cmd_list(&codes_path),
+        Some("list-codes") | Some("codes") => cmd_list(&codes_path, &rest[1..]),
+        Some("admin") => {
+            // voc-server admin add|remove <ID>（第 98-0a 项）
+            let (Some(op), Some(id)) = (rest.get(1), rest.get(2)) else { die("用法：voc-server admin add|remove <ID>") };
+            let on = match op.as_str() {
+                "add" => true,
+                "remove" => false,
+                _ => die("用法：voc-server admin add|remove <ID>"),
+            };
+            codes::set_admin(&codes_path, id, on).unwrap_or_else(|e| die(&e));
+            println!("{}：{id}（在线的人重新登录后生效）", if on { "已设为管理员" } else { "已取消管理员" });
+        }
         Some("export-users") => cmd_export_users(&codes_path),
         Some("import-users") => cmd_import_users(&codes_path, rest.get(1).map(String::as_str)),
         Some("revoke-code") | Some("restore-code") => {
@@ -1214,7 +1314,9 @@ fn parse_run(args: &[String], codes: PathBuf) -> Config {
 }
 
 fn cmd_gen(path: &std::path::Path, args: &[String]) {
-    let (mut n, mut note, mut days) = (1usize, String::new(), None);
+    let (mut n, mut note, mut days, mut admin) = (1usize, String::new(), None, false);
+    // 邀请码 / 二维码要服务器的公网地址（第 98-2 项）：--addr，或环境变量 VOC_PUBLIC_ADDR
+    let mut addr = std::env::var("VOC_PUBLIC_ADDR").unwrap_or_default();
     let mut it = args.iter();
     while let Some(a) = it.next() {
         let mut val = || it.next().cloned().unwrap_or_else(|| die(&format!("{a} 需要一个参数")));
@@ -1222,13 +1324,42 @@ fn cmd_gen(path: &std::path::Path, args: &[String]) {
             "-n" | "--count" => n = val().parse().unwrap_or_else(|_| die("数量必须是数字")),
             "--note" => note = val(),
             "--days" => days = Some(val().parse().unwrap_or_else(|_| die("天数必须是数字"))),
+            "--admin" => admin = true,
+            "--addr" => addr = val(),
             other => die(&format!("未知参数：{other}")),
         }
     }
-    let codes = codes::generate(path, n.clamp(1, 1000), &note, days).unwrap_or_else(|e| die(&e));
-    println!("已生成 {} 个授权码（只显示这一次，请妥善发给对应的人）：", codes.len());
-    for c in codes {
+    let codes = codes::generate(path, n.clamp(1, 1000), &note, days, admin).unwrap_or_else(|e| die(&e));
+    println!("已生成 {} 个{}授权码（只显示这一次，请妥善发给对应的人）：", codes.len(), if admin { "管理员" } else { "" });
+    let addr = addr.trim().to_string();
+    for c in &codes {
         println!("{}", c.display());
+    }
+    if addr.is_empty() {
+        println!("（加上 --addr 你的公网IP或域名，会同时打印邀请码和二维码：对方粘贴邀请码或用手机扫码就能直接登录）");
+        return;
+    }
+    for c in &codes {
+        let inv = voc_proto::Invite { addr: addr.clone(), code: c.display(), note: note.clone() }.encode();
+        println!();
+        println!("邀请码（在 VOC 登录页的「服务器地址」里粘贴，地址和授权码会自动填好）：");
+        println!("{inv}");
+        if n == 1 {
+            print_qr(&inv);
+        }
+    }
+    println!();
+    println!("邀请码和二维码等于授权码本身：只私下发给要邀请的人，不要发到公开的群或网页上。");
+}
+
+/// 终端里打印二维码（上下两格拼成一个字符）
+fn print_qr(text: &str) {
+    match qrcode::QrCode::new(text.as_bytes()) {
+        Ok(q) => {
+            let s = q.render::<qrcode::render::unicode::Dense1x2>().dark_color(qrcode::render::unicode::Dense1x2::Light).light_color(qrcode::render::unicode::Dense1x2::Dark).quiet_zone(true).build();
+            println!("{s}");
+        }
+        Err(e) => println!("（二维码生成失败：{e}）"),
     }
 }
 
@@ -1315,6 +1446,35 @@ fn cmd_import_users(path: &std::path::Path, file: Option<&str>) {
     }
 }
 
+/// 存起来的频道（第 98-0b 项）：名字 + 创建者的授权码 ID（配置里的默认频道为空）
+#[derive(serde::Serialize, serde::Deserialize)]
+struct SavedChannel {
+    name: String,
+    #[serde(default)]
+    owner: String,
+}
+
+fn channels_path(codes: &std::path::Path) -> PathBuf {
+    let stem = codes.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "voc".into());
+    codes.with_file_name(format!("{stem}.channels.json"))
+}
+
+/// 运行中的服务器每 5 秒写一次的在线授权码（一行一个 ID，第 98-111 项）
+fn online_path(codes: &std::path::Path) -> PathBuf {
+    let stem = codes.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "voc".into());
+    codes.with_file_name(format!("{stem}.online.txt"))
+}
+
+/// 现在在线的授权码 ID（服务器没在运行 / 文件超过 15 秒没更新时为空）
+fn online_codes(codes: &std::path::Path) -> Vec<String> {
+    let p = online_path(codes);
+    let fresh = std::fs::metadata(&p).and_then(|m| m.modified()).ok().and_then(|m| m.elapsed().ok()).is_some_and(|d| d.as_secs() <= 15);
+    if !fresh {
+        return Vec::new();
+    }
+    std::fs::read_to_string(p).map(|t| t.lines().map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect()).unwrap_or_default()
+}
+
 /// 运行中的服务器每 5 秒写一次的状态文件（在授权码文件旁边）
 fn status_path(codes: &std::path::Path) -> PathBuf {
     let stem = codes.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "voc".into());
@@ -1335,28 +1495,52 @@ fn cmd_status(codes: &std::path::Path) {
     }
 }
 
-fn cmd_list(path: &std::path::Path) {
+fn cmd_list(path: &std::path::Path, args: &[String]) {
     let entries = codes::read_file(path).unwrap_or_else(|e| die(&e));
     if entries.is_empty() {
         println!("还没有授权码。用 `voc-server gen-code` 生成。");
         return;
     }
+    // --unused 天数：只列这么多天没上线过的（第 98-111 项，方便清理）
+    let unused: Option<u64> = match args.iter().position(|a| a == "--unused") {
+        Some(i) => Some(args.get(i + 1).and_then(|v| v.parse().ok()).unwrap_or_else(|| die("--unused 需要天数"))),
+        None => None,
+    };
     let now = now_millis();
-    println!("{:<10} {:<8} {:<12} 备注", "ID", "状态", "到期");
+    let online: Vec<String> = online_codes(path);
+    println!("{:<10} {:<8} {:<10} {:<12} {:<12} 备注", "ID", "状态", "身份", "到期", "最后上线");
     for e in entries {
+        let idle_days = e.last_seen.map(|t| now.saturating_sub(t) / 86_400_000).unwrap_or(u64::MAX);
+        if unused.is_some_and(|d| idle_days < d || online.contains(&e.id)) {
+            continue;
+        }
         let status = match e.check(now) {
             Ok(()) => "可用",
             Err(_) if e.revoked => "已吊销",
             Err(_) => "已过期",
         };
         let exp = e.expires.map(|x| format!("{} 天后", (x.saturating_sub(now)) / 86_400_000)).unwrap_or("永久".into());
-        println!("{:<10} {:<8} {:<12} {}", e.id, status, exp, e.note);
+        let seen = if online.contains(&e.id) {
+            "在线".to_string()
+        } else {
+            match e.last_seen {
+                None => "从未".into(),
+                Some(_) if idle_days == 0 => "今天".into(),
+                Some(_) => format!("{idle_days} 天前"),
+            }
+        };
+        println!("{:<10} {:<8} {:<10} {:<12} {:<12} {}", e.id, status, if e.admin { "管理员" } else { "成员" }, exp, seen, e.note);
     }
 }
 
 // ------------------------------------------------------------ 运行
 
 async fn run(cfg: Config) -> std::io::Result<()> {
+    match codes::migrate_admin(&cfg.codes) {
+        Ok(ids) if !ids.is_empty() => println!("[VOC] 已把安装时生成的管理员授权码设为管理员：{}（`voc admin add <ID>` 可以再加）", ids.join(", ")),
+        Err(e) => eprintln!("[VOC] {e}"),
+        _ => {}
+    }
     let codes = CodeStore::open(cfg.codes.clone()).map_err(std::io::Error::other)?;
     let tcp = TcpListener::bind(cfg.bind).await?;
     let udp_sock = Arc::new(bind_udp(cfg.bind)?);
@@ -1391,8 +1575,27 @@ async fn run(cfg: Config) -> std::io::Result<()> {
         _ => String::new(),
     };
 
-    let channels: Vec<ChannelInfo> =
-        cfg.channels.iter().enumerate().map(|(i, n)| ChannelInfo { id: i as u32 + 1, name: n.clone() }).collect();
+    // 频道列表（第 98-0b 项）：改过就从 .channels.json 读（重启不丢），没有就用配置里的
+    let channels_path = channels_path(&cfg.codes);
+    let saved: Option<Vec<SavedChannel>> = std::fs::read_to_string(&channels_path).ok().and_then(|t| serde_json::from_str(&t).ok()).filter(|v: &Vec<SavedChannel>| !v.is_empty());
+    let mut channel_owner = HashMap::new();
+    let channels: Vec<ChannelInfo> = match &saved {
+        Some(list) => list
+            .iter()
+            .enumerate()
+            .map(|(i, c)| {
+                let id = i as u32 + 1;
+                if !c.owner.is_empty() {
+                    channel_owner.insert(id, c.owner.clone());
+                }
+                ChannelInfo { id, name: c.name.clone(), owner: if c.owner.is_empty() { String::new() } else { code_tag(&c.owner) }, commander: None }
+            })
+            .collect(),
+        None => cfg.channels.iter().enumerate().map(|(i, n)| ChannelInfo { id: i as u32 + 1, name: n.clone(), owner: String::new(), commander: None }).collect(),
+    };
+    if saved.is_some() {
+        println!("[VOC] 频道列表来自 {}（要按配置重置就删掉它）", channels_path.display());
+    }
     let n_codes = codes.entries.iter().filter(|e| e.check(now_millis()).is_ok()).count();
     let state: Shared = Arc::new(Mutex::new(State {
         server_name: cfg.name.clone(),
@@ -1404,6 +1607,9 @@ async fn run(cfg: Config) -> std::io::Result<()> {
         next_user: 1,
         next_channel: channels.len() as u32 + 1,
         channels,
+        audio_cache: HashMap::new(),
+        channel_owner,
+        channels_path,
         users: HashMap::new(),
         addr_map: HashMap::new(),
         codes,
@@ -1437,7 +1643,7 @@ async fn run(cfg: Config) -> std::io::Result<()> {
 
     tokio::spawn(udp_loop(state.clone(), udp_sock.clone()));
     state.lock().unwrap().probe_listening = probe_sock.is_some();
-    tokio::spawn(status_loop(state.clone(), status_path(&cfg.codes), port));
+    tokio::spawn(status_loop(state.clone(), status_path(&cfg.codes), port, cfg.codes.clone()));
     if let Some(p) = probe_sock {
         println!("[VOC] NAT 探测：UDP {}（云服务器的安全组也要放行这个 UDP 端口）", p.local_addr()?.port());
         if let Some(p2) = &probe2_sock {
@@ -1695,8 +1901,11 @@ async fn handle_client(state: Shared, udp_sock: Arc<UdpSocket>, stream: TcpStrea
         .ok()
         .flatten()
         .ok_or("登录超时")?;
-    let (name, version, can_resume, resume) = match (hello.0, serde_json::from_slice::<ClientMsg>(&hello.1)) {
-        (KIND_JSON, Ok(ClientMsg::Hello { name, version, can_resume, resume })) => (name.trim().to_string(), version, can_resume, resume),
+    let (name, version, can_resume, resume, device, takeover) = match (hello.0, serde_json::from_slice::<ClientMsg>(&hello.1)) {
+        (KIND_JSON, Ok(ClientMsg::Hello { name, version, can_resume, resume, device, takeover })) => {
+            let device: String = device.chars().filter(|c| !c.is_control()).take(40).collect::<String>().trim().to_string();
+            (name.trim().to_string(), version, can_resume, resume, device, takeover)
+        }
         _ => return Err("第一条消息必须是 hello".into()),
     };
     let err = {
@@ -1752,16 +1961,32 @@ async fn handle_client(state: Shared, udp_sock: Arc<UdpSocket>, stream: TcpStrea
         close_with(rd, wr, &reject(&mut sealer, voc_proto::RESUME_FAILED.into())).await;
         return Ok(());
     }
+    // 同一授权码只允许一个在线。新客户端（报了设备名）、那边是另一台设备而且还在线：先问要不要顶掉（第 98-86 项）
+    if resumed.is_none() && !device.is_empty() && !takeover {
+        let other = {
+            let st = state.lock().unwrap();
+            st.users.values().find(|u| u.code_id == entry.id && u.detached.is_none() && !u.device.is_empty() && u.device != device).map(|u| (u.device.clone(), u.since))
+        };
+        if let Some((dev, since)) = other {
+            let msg = sealer.seal(KIND_JSON, serde_json::to_string(&ServerMsg::AlreadyOnline { device: dev, since }).unwrap().as_bytes());
+            close_with(rd, wr, &msg).await;
+            return Ok(());
+        }
+    }
     let user_id = if let Some(id) = resumed {
         println!("[{addr}] #{id} 断线后恢复了连接");
         id
     } else {
         let mut st = state.lock().unwrap();
-        // 同一授权码只允许一个在线：踢掉旧的
         let old: Vec<u32> = st.users.iter().filter(|(_, u)| u.code_id == entry.id).map(|(id, _)| *id).collect();
         for id in old {
             if let Some(u) = st.remove_user(id) {
-                u.send(ServerMsg::Error { message: "你的授权码在其他地方登录了".into() });
+                let message = if device.is_empty() || u.device == device {
+                    "你的授权码在其他地方登录了".to_string()
+                } else {
+                    format!("你的授权码在「{device}」登录了；如果不是你本人，请找管理员吊销这个授权码")
+                };
+                u.send(ServerMsg::Error { message });
                 u.kick.notify_one();
             }
         }
@@ -1778,6 +2003,9 @@ async fn handle_client(state: Shared, udp_sock: Arc<UdpSocket>, stream: TcpStrea
                 voc_proto::FEATURE_SHARE_AUDIO_ROUTE.into(),
                 voc_proto::FEATURE_PUNCH.into(),
                 voc_proto::FEATURE_SPEEDTEST.into(),
+                voc_proto::FEATURE_CHANNELS2.into(),
+                voc_proto::FEATURE_TAKEOVER.into(),
+                voc_proto::FEATURE_AUDIO_NACK.into(),
             ],
             probe_port: st.probe_port,
             probe2: st.probe2.clone(),
@@ -1788,6 +2016,8 @@ async fn handle_client(state: Shared, udp_sock: Arc<UdpSocket>, stream: TcpStrea
             User {
                 name: name.clone(),
                 code_id: entry.id.clone(),
+                device: device.clone(),
+                since: now_millis(),
                 channel: None,
                 muted: false,
                 deafened: false,
@@ -2044,10 +2274,89 @@ fn handle_msg_locked(st: &mut State, uid: u32, msg: ClientMsg) {
             }
             let id = st.next_channel;
             st.next_channel += 1;
-            st.channels.push(ChannelInfo { id, name: name.clone() });
+            let code = st.users.get(&uid).map(|u| u.code_id.clone()).unwrap_or_default();
+            st.channels.push(ChannelInfo { id, name: name.clone(), owner: code_tag(&code), commander: None });
+            st.channel_owner.insert(id, code);
+            st.save_channels();
             let uname = st.users.get(&uid).map(|u| u.name.clone()).unwrap_or_default();
             st.broadcast_state();
             st.system(format!("{uname} 创建了语音频道「{name}」"));
+        }
+        // 第 98-30 项：改名 / 删除 / 排序；第 98-26 项：指挥
+        ClientMsg::RenameChannel { channel_id, name } => {
+            let name = name.trim().to_string();
+            if name.is_empty() || name.chars().count() > MAX_NAME_LEN || !st.can_edit_channel(uid, channel_id) || st.channels.iter().any(|c| c.name == name) {
+                return;
+            }
+            let Some(c) = st.channels.iter_mut().find(|c| c.id == channel_id) else { return };
+            let old = std::mem::replace(&mut c.name, name.clone());
+            st.save_channels();
+            let uname = st.users.get(&uid).map(|u| u.name.clone()).unwrap_or_default();
+            st.broadcast_state();
+            st.system(format!("{uname} 把语音频道「{old}」改名为「{name}」"));
+        }
+        ClientMsg::DeleteChannel { channel_id } => {
+            if st.channels.len() <= 1 || !st.can_edit_channel(uid, channel_id) {
+                return;
+            }
+            let Some(pos) = st.channels.iter().position(|c| c.id == channel_id) else { return };
+            let removed = st.channels.remove(pos);
+            st.channel_owner.remove(&channel_id);
+            // 里面的人挪到第一个频道（满了就退出语音）
+            let first = st.channels[0].id;
+            let room = MAX_CHANNEL_USERS.saturating_sub(st.users.values().filter(|u| u.channel == Some(first)).count());
+            let inside: Vec<u32> = st.users.iter().filter(|(_, u)| u.channel == Some(channel_id)).map(|(id, _)| *id).collect();
+            for (k, id) in inside.into_iter().enumerate() {
+                if let Some(u) = st.users.get_mut(&id) {
+                    u.channel = (k < room).then_some(first);
+                    u.stats = None;
+                    u.music = None;
+                    u.direct.clear();
+                    u.direct_video.clear();
+                    u.direct_share_audio = None;
+                    u.sharing = None;
+                    u.watching.clear();
+                }
+            }
+            st.save_channels();
+            let uname = st.users.get(&uid).map(|u| u.name.clone()).unwrap_or_default();
+            st.broadcast_state();
+            st.system(format!("{uname} 删除了语音频道「{}」", removed.name));
+            st.push_peers();
+            st.push_watchers();
+            st.push_relays();
+        }
+        ClientMsg::MoveChannel { channel_id, index } => {
+            if !st.is_admin(uid) {
+                return;
+            }
+            let Some(pos) = st.channels.iter().position(|c| c.id == channel_id) else { return };
+            let c = st.channels.remove(pos);
+            let to = (index as usize).min(st.channels.len());
+            st.channels.insert(to, c);
+            st.save_channels();
+            st.broadcast_state();
+        }
+        ClientMsg::SetCommander { channel_id, user } => {
+            if !st.can_edit_channel(uid, channel_id) {
+                return;
+            }
+            // 只能指定在这个频道里的人
+            if user.is_some_and(|id| !st.users.get(&id).is_some_and(|u| u.channel == Some(channel_id))) {
+                return;
+            }
+            let cname = st.channel_name(channel_id);
+            let Some(c) = st.channels.iter_mut().find(|c| c.id == channel_id) else { return };
+            if c.commander == user {
+                return;
+            }
+            c.commander = user;
+            let uname = st.users.get(&uid).map(|u| u.name.clone()).unwrap_or_default();
+            st.broadcast_state();
+            match user.and_then(|id| st.users.get(&id)).map(|u| u.name.clone()) {
+                Some(target) => st.system(format!("{uname} 把 {target} 设为「{cname}」的指挥")),
+                None => st.system(format!("{uname} 取消了「{cname}」的指挥")),
+            }
         }
         ClientMsg::Ping => {
             if let Some(u) = st.users.get(&uid) {
@@ -2337,7 +2646,8 @@ async fn revocation_loop(state: Shared) {
 }
 
 /// 每 5 秒把运行状态写进状态文件（`voc-server status` / `voc status` 读）；按天的直连率每分钟存一次（重启不丢）
-async fn status_loop(state: Shared, path: PathBuf, port: u16) {
+async fn status_loop(state: Shared, path: PathBuf, port: u16, codes_path: PathBuf) {
+    let online_path = online_path(&codes_path);
     let days_path = path.with_file_name(path.file_name().map(|n| n.to_string_lossy().replace(".status.txt", ".p2p-days.txt")).unwrap_or_else(|| "voc.p2p-days.txt".into()));
     let punch_path = path.with_file_name(path.file_name().map(|n| n.to_string_lossy().replace(".status.txt", ".punch-days.txt")).unwrap_or_else(|| "voc.punch-days.txt".into()));
     state.lock().unwrap().p2p_days = std::fs::read_to_string(&days_path).map(|t| parse_p2p_days(&t)).unwrap_or_default();
@@ -2358,6 +2668,20 @@ async fn status_loop(state: Shared, path: PathBuf, port: u16) {
             (st.status_text(port), (ticks % 12 == 0).then(|| (format_p2p_days(&st.p2p_days), format_punch_days(&st.punch_days))))
         };
         let _ = std::fs::write(&path, text);
+        // 在线的授权码（`list-codes` 显示「在线」用，第 98-111 项）；每 10 分钟记一次最后上线时间
+        let online: Vec<String> = {
+            let st = state.lock().unwrap();
+            let mut v: Vec<String> = st.users.values().filter(|u| u.detached.is_none()).map(|u| u.code_id.clone()).collect();
+            v.sort();
+            v.dedup();
+            v
+        };
+        let _ = std::fs::write(&online_path, online.join("\n"));
+        if ticks % 120 == 0 {
+            if let Err(e) = codes::touch_last_seen(&codes_path, &online, voc_proto::now_millis()) {
+                eprintln!("[VOC] 记最后上线时间失败：{e}");
+            }
+        }
         if let Some((d, p)) = days {
             let _ = std::fs::write(&days_path, d);
             let _ = std::fs::write(&punch_path, p);
@@ -2682,6 +3006,7 @@ async fn udp_loop(state: Shared, sock: Arc<UdpSocket>) {
                     out = st.forward_video(uid, &data)
                 }
                 udp::NACK => out = st.on_nack(uid, &data),
+                udp::AUDIO_NACK => out = st.on_audio_nack(uid, &data),
                 udp::SPEED => {
                     // 测上行带宽（第 71 项）：只数字节，最多数 6 秒
                     if let Some((t0, b)) = st.users.get_mut(&uid).and_then(|u| u.speed.as_mut()) {

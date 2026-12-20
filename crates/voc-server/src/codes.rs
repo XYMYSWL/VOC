@@ -19,6 +19,12 @@ pub struct CodeEntry {
     pub expires: Option<u64>,
     #[serde(default)]
     pub revoked: bool,
+    /// 管理员（第 98-0a 项）：能改 / 删所有频道、指定指挥
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub admin: bool,
+    /// 最后一次在线的时刻（Unix 毫秒，第 98-111 项）；只记时间，不记 IP
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_seen: Option<u64>,
 }
 
 impl CodeEntry {
@@ -106,6 +112,10 @@ impl CodeStore {
         }
     }
 
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
     pub fn find(&self, id: &str) -> Option<&CodeEntry> {
         self.entries.iter().find(|e| e.id == id)
     }
@@ -113,7 +123,7 @@ impl CodeStore {
 
 // ------------------------------------------------------------ 命令行管理
 
-pub fn generate(path: &Path, count: usize, note: &str, days: Option<u64>) -> Result<Vec<AuthCode>, String> {
+pub fn generate(path: &Path, count: usize, note: &str, days: Option<u64>, admin: bool) -> Result<Vec<AuthCode>, String> {
     let mut entries = read_file(path)?;
     let now = now_millis();
     let mut out = Vec::new();
@@ -126,6 +136,8 @@ pub fn generate(path: &Path, count: usize, note: &str, days: Option<u64>) -> Res
             created: now,
             expires: days.map(|d| now + d * 86_400_000),
             revoked: false,
+            admin,
+            last_seen: None,
         });
         out.push(code);
     }
@@ -139,6 +151,49 @@ pub fn set_revoked(path: &Path, id: &str, revoked: bool) -> Result<(), String> {
     let e = entries.iter_mut().find(|e| e.id == id).ok_or_else(|| format!("找不到授权码 ID {id}"))?;
     e.revoked = revoked;
     write_file(path, &entries)
+}
+
+/// 设 / 取消管理员（第 98-0a 项）
+pub fn set_admin(path: &Path, id: &str, admin: bool) -> Result<(), String> {
+    let mut entries = read_file(path)?;
+    let id = id.trim().trim_start_matches("KH-").to_ascii_uppercase();
+    let e = entries.iter_mut().find(|e| e.id == id).ok_or_else(|| format!("找不到授权码 ID {id}"))?;
+    e.admin = admin;
+    write_file(path, &entries)
+}
+
+/// 升级到 0.7 时：还没有任何管理员的话，把安装时生成的「管理员」授权码（备注就是「管理员」）设成管理员。返回设了哪些
+pub fn migrate_admin(path: &Path) -> Result<Vec<String>, String> {
+    let mut entries = read_file(path)?;
+    if entries.iter().any(|e| e.admin) {
+        return Ok(Vec::new());
+    }
+    let mut set = Vec::new();
+    for e in entries.iter_mut().filter(|e| e.note.trim() == "管理员" && !e.revoked) {
+        e.admin = true;
+        set.push(e.id.clone());
+    }
+    if !set.is_empty() {
+        write_file(path, &entries)?;
+    }
+    Ok(set)
+}
+
+/// 记下这些授权码现在在线（第 98-111 项）。文件里别的内容不动
+pub fn touch_last_seen(path: &Path, ids: &[String], now: u64) -> Result<(), String> {
+    if ids.is_empty() {
+        return Ok(());
+    }
+    let mut entries = read_file(path)?;
+    let mut changed = false;
+    for e in entries.iter_mut().filter(|e| ids.contains(&e.id)) {
+        e.last_seen = Some(now);
+        changed = true;
+    }
+    if changed {
+        write_file(path, &entries)?;
+    }
+    Ok(())
 }
 
 /// 导出 / 导入授权码时加密用的用途标记（不出现在导出内容里）
@@ -195,7 +250,7 @@ mod tests {
     use super::*;
 
     fn entry(id: &str, psk: &str) -> CodeEntry {
-        CodeEntry { id: id.into(), psk: psk.into(), note: String::new(), created: 0, expires: None, revoked: false }
+        CodeEntry { id: id.into(), psk: psk.into(), note: String::new(), created: 0, expires: None, revoked: false, admin: false, last_seen: None }
     }
 
     #[test]
@@ -205,7 +260,7 @@ mod tests {
         let (a, b) = (dir.join("a.json"), dir.join("b.json"));
         let _ = std::fs::remove_file(&a);
         let _ = std::fs::remove_file(&b);
-        generate(&a, 3, "朋友", Some(30)).unwrap();
+        generate(&a, 3, "朋友", Some(30), false).unwrap();
         set_revoked(&a, &read_file(&a).unwrap()[2].id, true).unwrap();
         let (text, n) = export_users(&a, "correct horse").unwrap();
         assert_eq!(n, 3);
@@ -215,7 +270,7 @@ mod tests {
         assert!(!b.exists(), "wrong password writes nothing");
 
         // 新服务器上已经有一个自己的码，另有一个 ID 撞了但密钥不同
-        generate(&b, 1, "", None).unwrap();
+        generate(&b, 1, "", None, false).unwrap();
         let mut bl = read_file(&b).unwrap();
         bl.push(CodeEntry { id: src[1].id.clone(), ..bl[0].clone() });
         write_file(&b, &bl).unwrap();

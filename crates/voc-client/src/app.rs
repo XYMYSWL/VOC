@@ -15,6 +15,12 @@ use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+mod chanadmin;
+mod chatx;
+mod nethist;
+mod profile;
+mod remote;
+mod sharex;
 mod ui;
 
 #[derive(Serialize, Deserialize)]
@@ -131,6 +137,44 @@ struct Persisted {
     identity_seed: String,
     /// 记住的身份：服务器地址 → 昵称 → 身份指纹
     pins: HashMap<String, HashMap<String, String>>,
+    /// 个人资料（第 98-75～79 项）：头像（JPEG 的 base64）、状态、状态文字、名字颜色、称号。只经端到端加密发给成员
+    avatar: String,
+    status: u8,
+    status_text: String,
+    name_color: Option<u8>,
+    title: String,
+    /// 键盘鼠标多少分钟没动、也没说话就自动显示「离开」（0 = 不自动，第 98-78 项）
+    auto_away_min: u32,
+    /// 聊天字号（百分比，80～160，第 98-58 项）
+    chat_font_pct: u32,
+    /// 自动灵敏度（第 98-8 项）：None = 还没定过（新装默认开，老用户升级后保持手动）
+    vad_auto: Option<bool>,
+    /// 压键盘 / 鼠标声（第 98-11 项），默认关
+    keyclick: bool,
+    /// 立体声麦克风（第 98-17 项），默认关
+    stereo_mic: bool,
+    /// 按流量计费的网络自动开低带宽模式（第 98-95 项），默认开
+    auto_low_metered: bool,
+    /// 语音房间用列表显示（第 98-101 项）
+    room_list: bool,
+    /// 检测到全屏游戏自动进游戏模式（第 98-22 项），默认开
+    game_mode_auto: bool,
+    /// 这台设备的名字（第 98-86 项）：同一个授权码在两台设备登录时，另一边看到的。默认「Windows · 4 位随机」，不含电脑名
+    device_name: String,
+    /// 指挥说话时，其他人的声音压低多少 dB（第 98-26 项；0 = 不压）
+    commander_duck_db: f32,
+    /// 图标样式（第 99-2 项）：0 线条，1 双色（默认），2 实心，3 磁贴
+    icon_style: u8,
+    /// 图标配色：0 跟随主题（默认），1 多彩，2 霓虹，3 晚霞，4 单色，5 自定义
+    icon_pal: u8,
+    /// 自定义配色的颜色
+    icon_custom: [u8; 3],
+    /// 底部控制台只显示图标、不显示文字
+    console_icons_only: bool,
+    /// 紧凑：侧栏成员行、卡片矮一些
+    compact_ui: bool,
+    /// 说话提示用细边框，不画声纹环
+    speak_border: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, Default, PartialEq)]
@@ -279,6 +323,27 @@ impl Default for Persisted {
             sfx_volume: 0.7,
             identity_seed: String::new(),
             pins: HashMap::new(),
+            avatar: String::new(),
+            status: 0,
+            status_text: String::new(),
+            name_color: None,
+            title: String::new(),
+            auto_away_min: 10,
+            chat_font_pct: 100,
+            vad_auto: None,
+            keyclick: false,
+            stereo_mic: false,
+            auto_low_metered: true,
+            room_list: false,
+            game_mode_auto: true,
+            device_name: String::new(),
+            commander_duck_db: 10.0,
+            icon_style: 1,
+            icon_pal: 0,
+            icon_custom: [0xFF, 0x8F, 0xB1],
+            console_icons_only: false,
+            compact_ui: false,
+            speak_border: false,
         }
     }
 }
@@ -312,6 +377,69 @@ fn recall_line(lines: &mut [ChatLine], key: (u32, u64), note: &str) -> bool {
         }
     }
     found
+}
+
+/// 编辑（第 98-43 项）：只改 (发送者, 编号) 这条普通消息，标上编辑时间
+fn apply_edit(lines: &mut [ChatLine], key: (u32, u64), text: &str, at: u64) -> bool {
+    for l in lines.iter_mut() {
+        if let ChatLine::User { id: Some(i), text: t, ext, .. } = l {
+            if *i == key && ext.editable() {
+                *t = text.chars().take(voc_proto::MAX_CHAT_LEN).collect();
+                ext.edited = Some(at);
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// 投票（第 98-55 项）：voter 在 poll 这个投票里选了 choices（越界的选项丢掉，单选只留第一个；空 = 撤票）
+fn apply_vote(lines: &mut [ChatLine], poll: (u32, u64), voter: u32, mut choices: Vec<u8>) {
+    for l in lines.iter_mut() {
+        if let ChatLine::User { id: Some(i), ext, .. } = l {
+            if *i != poll {
+                continue;
+            }
+            if let Some(p) = &mut ext.poll {
+                if p.closed {
+                    return;
+                }
+                choices.retain(|c| (*c as usize) < p.options.len());
+                choices.sort_unstable();
+                choices.dedup();
+                if !p.multi {
+                    choices.truncate(1);
+                }
+                if choices.is_empty() {
+                    p.votes.remove(&voter);
+                } else {
+                    p.votes.insert(voter, choices);
+                }
+            }
+            return;
+        }
+    }
+}
+
+/// 结束投票：只有发起人自己的 (发起人, 编号) 能结束
+fn close_poll(lines: &mut [ChatLine], key: (u32, u64)) {
+    for l in lines.iter_mut() {
+        if let ChatLine::User { id: Some(i), ext, .. } = l {
+            if *i == key {
+                if let Some(p) = &mut ext.poll {
+                    p.closed = true;
+                }
+                return;
+            }
+        }
+    }
+}
+
+/// net::connect 的「在别处在线」错误 → (设备名, 登录时刻)
+fn parse_already_online(e: &str) -> Option<(String, u64)> {
+    let rest = e.strip_prefix(net::ALREADY_ONLINE)?;
+    let (dev, since) = rest.split_once('\t')?;
+    Some((dev.to_string(), since.parse().unwrap_or(0)))
 }
 
 /// 已读（第 93-15 项）：reader 读到了我发的、编号不超过 upto 的消息
@@ -371,6 +499,40 @@ pub(crate) struct MsgExt {
     pub read_by: Vec<u32>,
     /// 我发的频道消息：发出时收得到、会回已读的人（显示「全部已读」用）
     pub readers: Vec<u32>,
+    /// 被发送者编辑过：最后一次编辑的时间（第 98-43 项，显示「已编辑」）
+    pub edited: Option<u64>,
+    /// 投票（第 98-55 项）
+    pub poll: Option<PollState>,
+    /// 小命令的结果：(命令, 参数, 结果)（第 98-56 项）
+    pub cmd: Option<(String, String, String)>,
+}
+
+/// 一个投票的状态：每个人投了哪几项（后投的覆盖先投的）
+pub(crate) struct PollState {
+    pub question: String,
+    pub options: Vec<String>,
+    pub multi: bool,
+    pub votes: std::collections::BTreeMap<u32, Vec<u8>>,
+    pub closed: bool,
+}
+
+impl MsgExt {
+    /// 从收到 / 发出的特殊消息建附加信息
+    pub fn with_special(reply: Option<voc_proto::e2e::ReplyRef>, special: Option<voc_proto::e2e::Special>) -> Self {
+        let mut e = MsgExt { reply, ..Default::default() };
+        match special {
+            Some(voc_proto::e2e::Special::Poll { question, options, multi }) => {
+                e.poll = Some(PollState { question, options, multi, votes: Default::default(), closed: false });
+            }
+            Some(voc_proto::e2e::Special::Cmd { cmd, spec, result }) => e.cmd = Some((cmd, spec, result)),
+            None => {}
+        }
+        e
+    }
+    /// 普通文字消息（能编辑）
+    pub fn editable(&self) -> bool {
+        self.poll.is_none() && self.cmd.is_none()
+    }
 }
 
 /// 私聊里的一个文件传输（状态在 shared 里，传输线程更新）
@@ -740,6 +902,9 @@ pub struct App {
     /// 共享窗口里选「一个窗口」时的候选窗口（第 60-1 项）
     share_windows: Vec<video::ShareWindow>,
     share_pick_window: bool,
+    /// 共享摄像头（第 98-120 项）、列出来的摄像头
+    share_pick_camera: bool,
+    cameras: Vec<crate::camera::CamDevice>,
     share_error: Option<String>,
     views: HashMap<u32, ViewerRef>,
     adding_channel: bool,
@@ -862,6 +1027,37 @@ pub struct App {
     /// 全屏时最后一次动鼠标（2 秒不动就隐藏工具栏）
     fs_mouse_at: std::time::Instant,
     last_xruns: u32,
+    /// 个人资料（第 98-75～79 项）：自动离开中、上次看到的键鼠输入时间、上次有动静的时刻、上次检查
+    auto_away: bool,
+    last_input_tick: u32,
+    last_activity: std::time::Instant,
+    look_checked: std::time::Instant,
+    /// 头像贴图：用户 → (指纹, 贴图)；我的头像单独存
+    faces: HashMap<u32, (String, egui::TextureHandle)>,
+    my_face: Option<(String, egui::TextureHandle)>,
+    avatar_error: Option<String>,
+    /// 正在编辑的消息：(所在标签, 我的消息编号)（第 98-43 项）
+    editing: Option<(Option<String>, u64)>,
+    /// 发起投票的窗口（第 98-55 项）
+    poll_draft: Option<chatx::PollDraft>,
+    /// 网络曲线、信号格、计费网络（第 98-93～95 项）；打开了谁的网络曲线
+    net: nethist::NetHist,
+    net_graph_for: Option<u32>,
+    /// 同一授权码在别处在线（第 98-86 项）：(那边的设备名, 登录时刻)；下次连接带上「顶掉」
+    takeover_ask: Option<(String, u64)>,
+    takeover_next: bool,
+    /// 屏幕共享缩略图（第 98-59 项）
+    sharex: sharex::ShareX,
+    /// 远程控制：我是共享者时（第 98-62 项）
+    rc: remote::RcHost,
+    /// 频道改名 / 删除的小窗口（第 98-30 项）
+    rename_channel: Option<(u32, String)>,
+    delete_channel: Option<(u32, String)>,
+    /// 刚从邀请码填好了地址和授权码（登录页提示一下）
+    invite_filled: bool,
+    /// 游戏模式（第 98-22 项）：前台是全屏程序；上次检查
+    game_mode: bool,
+    game_checked: std::time::Instant,
     demo: Demo,
 }
 
@@ -873,6 +1069,11 @@ pub(crate) struct ViewInfo {
     pub simulcast: bool,
     pub share_audio: bool,
     pub p2p_only: bool,
+    /// 共享者允许画标注（第 98-61 项）、我画标注用的颜色
+    pub annot: bool,
+    pub my_color: u8,
+    /// 共享者允许请求远程控制（第 98-62 项）
+    pub rc: bool,
 }
 
 /// 观看窗口里点了什么（主循环下一次处理；弹出窗口独立刷新，所以不能直接改主界面的状态）
@@ -885,6 +1086,10 @@ pub(crate) struct ViewOut {
     pub go_full: bool,
     pub toggle_pop: bool,
     pub close: bool,
+    /// 画好要发出去的标注（第 98-61 项）
+    pub annots: Vec<voc_proto::e2e::Annot>,
+    /// 要发给共享者的远程控制消息（第 98-62 项）
+    pub rc: Vec<voc_proto::e2e::Rc>,
 }
 
 impl ViewOut {
@@ -920,6 +1125,13 @@ pub(crate) struct Viewer {
     paint_ms: f32,
     info: ViewInfo,
     out: ViewOut,
+    /// 远程控制（第 98-62 项）：我在控制这个共享者
+    pub(crate) rc: remote::RcView,
+    /// 画笔标注（第 98-61 项）：这个共享上的标注、我正在用的笔（None = 不画）、正在画的一笔 (编号, 还没发的点, 上次发的时刻)
+    pub(crate) annot: sharex::Board,
+    pub(crate) annot_tool: Option<u8>,
+    pub(crate) annot_cur: Option<(u32, Vec<[u16; 2]>, std::time::Instant)>,
+    pub(crate) annot_next: u32,
 }
 
 impl Viewer {
@@ -941,6 +1153,11 @@ impl Viewer {
             paint_ms: 0.0,
             info: Default::default(),
             out: Default::default(),
+            annot: Default::default(),
+            rc: Default::default(),
+            annot_tool: None,
+            annot_cur: None,
+            annot_next: 0,
         }))
     }
 
@@ -981,6 +1198,14 @@ impl App {
         if !lost.is_empty() {
             crate::applog::log(format!("配置：{} 是在别的电脑 / Windows 用户下加密的，这里解不开，已重置", lost.join("、")));
         }
+        if cfg.device_name.trim().is_empty() {
+            let r = voc_proto::auth::random_bytes::<2>();
+            cfg.device_name = format!("Windows · {:02x}{:02x}", r[0], r[1]);
+        }
+        // 自动灵敏度（第 98-8 项）：第一次运行（还没有身份密钥）默认开；老用户升级上来保持原来的手动阈值
+        if cfg.vad_auto.is_none() {
+            cfg.vad_auto = Some(cfg.identity_seed.is_empty());
+        }
         // 端到端加密身份：第一次运行时生成，之后一直沿用
         let identity_seed: [u8; 32] = voc_proto::e2e::unb64(&cfg.identity_seed)
             .and_then(|b| b.try_into().ok())
@@ -993,6 +1218,9 @@ impl App {
         let settings = Arc::new(Settings::default());
         settings.vad_threshold_db.set(cfg.vad_threshold_db);
         settings.aec.store(cfg.aec, Ordering::Relaxed);
+        settings.vad_auto.store(cfg.vad_auto == Some(true), Ordering::Relaxed);
+        settings.keyclick.store(cfg.keyclick, Ordering::Relaxed);
+        crate::audio::STEREO_MIC.store(cfg.stereo_mic, Ordering::Relaxed);
         // 0.6.3：按键说话的键从一个虚拟键码改成可带修饰键的组合，模式单独存（第 58 项）
         if cfg.ptt_vk != 0 {
             cfg.ptt_key = crate::hotkey::Hotkey::key(cfg.ptt_vk);
@@ -1081,6 +1309,8 @@ impl App {
             monitors: Vec::new(),
             share_windows: Vec::new(),
             share_pick_window: false,
+            share_pick_camera: false,
+            cameras: Vec::new(),
             share_error: None,
             views: HashMap::new(),
             adding_channel: false,
@@ -1158,6 +1388,26 @@ impl App {
             fullscreen: None,
             fs_mouse_at: std::time::Instant::now(),
             last_xruns: 0,
+            auto_away: false,
+            last_input_tick: 0,
+            last_activity: std::time::Instant::now(),
+            look_checked: std::time::Instant::now(),
+            faces: HashMap::new(),
+            my_face: None,
+            avatar_error: None,
+            editing: None,
+            poll_draft: None,
+            net: Default::default(),
+            net_graph_for: None,
+            game_mode: false,
+            game_checked: std::time::Instant::now(),
+            takeover_ask: None,
+            takeover_next: false,
+            rename_channel: None,
+            delete_channel: None,
+            sharex: Default::default(),
+            rc: Default::default(),
+            invite_filled: false,
         };
         app.files.set_ctx(&cc.egui_ctx);
         if !app.cfg.file_dir.is_empty() {
@@ -1172,7 +1422,7 @@ impl App {
         cc.egui_ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(false));
         crate::applog::step("托盘图标、开机自启");
         if std::env::var("VOC_DEMO").is_err() {
-            let icon = crate::window_icon();
+            let icon = crate::tray_icon();
             app.tray = crate::tray::Tray::new(&cc.egui_ctx, icon.rgba, icon.width, icon.height);
             app.updater.accel.store(app.cfg.update_accel, Ordering::Relaxed);
             app.autostart = crate::autostart::state();
@@ -1306,6 +1556,7 @@ impl App {
         let addr = self.cfg.server.clone();
         let name = self.wire_name();
         let code = self.code_input.clone();
+        let (device, takeover) = (self.cfg.device_name.trim().to_string(), self.takeover_next);
         let (voice, mixer) = (self.voice.clone(), self.mixer.clone());
         let (tx, rx) = mpsc::channel();
         let ctx2 = ctx.clone();
@@ -1318,6 +1569,8 @@ impl App {
                 &name,
                 &code,
                 resume,
+                &device,
+                takeover,
                 move || notify_ctx.request_repaint(),
                 move |kind, payload| match kind {
                     voc_proto::crypto::KIND_VIDEO => voice::on_server_video(payload, &voice, false),
@@ -1413,7 +1666,8 @@ impl App {
             return;
         }
         self.unread += new;
-        if !self.cfg.notify || notes.is_empty() {
+        // 勿扰（第 98-76 项）：未读照样记，但不弹通知、不闪任务栏
+        if !self.cfg.notify || notes.is_empty() || self.my_status() == voc_proto::e2e::STATUS_DND {
             return;
         }
         self.egui_ctx.send_viewport_cmd(egui::ViewportCommand::RequestUserAttention(egui::UserAttentionType::Informational));
@@ -1732,7 +1986,7 @@ impl App {
                     None
                 };
                 let mut e = e2e.lock().unwrap();
-                let (id, _, _) = e.send_chat(&text, reply.clone());
+                let (id, _, _) = e.send_chat(&text, reply.clone(), None);
                 let readers = e.chat_readers();
                 let me = s.me().map(|u| u.name.clone()).unwrap_or_default();
                 s.chat.push(ChatLine::User { from: me, text, ts: voc_proto::now_millis(), mine: true, id: Some((s.user_id, id)), reactions: Vec::new(), ext: MsgExt { reply, readers, ..Default::default() } });
@@ -2243,6 +2497,22 @@ impl App {
         }
         let dropped = self.poll_network();
         self.files_tick();
+        self.look_tick();
+        self.net_tick();
+        self.game_tick();
+        self.sync_commander();
+        self.thumbs_tick();
+        self.rc_tick();
+        self.annot_tick();
+        // 我在共享、允许画标注 / 请求控制：告诉成员（第 98-61 / 62 项）
+        // 摄像头没有屏幕上的区域：不能标注、不能远程控制
+        let share_annot = self.sharer.as_ref().is_some_and(|s| s.cfg.annot && s.cfg.camera.is_none());
+        let share_rc = self.sharer.as_ref().is_some_and(|s| s.cfg.allow_rc && s.cfg.camera.is_none());
+        if let Screen::Main(s) = &self.screen {
+            if let Some(e2e) = &s.e2e {
+                e2e.lock().unwrap().set_share_annot(share_annot, share_rc);
+            }
+        }
         // 已读回执（第 93-15 项）放在后台这里：窗口最小化时界面不画，也要能查（最小化时本来就不算「在看」）
         self.send_read_receipts(ctx);
         self.flush_notes();
@@ -2459,7 +2729,7 @@ impl App {
                     // 程序名只端到端发给成员；服务器只知道「在放伴奏」
                     s.send(ClientMsg::SetMusic { name: Some(MUSIC_PLACEHOLDER.into()) });
                     if let Some(e2e) = &s.e2e {
-                        e2e.lock().unwrap().set_profile(voc_proto::e2e::Profile { music: Some(name.clone()), ..Default::default() });
+                        e2e.lock().unwrap().set_music(Some(name.clone()));
                     }
                 }
                 self.music = Some(MusicPlaying { name, gain, _src: src });
@@ -2475,7 +2745,7 @@ impl App {
             if let Screen::Main(s) = &self.screen {
                 s.send(ClientMsg::SetMusic { name: None });
                 if let Some(e2e) = &s.e2e {
-                    e2e.lock().unwrap().set_profile(Default::default());
+                    e2e.lock().unwrap().set_music(None);
                 }
             }
         }
@@ -2684,8 +2954,15 @@ impl App {
         if let Screen::Connecting(rx) = &self.screen {
             match rx.try_recv() {
                 Ok(Ok((conn, events))) => {
+                    self.takeover_next = false;
                     let s = self.new_session(conn, events);
                     self.screen = Screen::Main(Box::new(s));
+                }
+                Ok(Err(e)) if e.starts_with(net::ALREADY_ONLINE) => {
+                    // 同一授权码在别的设备上在线（第 98-86 项）：回登录页问要不要顶掉
+                    self.takeover_ask = parse_already_online(&e);
+                    self.screen = Screen::Login { error: None };
+                    return None;
                 }
                 Ok(Err(e)) => return fail(e),
                 Err(mpsc::TryRecvError::Empty) => return None,
@@ -2699,6 +2976,12 @@ impl App {
                     let mut s = self.new_session(conn, events);
                     s.chat.push(ChatLine::System(tr("已重新连接").into()));
                     self.screen = Screen::Main(Box::new(s));
+                }
+                Some(Ok(Err(e))) if e.starts_with(net::ALREADY_ONLINE) => {
+                    // 重连时发现这个授权码已经在别的设备上登录了：不再重试，回登录页问
+                    self.takeover_ask = parse_already_online(&e);
+                    self.screen = Screen::Login { error: None };
+                    return None;
                 }
                 Some(Ok(Err(e))) => {
                     r.attempt += 1;
@@ -2762,6 +3045,9 @@ impl App {
                 }
             }
         }
+        let look = self.my_look();
+        let mut annots_in: Vec<(u32, voc_proto::e2e::Annot, u32)> = Vec::new();
+        let mut rc_in: Vec<(u32, voc_proto::e2e::Rc)> = Vec::new();
         let Screen::Main(s) = &mut self.screen else { return None };
         while let Ok(ev) = s.events.try_recv() {
             match ev {
@@ -2792,6 +3078,7 @@ impl App {
                         s.user_id = user_id;
                         self.voice.server_rtx.store(features.iter().any(|f| f == voc_proto::FEATURE_VIDEO_RTX), Ordering::Relaxed);
                         voice::SERVER_SHARE_AUDIO_ROUTE.store(features.iter().any(|f| f == voc_proto::FEATURE_SHARE_AUDIO_ROUTE), Ordering::Relaxed);
+                        voice::SERVER_AUDIO_NACK.store(features.iter().any(|f| f == voc_proto::FEATURE_AUDIO_NACK) && std::env::var_os("VOC_TEST_NO_AUDIO_NACK").is_none(), Ordering::Relaxed);
                         // VOC_TEST_NO_PUNCH=1：当成旧服务器（对比测试用）
                         let punch = features.iter().any(|f| f == voc_proto::FEATURE_PUNCH) && std::env::var_os("VOC_TEST_NO_PUNCH").is_none();
                         voice::SERVER_PUNCH.store(punch, Ordering::Relaxed);
@@ -2810,9 +3097,10 @@ impl App {
                         };
                         let e2e = Arc::new(Mutex::new(E2e::new(user_id, &wire, Identity::from_seed(&self.identity_seed), pins)));
                         e2e.lock().unwrap().set_real_name(self.cfg.name.trim());
+                        e2e.lock().unwrap().set_look(&look);
                         s.e2e = Some(e2e.clone());
                         if let Some(m) = &self.music {
-                            e2e.lock().unwrap().set_profile(voc_proto::e2e::Profile { music: Some(m.name.clone()), ..Default::default() });
+                            e2e.lock().unwrap().set_music(Some(m.name.clone()));
                         }
                         if let Err(e) = voice::connect(
                             udp_addr,
@@ -2951,6 +3239,8 @@ impl App {
                     }
                     ServerMsg::System { text } => s.chat.push(ChatLine::System(voc_i18n::tr_dyn(&text))),
                     ServerMsg::Pong => {}
+                    // 只在登录时出现（net::connect 处理），这里不会收到
+                    ServerMsg::AlreadyOnline { .. } => {}
                     ServerMsg::Watchers { ids, low, direct, server, cursor } => {
                         if let Some(l) = self.voice.current_link() {
                             l.set_watchers(ids, low);
@@ -3040,7 +3330,7 @@ impl App {
                                     mine: false,
                                     id: c.id.map(|i| (c.from, i)),
                                     reactions: Vec::new(),
-                                    ext: MsgExt { reply: c.reply, ..Default::default() },
+                                    ext: MsgExt::with_special(c.reply, c.special),
                                 };
                                 if c.dm {
                                     s.push_dm(&from, line);
@@ -3093,11 +3383,17 @@ impl App {
                                 }
                             }
                             Some(crate::e2e::BlobIn::File { from, ctl }) => self.files.on_ctl(from, ctl),
+                            // 画笔标注（第 98-61 项）：画在我的共享上（覆盖层），或我在看的共享上
+                            Some(crate::e2e::BlobIn::Annot { from, a }) => {
+                                let me = s.user_id;
+                                annots_in.push((from, a, me));
+                            }
+                            Some(crate::e2e::BlobIn::Rc { from, rc }) => rc_in.push((from, rc)),
                             Some(crate::e2e::BlobIn::Msg { from, ctl }) => {
                                 // 撤回 / 已读（第 93 项）。私聊的只认已经有的私聊标签（不为它新开一个）
                                 let peer = s.name_of(from);
                                 let me = s.user_id;
-                                let dm = matches!(ctl, voc_proto::e2e::MsgCtl::Recall { dm: true, .. } | voc_proto::e2e::MsgCtl::Read { dm: true, .. });
+                                let dm = ctl.is_dm();
                                 let lines = if dm { s.dms.iter_mut().find(|t| t.peer == peer).map(|t| &mut t.lines) } else { Some(&mut s.chat) };
                                 if let Some(lines) = lines {
                                     match ctl {
@@ -3111,6 +3407,13 @@ impl App {
                                                 mark_read(lines, me, from, upto);
                                             }
                                         }
+                                        // 编辑 / 投票（第 98-43 / 55 项）：编辑和结束投票只认原发送者（键里就是他自己的编号）
+                                        voc_proto::e2e::MsgCtl::Edit { id, text, .. } => {
+                                            let text: String = text.chars().filter(|c| *c != '\r').take(voc_proto::MAX_CHAT_LEN).collect();
+                                            apply_edit(lines, (from, id), &text, voc_proto::now_millis());
+                                        }
+                                        voc_proto::e2e::MsgCtl::Vote { from: pf, id, choices, .. } => apply_vote(lines, (pf, id), from, choices),
+                                        voc_proto::e2e::MsgCtl::PollClose { id, .. } => close_poll(lines, (from, id)),
                                     }
                                 }
                             }
@@ -3133,6 +3436,12 @@ impl App {
         }
         if s.chat.len() > 1000 {
             s.chat.drain(..s.chat.len() - 1000);
+        }
+        for (from, a, me) in annots_in {
+            self.on_annot(from, a, me);
+        }
+        for (from, rc) in rc_in {
+            self.on_rc(from, rc);
         }
         None
     }
@@ -3159,11 +3468,27 @@ struct Demo {
     ping: u32,
     relays: Vec<voc_proto::RelayRoute>,
     punch: HashMap<u32, voice::PunchState>,
+    /// 演示用的个人资料（第 98-75～79 项）：id → (资料, 头像 JPEG)
+    looks: HashMap<u32, (profile::Shown, Option<Vec<u8>>)>,
 }
 
 impl App {
     fn load_demo(&mut self, kind: &str) {
         self.demo.active = true;
+        // 个人资料演示：阿豪有头像、名字颜色和称号，阿杰离开了，Mia 勿扰；自己有称号
+        {
+            let grad = image::RgbImage::from_fn(160, 160, |x, y| image::Rgb([60 + (x / 2) as u8, 90 + (y / 3) as u8, 200 - (x / 3) as u8]));
+            let face = crate::images::avatar_from_image(&image::DynamicImage::ImageRgb8(grad)).ok();
+            let sh = |st: u8, text: Option<&str>, color: Option<u8>, title: Option<&str>| profile::Shown { status: Some(st), status_text: text.map(Into::into), color, title: title.map(Into::into) };
+            self.demo.looks.insert(2, (sh(0, None, Some(4), Some("指挥")), face));
+            self.demo.looks.insert(3, (sh(1, Some("吃饭去了"), None, None), None));
+            self.demo.looks.insert(5, (sh(2, None, Some(7), None), None));
+            self.demo.looks.insert(4, (sh(0, None, None, None), None));
+            self.cfg.title = "萌新".into();
+            self.cfg.name_color = Some(1);
+            // VOC_DEMO_LIST=1：语音房间用列表显示（第 98-101 项截图）
+            self.cfg.room_list = std::env::var_os("VOC_DEMO_LIST").is_some();
+        }
         self.demo.shot = std::env::var("VOC_SHOT").ok();
         let code = voc_proto::auth::AuthCode::generate().display();
         self.cfg.servers = vec![
@@ -3178,7 +3503,7 @@ impl App {
             return;
         }
         let now = voc_proto::now_millis();
-        let ch = |id: u32, name: &str| ChannelInfo { id, name: name.into() };
+        let ch = |id: u32, name: &str| ChannelInfo { id, name: name.into(), owner: String::new(), commander: (id == 2).then_some(2) };
         let u = |id: u32, name: &str, c: Option<u32>, muted: bool, deafened: bool, sharing: Option<&str>| UserInfo {
             decoders: vec![],
             tag: String::new(),
@@ -3195,6 +3520,7 @@ impl App {
             simulcast: sharing.is_some(),
             rtx: false,
             share_p2p_only: false,
+            admin: id == 1,
         };
         let (_tx, events) = mpsc::channel();
         let mut s = Session {
@@ -3242,11 +3568,32 @@ impl App {
                         reply: Some(voc_proto::e2e::ReplyRef { from: 2, id: 1, name: "阿豪".into(), text: "@小明 今晚八点三角洲，来不来".into() }),
                         read_by: vec![2, 3, 4],
                         readers: vec![2, 3, 4, 5, 10, 11],
+                        edited: Some(now - 170_000),
+                        ..Default::default()
                     },
                 },
                 ChatLine::System(voc_i18n::tr_dyn("阿豪 开始了屏幕共享")),
                 ChatLine::User { from: "阿杰".into(), text: "我这边网络有点卡，先闭麦听你们说".into(), ts: now - 120_000, mine: false, id: Some((3, 1)), reactions: Vec::new(), ext: Default::default() },
                 ChatLine::System(voc_i18n::tr!("{peer} 撤回了一条消息", "peer" => "阿杰")),
+                // 投票和掷骰子（第 98-55 / 56 项）
+                ChatLine::User {
+                    from: "阿豪".into(),
+                    text: String::new(),
+                    ts: now - 100_000,
+                    mine: false,
+                    id: Some((2, 7)),
+                    reactions: Vec::new(),
+                    ext: {
+                        let mut e = MsgExt::with_special(None, Some(voc_proto::e2e::Special::Poll { question: "今晚打哪个图".into(), options: vec!["零号大坝".into(), "长弓溪谷".into(), "航天基地".into()], multi: false }));
+                        if let Some(p) = &mut e.poll {
+                            p.votes.insert(1, vec![0]);
+                            p.votes.insert(2, vec![0]);
+                            p.votes.insert(4, vec![2]);
+                        }
+                        e
+                    },
+                },
+                ChatLine::User { from: "小鱼".into(), text: String::new(), ts: now - 90_000, mine: false, id: Some((4, 3)), reactions: Vec::new(), ext: MsgExt::with_special(None, Some(voc_proto::e2e::Special::Cmd { cmd: "roll".into(), spec: "1-100".into(), result: "87".into() })) },
                 ChatLine::User {
                     from: "Mia".into(),
                     text: "1080p60 好清楚 👍 配装表在这：https://example.com/loadout?id=42，大家看看".into(),
@@ -3263,7 +3610,7 @@ impl App {
                     mine: true,
                     id: Some((1, 11)),
                     reactions: Vec::new(),
-                    ext: MsgExt { reply: None, read_by: vec![2, 3, 4, 5, 10, 11], readers: vec![2, 3, 4, 5, 10, 11] },
+                    ext: MsgExt { reply: None, read_by: vec![2, 3, 4, 5, 10, 11], readers: vec![2, 3, 4, 5, 10, 11], ..Default::default() },
                 },
             ],
             chat_input: String::new(),
@@ -3284,7 +3631,7 @@ impl App {
                         mine: true,
                         id: Some((1, 12)),
                         reactions: Vec::new(),
-                        ext: MsgExt { reply: None, read_by: vec![2], readers: Vec::new() },
+                        ext: MsgExt { reply: None, read_by: vec![2], readers: Vec::new(), ..Default::default() },
                     },
                 ],
                 unread: 1,
@@ -3340,7 +3687,19 @@ impl App {
                 }
             }
             *view.frame.lock().unwrap() = Some(video::DecodedFrame { width: w, height: h, rgba, nv12: None, seq: 1, at: std::time::Instant::now() });
-            self.views.insert(2, Viewer::new_ref(view, false, 0));
+            let v = Viewer::new_ref(view, false, 0);
+            {
+                // 画笔标注演示（第 98-61 项）：阿杰画了个圈，小鱼用箭头指了一下
+                let mut g = v.lock().unwrap();
+                let circle: Vec<[u16; 2]> = (0..=40).map(|i| {
+                    let t = i as f32 / 40.0 * std::f32::consts::TAU;
+                    [((0.30 + 0.08 * t.cos()) * 65535.0) as u16, ((0.45 + 0.12 * t.sin()) * 65535.0) as u16]
+                }).collect();
+                g.annot.apply(3, &voc_proto::e2e::Annot { share: 2, stroke: 1, tool: 0, color: 0, points: circle, clear: false }, 2);
+                g.annot.apply(4, &voc_proto::e2e::Annot { share: 2, stroke: 1, tool: 1, color: 5, points: vec![[45000, 15000], [30000, 26000]], clear: false }, 2);
+                g.info.annot = true;
+            }
+            self.views.insert(2, v);
             if kind == "fullscreen" {
                 self.fullscreen = Some(2); // 演示只画全屏界面，不真的切换窗口全屏
             }
@@ -3379,6 +3738,14 @@ impl App {
         if let Some(t) = std::env::var("VOC_PALETTE").ok().and_then(|t| t.parse().ok()) {
             self.cfg.palette = t;
         }
+        // VOC_ICON_STYLE / VOC_ICON_PAL：图标样式和配色（第 99-2 项截图用）；VOC_ICONS_ONLY=1 控制台只显示图标
+        if let Some(t) = std::env::var("VOC_ICON_STYLE").ok().and_then(|t| t.parse().ok()) {
+            self.cfg.icon_style = t;
+        }
+        if let Some(t) = std::env::var("VOC_ICON_PAL").ok().and_then(|t| t.parse().ok()) {
+            self.cfg.icon_pal = t;
+        }
+        self.cfg.console_icons_only = std::env::var_os("VOC_ICONS_ONLY").is_some();
         // VOC_SEARCH=关键字：聊天搜索框里先填好（截图用）
         if let Ok(q) = std::env::var("VOC_SEARCH") {
             self.chat_search = q;

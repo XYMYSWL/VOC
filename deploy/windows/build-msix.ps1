@@ -52,6 +52,7 @@ New-Item -ItemType Directory -Force (Join-Path $stage "Assets") | Out-Null
 Copy-Item $Exe (Join-Path $stage "VOC.exe")
 Copy-Item (Join-Path $PSScriptRoot "Assets\*.png") (Join-Path $stage "Assets")
 Remove-Item (Join-Path $stage "Assets\icon-256.png")
+Remove-Item (Join-Path $stage "Assets\tray-32.png") -ErrorAction SilentlyContinue
 (Get-Content (Join-Path $PSScriptRoot "AppxManifest.xml") -Raw).Replace("{VERSION}", $msixVer).Replace("{PUBLISHER}", $Publisher) |
     Set-Content -Path (Join-Path $stage "AppxManifest.xml") -Encoding utf8
 

@@ -57,6 +57,28 @@ pub const BLOB_FILE: u8 = 10;
 /// 消息的撤回 / 已读回执（JSON [`MsgCtl`]，第 93-10 / 93-15 项），只发给公告过 [`FEATURE_MSG2`] 的人
 pub const BLOB_MSG: u8 = 11;
 
+/// 头像图片本身（原始字节，JPEG / PNG，第 98-75 项），只发给公告过 [`FEATURE_AVATAR`] 的人。
+/// 不放进 Profile 的 JSON：省掉一层 base64，才放得进服务器转发的 16 KB 上限
+pub const BLOB_AVATAR: u8 = 12;
+/// 头像最大字节数（加密、base64 之后仍在服务器的 16 KB 以内）
+pub const AVATAR_MAX_BYTES: usize = 11 * 1024;
+/// 屏幕共享缩略图（JPEG 原始字节，第 98-59 项）：共享者每 3 秒发给同频道没在看的人；大小上限同头像
+pub const BLOB_THUMB: u8 = 13;
+/// 画笔标注（JSON [`Annot`]，第 98-61 项）：观看者发给共享者（和别的观看者）
+pub const BLOB_ANNOT: u8 = 14;
+/// 远程控制（JSON [`Rc`]，第 98-62 项）：只在共享者和控制者两个人之间
+pub const BLOB_RC: u8 = 15;
+
+/// 在线状态（第 98-76 / 98-78 项）
+pub const STATUS_ONLINE: u8 = 0;
+pub const STATUS_AWAY: u8 = 1;
+pub const STATUS_DND: u8 = 2;
+/// 名字颜色有几种（第 98-79 项）；颜色本身由客户端按主题决定
+pub const NAME_COLORS: u8 = 12;
+/// 自定义状态文字、称号最多几个字
+pub const STATUS_TEXT_MAX: usize = 30;
+pub const TITLE_MAX: usize = 8;
+
 #[derive(serde::Serialize, serde::Deserialize, Debug, Clone, PartialEq, Default)]
 pub struct Profile {
     /// 正在放伴奏的程序名（服务器那边只知道「在放伴奏」）
@@ -65,6 +87,57 @@ pub struct Profile {
     /// 真实昵称（第 60-6 项）：对服务器隐藏昵称时，服务器只知道占位名「成员-XXXX」，真名只经端到端加密发给成员
     #[serde(default)]
     pub name: Option<String>,
+    /// 头像的指纹（SHA-256 前 16 位十六进制）；图片本身另用 [`BLOB_AVATAR`] 发。None = 没有头像（第 98-75 项）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub avatar: Option<String>,
+    /// [`STATUS_ONLINE`] / [`STATUS_AWAY`] / [`STATUS_DND`]（第 98-76 项）
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub status: u8,
+    /// 自定义状态文字（「在吃饭」）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status_text: Option<String>,
+    /// 名字颜色编号 0..NAME_COLORS（第 98-79 项）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<u8>,
+    /// 称号（名字旁的小标签）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    /// 我在共享，并且允许观看者画标注（第 98-61 项）
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub share_annot: bool,
+    /// 我在共享，并且允许别人请求远程控制（第 98-62 项）
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub share_rc: bool,
+}
+
+fn is_zero(v: &u8) -> bool {
+    *v == 0
+}
+
+impl Profile {
+    /// 收到别人的资料后清理：去掉控制字符、限制长度和取值范围
+    pub fn sanitized(mut self) -> Self {
+        let clean = |s: String, n: usize| -> Option<String> {
+            let t: String = s.chars().filter(|c| !c.is_control()).take(n).collect::<String>().trim().to_string();
+            (!t.is_empty()).then_some(t)
+        };
+        self.music = self.music.and_then(|m| clean(m, 64));
+        self.name = self.name.and_then(|n| clean(n, 32));
+        self.avatar = self.avatar.filter(|h| h.len() == 16 && h.chars().all(|c| c.is_ascii_hexdigit()));
+        if self.status > STATUS_DND {
+            self.status = STATUS_ONLINE;
+        }
+        self.status_text = self.status_text.and_then(|t| clean(t, STATUS_TEXT_MAX));
+        self.color = self.color.filter(|c| *c < NAME_COLORS);
+        self.title = self.title.and_then(|t| clean(t, TITLE_MAX));
+        self
+    }
+}
+
+/// 头像指纹：SHA-256 的前 8 字节（十六进制 16 位）
+pub fn avatar_hash(bytes: &[u8]) -> String {
+    use sha2::Digest;
+    sha2::Sha256::digest(bytes)[..8].iter().map(|b| format!("{b:02x}")).collect()
 }
 
 /// 能力：认识 BLOB_CHAT2 / BLOB_REACT
@@ -83,6 +156,14 @@ pub const FEATURE_STREAM_RED: &str = "stream_red";
 pub const FEATURE_FILE: &str = "file";
 /// 能力：认识回复引用（[`Chat2::reply`]）、撤回和已读回执（BLOB_MSG），第 93 项
 pub const FEATURE_MSG2: &str = "msg2";
+/// 能力：认识消息编辑、投票、小命令（[`MsgCtl::Edit`] / [`MsgCtl::Vote`] / [`Special`]），第 98-43 / 55 / 56 项
+pub const FEATURE_MSG3: &str = "msg3";
+/// 能力：收得了共享缩略图（BLOB_THUMB）、画笔标注（BLOB_ANNOT），第 98-59 / 61 项
+pub const FEATURE_THUMB: &str = "thumb";
+pub const FEATURE_ANNOT: &str = "annot";
+pub const FEATURE_RC: &str = "rc";
+/// 能力：收得了头像（BLOB_AVATAR）、认识资料里的状态 / 颜色 / 称号（第 98-75～79 项）
+pub const FEATURE_AVATAR: &str = "avatar";
 
 #[derive(serde::Serialize, serde::Deserialize, Debug, Clone, PartialEq)]
 pub struct Hello {
@@ -101,6 +182,45 @@ pub struct Chat2 {
     /// 回复的是哪条消息（第 93-11 项；旧版本不认识这个字段，照常只显示正文）
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reply: Option<ReplyRef>,
+    /// 投票 / 小命令的结果（第 98-55 / 98-56 项）。旧版本不认识，只显示 text 里的文字说明
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub special: Option<Special>,
+}
+
+/// 特殊消息（第 98-55 / 98-56 项）
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, PartialEq)]
+#[serde(tag = "k")]
+pub enum Special {
+    /// 投票：2～[`POLL_MAX_OPTIONS`] 个选项，multi = 可多选
+    Poll {
+        question: String,
+        options: Vec<String>,
+        #[serde(default)]
+        multi: bool,
+    },
+    /// 小命令的结果：cmd = roll / coin / pick；spec = 参数（「2d6」「1-100」）；result = 结果（数字、heads / tails、选中的那一项）
+    Cmd { cmd: String, spec: String, result: String },
+}
+
+pub const POLL_MAX_OPTIONS: usize = 10;
+pub const POLL_QUESTION_MAX: usize = 200;
+pub const POLL_OPTION_MAX: usize = 60;
+
+impl Special {
+    /// 收到后清理：长度、个数；认不出的返回 None（当普通消息显示）
+    pub fn sanitized(self) -> Option<Self> {
+        let clean = |s: &str, n: usize| s.chars().map(|c| if c.is_control() { ' ' } else { c }).take(n).collect::<String>().trim().to_string();
+        match self {
+            Special::Poll { question, options, multi } => {
+                let options: Vec<String> = options.iter().take(POLL_MAX_OPTIONS).map(|o| clean(o, POLL_OPTION_MAX)).filter(|o| !o.is_empty()).collect();
+                let question = clean(&question, POLL_QUESTION_MAX);
+                (options.len() >= 2 && !question.is_empty()).then_some(Special::Poll { question, options, multi })
+            }
+            Special::Cmd { cmd, spec, result } => {
+                ["roll", "coin", "pick"].contains(&cmd.as_str()).then(|| Special::Cmd { cmd, spec: clean(&spec, 40), result: clean(&result, 60) })
+            }
+        }
+    }
 }
 
 /// 被回复的消息：(发送者, 编号) + 显示用的名字和开头几个字
@@ -139,6 +259,43 @@ pub enum MsgCtl {
         #[serde(default)]
         dm: bool,
     },
+    /// 发送者改了自己的消息 (我, id)，显示「已编辑」（第 98-43 项）。只发给公告过 [`FEATURE_MSG3`] 的人
+    Edit {
+        id: u64,
+        text: String,
+        #[serde(default)]
+        dm: bool,
+    },
+    /// 我在 (from, id) 这个投票里选了哪几项（选项序号；空 = 撤回我的票），第 98-55 项
+    Vote {
+        from: u32,
+        id: u64,
+        choices: Vec<u8>,
+        #[serde(default)]
+        dm: bool,
+    },
+    /// 发起人结束自己的投票 (我, id)
+    PollClose {
+        id: u64,
+        #[serde(default)]
+        dm: bool,
+    },
+}
+
+impl MsgCtl {
+    /// 私聊里的
+    pub fn is_dm(&self) -> bool {
+        match self {
+            MsgCtl::Recall { dm, .. } | MsgCtl::Read { dm, .. } | MsgCtl::Edit { dm, .. } | MsgCtl::Vote { dm, .. } | MsgCtl::PollClose { dm, .. } => *dm,
+        }
+    }
+    /// 对方要认识什么能力才发
+    pub fn feature(&self) -> &'static str {
+        match self {
+            MsgCtl::Recall { .. } | MsgCtl::Read { .. } => FEATURE_MSG2,
+            _ => FEATURE_MSG3,
+        }
+    }
 }
 
 /// 对某条消息的表情回应：on = 加上 / 取消
@@ -578,6 +735,7 @@ mod tests {
             text: "ok".into(),
             dm: true,
             reply: Some(super::ReplyRef { from: 2, id: 5, name: "a\nb".into(), text: "x".repeat(100) }),
+            special: None,
         };
         let json = serde_json::to_string(&new).unwrap();
         let o: OldChat2 = serde_json::from_str(&json).unwrap();
@@ -586,6 +744,36 @@ mod tests {
         let r = back.reply.unwrap().sanitized();
         assert_eq!(r.name, "a b");
         assert_eq!(r.text.chars().count(), super::REPLY_SNIPPET);
+    }
+
+    /// 投票 / 小命令：旧版本只看到 text；清理掉超长和不认识的（第 98-55 / 56 项）
+    #[test]
+    fn special_messages_sanitize_and_fall_back() {
+        let poll = super::Special::Poll { question: "今晚\n打哪个图".into(), options: vec!["A".into(), " ".into(), "B".into()], multi: true };
+        let msg = super::Chat2 { id: 1, text: "📊 投票".into(), dm: false, reply: None, special: Some(poll) };
+        let json = serde_json::to_string(&msg).unwrap();
+        #[derive(serde::Deserialize)]
+        struct Old {
+            text: String,
+        }
+        assert_eq!(serde_json::from_str::<Old>(&json).unwrap().text, "📊 投票");
+        let back: super::Chat2 = serde_json::from_str(&json).unwrap();
+        match back.special.unwrap().sanitized().unwrap() {
+            super::Special::Poll { question, options, multi } => {
+                assert_eq!(question, "今晚 打哪个图");
+                assert_eq!(options, vec!["A", "B"]);
+                assert!(multi);
+            }
+            _ => panic!(),
+        }
+        let one = super::Special::Poll { question: "q".into(), options: vec!["only".into()], multi: false };
+        assert!(one.sanitized().is_none(), "a poll needs two options");
+        assert!(super::Special::Cmd { cmd: "rm".into(), spec: String::new(), result: String::new() }.sanitized().is_none());
+        for c in [super::MsgCtl::Edit { id: 3, text: "x".into(), dm: true }, super::MsgCtl::Vote { from: 2, id: 3, choices: vec![1], dm: false }, super::MsgCtl::PollClose { id: 3, dm: false }] {
+            let j = serde_json::to_string(&c).unwrap();
+            assert_eq!(serde_json::from_str::<super::MsgCtl>(&j).unwrap(), c);
+            assert_eq!(c.feature(), super::FEATURE_MSG3);
+        }
     }
 
     #[test]
@@ -700,3 +888,82 @@ mod tests {
         assert!(rk.decrypt(7, &m1).is_none(), "music is not voice");
     }
 }
+
+
+/// 画笔标注的一段（第 98-61 项）：坐标按共享画面的比例（0～65535 对应左到右 / 上到下）
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, PartialEq, Default)]
+pub struct Annot {
+    /// 画在谁的共享上（共享者的编号）
+    #[serde(rename = "o")]
+    pub share: u32,
+    /// 这一笔的编号（同一个人的同一笔分几段发）
+    #[serde(rename = "s")]
+    pub stroke: u32,
+    /// 0 画笔、1 箭头、2 激光笔（几秒后淡出）
+    #[serde(rename = "t", default)]
+    pub tool: u8,
+    /// 颜色编号（同名字颜色的 12 种）
+    #[serde(rename = "c", default)]
+    pub color: u8,
+    /// 这一段的点
+    #[serde(rename = "p", default)]
+    pub points: Vec<[u16; 2]>,
+    /// 清除这个人画的全部
+    #[serde(rename = "x", default, skip_serializing_if = "std::ops::Not::not")]
+    pub clear: bool,
+}
+
+impl Annot {
+    /// 收到后清理：点数上限、工具和颜色范围
+    pub fn sanitized(mut self) -> Self {
+        self.points.truncate(256);
+        if self.tool > 2 {
+            self.tool = 0;
+        }
+        self.color %= NAME_COLORS;
+        self
+    }
+}
+
+
+/// 远程控制（第 98-62 项）
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, PartialEq)]
+#[serde(tag = "k")]
+pub enum Rc {
+    /// 观看者 → 共享者：请求控制（keyboard = 也要键盘）
+    Request {
+        #[serde(default)]
+        keyboard: bool,
+    },
+    /// 共享者 → 请求的人：同意（keyboard = 键盘也给）
+    Grant {
+        #[serde(default)]
+        keyboard: bool,
+    },
+    /// 共享者 → 请求的人：拒绝（或 30 秒没人点）
+    Deny,
+    /// 任何一方：结束控制
+    Stop,
+    /// 控制者 → 共享者：一批输入。seq 只增不减（防重放）
+    Input { seq: u64, ev: Vec<RcEv> },
+}
+
+/// 一个输入事件。坐标按共享画面的比例 0～65535
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Copy, PartialEq)]
+#[serde(tag = "t")]
+pub enum RcEv {
+    #[serde(rename = "m")]
+    Move { x: u16, y: u16 },
+    /// 0 左键、1 右键、2 中键
+    #[serde(rename = "b")]
+    Button { b: u8, down: bool },
+    /// 滚轮：一格 = 120
+    #[serde(rename = "w")]
+    Wheel { dx: i16, dy: i16 },
+    /// Windows 虚拟键码
+    #[serde(rename = "k")]
+    Key { vk: u16, down: bool },
+}
+
+/// 一批里最多多少个事件
+pub const RC_MAX_EVENTS: usize = 64;

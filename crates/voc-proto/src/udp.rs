@@ -30,6 +30,8 @@ pub const SPEED: u8 = 9;
 /// 文件传输（第 92 项）：只在 P2P 直连上走（用两人之间的成对密钥加密），内容见 [`crate::xfer`]。
 /// 编号避开 p2p 的 PUNCH / PUNCH_ACK / PING / PONG（10～13）
 pub const FILE: u8 = 14;
+/// 语音 / 伴奏 / 共享声音的补发请求（第 98-88 / 91 项，客户端 → 服务器）：服务器从最近 1 秒的缓存里重发。内容见 [`audio_nack`]
+pub const AUDIO_NACK: u8 = 15;
 
 /// 鼠标：x、y 是在共享画面里的位置（0–65535 对应左到右 / 上到下），shape 见 CURSOR_*，visible = 显示着
 pub fn cursor_payload(x: u16, y: u16, shape: u8, visible: bool) -> [u8; 6] {
@@ -952,4 +954,40 @@ mod tests {
         assert_eq!(got[0][..], chunks[0][..]);
     }
 
+}
+
+
+/// 补发请求：要 from 的 kind（VOICE / MUSIC / SHARE_AUDIO）里这几个序号（最多 16 个）
+pub fn audio_nack(kind: u8, from: u32, seqs: &[u16]) -> Vec<u8> {
+    let n = seqs.len().min(16);
+    let mut v = Vec::with_capacity(6 + 2 * n);
+    v.push(kind);
+    v.extend_from_slice(&from.to_le_bytes());
+    v.push(n as u8);
+    for s in &seqs[..n] {
+        v.extend_from_slice(&s.to_le_bytes());
+    }
+    v
+}
+
+pub fn read_audio_nack(b: &[u8]) -> Option<(u8, u32, Vec<u16>)> {
+    let (&kind, rest) = b.split_first()?;
+    let from = u32::from_le_bytes(rest.get(..4)?.try_into().ok()?);
+    let n = *rest.get(4)? as usize;
+    if n > 16 || rest.len() < 5 + 2 * n {
+        return None;
+    }
+    let seqs = (0..n).map(|i| u16::from_le_bytes([rest[5 + 2 * i], rest[6 + 2 * i]])).collect();
+    matches!(kind, VOICE | MUSIC | SHARE_AUDIO).then_some((kind, from, seqs))
+}
+
+#[cfg(test)]
+mod audio_nack_tests {
+    #[test]
+    fn roundtrip() {
+        let b = super::audio_nack(super::MUSIC, 7, &[3, 4, 65535]);
+        assert_eq!(super::read_audio_nack(&b), Some((super::MUSIC, 7, vec![3, 4, 65535])));
+        assert!(super::read_audio_nack(&super::audio_nack(super::VIDEO, 7, &[1])).is_none());
+        assert!(super::read_audio_nack(&b[..6]).is_none());
+    }
 }

@@ -61,6 +61,16 @@ pub struct ShareConfig {
     pub audio_app_only: bool,
     /// 强制用 AV1 编码（第 61 项）：不管观看者能不能解，两层都用 AV1；解不了 AV1 的人看不了（他那边会写原因）
     pub force_av1: bool,
+    /// 给同频道没在看的人发缩略图（第 98-59 项，每 3 秒一张小图，端到端加密）
+    pub thumbs: bool,
+    /// 允许观看者在画面上画标注（第 98-61 项）
+    pub annot: bool,
+    /// 允许观看者请求远程控制（第 98-62 项，默认关；每次请求还要我点同意）
+    pub allow_rc: bool,
+    /// 共享摄像头而不是屏幕（第 98-120 项）。设备每台电脑不一样：只记上次用的是哪个（camera_id），不记「正在共享摄像头」
+    #[serde(skip)]
+    pub camera: Option<crate::camera::CamDevice>,
+    pub camera_id: String,
 }
 
 /// 共享说明里的「仅 AV1」标记：观看者靠它知道共享者强制了 AV1（不用改协议，旧服务器照样转发）
@@ -73,7 +83,15 @@ pub fn av1_only(desc: &str) -> bool {
 
 /// 共享说明（协议里是中文，0.6.x 都一样）换成当前语言显示
 pub fn localize_desc(desc: &str) -> String {
-    desc.replace(" · 窗口", tr(" · 窗口")).replace(AV1_ONLY_TAG, tr(AV1_ONLY_TAG))
+    desc.replace(" · 窗口", tr(" · 窗口")).replace(CAMERA_TAG, tr(CAMERA_TAG)).replace(AV1_ONLY_TAG, tr(AV1_ONLY_TAG))
+}
+
+/// 共享说明里的「摄像头」标记（第 98-120 项；协议里传中文，显示时翻译）
+pub const CAMERA_TAG: &str = tn!(" · 摄像头");
+
+/// 这个共享是摄像头
+pub fn is_camera(desc: &str) -> bool {
+    desc.contains(CAMERA_TAG) || desc.contains(tr(CAMERA_TAG))
 }
 
 /// 显示器的刷新率（Hz；拿不到时 60）。index = 共享窗口里的显示器序号
@@ -126,6 +144,11 @@ impl Default for ShareConfig {
             window: None,
             audio_app_only: true,
             force_av1: false,
+            thumbs: true,
+            annot: true,
+            allow_rc: false,
+            camera: None,
+            camera_id: String::new(),
         }
     }
 }
@@ -218,7 +241,9 @@ impl ShareConfig {
 
     pub fn desc(&self) -> String {
         let mut d = format!("{}p{}", self.height, self.fps);
-        if self.window.is_some() {
+        if self.camera.is_some() {
+            d += CAMERA_TAG;
+        } else if self.window.is_some() {
             d += " · 窗口";
         }
         if self.force_av1 {
@@ -822,6 +847,8 @@ struct CapFlags {
     stats: Arc<ShareStats>,
     stop: Arc<AtomicBool>,
     interval: Duration,
+    /// 缩略图（第 98-59 项）：要的话每 3 秒从采集到的画面里拷一张（缩小、压 JPEG 在另一个线程做）
+    thumb: Option<Arc<Mutex<Option<Vec<u8>>>>>,
 }
 
 struct CapHandler {
@@ -837,6 +864,7 @@ struct CapHandler {
     /// 上次真正发出一帧的时间
     last_sent: Option<Instant>,
     skipped: u32,
+    last_thumb: Option<Instant>,
 }
 
 /// 限帧：按所选帧率攒「额度」，收一帧扣一个（第 72 项，代替第 48 项的「按时间表」）。
@@ -898,6 +926,7 @@ impl windows_capture::capture::GraphicsCaptureApiHandler for CapHandler {
             dirty_works: false,
             last_sent: None,
             skipped: 0,
+            last_thumb: None,
         })
     }
 
@@ -944,6 +973,22 @@ impl windows_capture::capture::GraphicsCaptureApiHandler for CapHandler {
             }
         }
         self.last_sent = Some(Instant::now());
+        // 缩略图（第 98-59 项）：每 3 秒拷一张回内存（只这一帧多一次拷贝），缩小、压缩在后台线程
+        if let Some(slot) = &self.flags.thumb {
+            if self.last_thumb.is_none_or(|t| t.elapsed() >= THUMB_EVERY) {
+                self.last_thumb = Some(Instant::now());
+                if let Ok(fb) = frame.buffer() {
+                    let (w, h) = (fb.width() as usize, fb.height() as usize);
+                    let data = fb.as_nopadding_buffer(&mut self.scratch).to_vec();
+                    let slot = slot.clone();
+                    let _ = std::thread::Builder::new().name("thumb".into()).spawn(move || {
+                        if let Some(j) = make_thumb(w, h, &data) {
+                            *slot.lock().unwrap() = Some(j);
+                        }
+                    });
+                }
+            }
+        }
         // 显卡直通：只在显卡内部拷一份，画面不回内存
         if self.flags.gpu.load(Ordering::Relaxed) {
             match self.side.copy(frame.device(), frame.device_context(), frame.as_raw_texture()) {
@@ -972,6 +1017,56 @@ impl windows_capture::capture::GraphicsCaptureApiHandler for CapHandler {
             }
         }
     }
+}
+
+/// 缩略图多久一张
+pub const THUMB_EVERY: Duration = Duration::from_secs(3);
+
+/// BGRA 画面 → 缩略图 JPEG：宽 320（按比例），压到不超过服务器转发的上限（第 98-59 项）
+pub fn make_thumb(w: usize, h: usize, bgra: &[u8]) -> Option<Vec<u8>> {
+    if w == 0 || h == 0 || bgra.len() < w * h * 4 {
+        return None;
+    }
+    for tw in [320usize, 256, 192] {
+        let th = (h * tw / w).clamp(1, tw);
+        // 盒式缩小（每个目标像素取对应区域的平均）：比最近邻清楚，够快
+        let mut rgb = vec![0u8; tw * th * 3];
+        for ty in 0..th {
+            let (y0, y1) = (ty * h / th, ((ty + 1) * h / th).max(ty * h / th + 1));
+            for tx in 0..tw {
+                let (x0, x1) = (tx * w / tw, ((tx + 1) * w / tw).max(tx * w / tw + 1));
+                let (mut r, mut g, mut b, mut n) = (0u32, 0u32, 0u32, 0u32);
+                let step_y = ((y1 - y0) / 4).max(1);
+                let step_x = ((x1 - x0) / 4).max(1);
+                let mut y = y0;
+                while y < y1 {
+                    let mut x = x0;
+                    while x < x1 {
+                        let i = (y * w + x) * 4;
+                        b += bgra[i] as u32;
+                        g += bgra[i + 1] as u32;
+                        r += bgra[i + 2] as u32;
+                        n += 1;
+                        x += step_x;
+                    }
+                    y += step_y;
+                }
+                let o = (ty * tw + tx) * 3;
+                rgb[o] = (r / n) as u8;
+                rgb[o + 1] = (g / n) as u8;
+                rgb[o + 2] = (b / n) as u8;
+            }
+        }
+        let img = image::RgbImage::from_raw(tw as u32, th as u32, rgb)?;
+        for q in [70u8, 55, 40] {
+            let mut out = Vec::new();
+            let enc = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, q);
+            if img.write_with_encoder(enc).is_ok() && out.len() <= voc_proto::e2e::AVATAR_MAX_BYTES {
+                return Some(out);
+            }
+        }
+    }
+    None
 }
 
 /// 屏幕采集的参数（换「带不带鼠标」时用同样的参数重开）
@@ -1008,6 +1103,7 @@ impl CaptureCfg {
             stats: f.stats.clone(),
             stop: f.stop.clone(),
             interval: f.interval,
+            thumb: f.thumb.clone(),
         };
         // 系统不支持的设置不设（第 79 项：硬设的话老系统上整个截屏开不起来，报「not supported by the Graphics Capture API」）
         let (cursor_ok, border_ok, min_iv_ok) = capture_support();
@@ -1143,13 +1239,14 @@ fn cursor_now() -> Option<(i32, i32, u8, bool)> {
 /// 截屏不带鼠标时，每 16 ms 看一次鼠标，有变化就发给观看者（没变化也每 250 ms 发一次，观看端据此知道还在）。
 /// 不管鼠标画没画进画面，每秒都附带一次共享状态（采集 / 编码帧数等，观看端用来说明为什么掉帧，第 53-1 项）
 /// 鼠标位置按哪块区域换算：整个显示器，或者共享的窗口（第 60-1 项）
-#[derive(Clone)]
-enum CursorArea {
+#[derive(Clone, Debug)]
+pub(crate) enum CursorArea {
     Monitor(String),
     Window(isize),
 }
 
-fn area_rect(a: &CursorArea) -> Option<(i32, i32, i32, i32)> {
+/// 被共享的区域在屏幕上的位置和大小 (x, y, 宽, 高)，物理像素
+pub(crate) fn area_rect(a: &CursorArea) -> Option<(i32, i32, i32, i32)> {
     match a {
         CursorArea::Monitor(d) => monitor_rect(d),
         CursorArea::Window(h) => window_rect(*h),
@@ -1251,10 +1348,17 @@ pub struct Sharer {
     pub stats: Arc<ShareStats>,
     /// 开始共享的时间（刚开始几秒帧率还没稳，不算跟不上）
     pub started: std::time::Instant,
+    /// 最新的缩略图（JPEG，第 98-59 项）；取走后就空了，下一张 3 秒后来
+    pub thumb: Arc<Mutex<Option<Vec<u8>>>>,
+    /// 被共享的区域（标注层、远程控制按它换算坐标，第 98-61 / 62 项）
+    pub(crate) area: CursorArea,
 }
 
 impl Sharer {
     pub fn start(cfg: ShareConfig, state: Arc<VoiceState>) -> Result<Self, String> {
+        if cfg.camera.is_some() {
+            return Self::start_camera(cfg, state);
+        }
         let monitor = windows_capture::monitor::Monitor::from_index(cfg.monitor + 1)
             .or_else(|_| windows_capture::monitor::Monitor::primary())
             .map_err(|e| tr!("找不到显示器：{e}", "e" => e))?;
@@ -1269,6 +1373,7 @@ impl Sharer {
         let (tx, rx) = mpsc::sync_channel::<CapFrame>(1);
         let gpu = Arc::new(AtomicBool::new(std::env::var_os("VOC_NO_GPU_PIPE").is_none()));
         let key_requests = Arc::new(AtomicU32::new(0));
+        let thumb = Arc::new(Mutex::new(None));
         let interval = Duration::from_secs_f64(1.0 / cfg.fps as f64);
         let area = match &cfg.window {
             Some(w) => CursorArea::Window(w.hwnd),
@@ -1278,7 +1383,16 @@ impl Sharer {
             monitor_index: cfg.monitor,
             window: cfg.window.as_ref().map(|w| w.hwnd),
             interval,
-            flags: CapFlags { tx, skip_static: cfg.skip_static, force_key: force_key.clone(), gpu: gpu.clone(), stats: stats.clone(), stop: stop.clone(), interval },
+            flags: CapFlags {
+                tx,
+                skip_static: cfg.skip_static,
+                force_key: force_key.clone(),
+                gpu: gpu.clone(),
+                stats: stats.clone(),
+                stop: stop.clone(),
+                interval,
+                thumb: cfg.thumbs.then(|| thumb.clone()),
+            },
         };
         // 一开始把鼠标画进画面；观看者全都会自己画鼠标时换成不带鼠标的截屏、单独发鼠标位置
         let (ctl, skip_ok) = cap.start(true).map_err(|e| tr!("屏幕采集启动失败：{e}", "e" => e))?;
@@ -1293,6 +1407,7 @@ impl Sharer {
         }
         {
             let (stop, now, st, stats, fps) = (stop.clone(), cursor_in_video.clone(), state.clone(), stats.clone(), cfg.fps);
+            let area = area.clone();
             let _ = std::thread::Builder::new().name("cursor".into()).spawn(move || cursor_loop(area, st, stop, now, stats, fps));
         }
 
@@ -1308,7 +1423,82 @@ impl Sharer {
             .name("video-encode".into())
             .spawn(move || encode_loop(c2, rx, st, fk, sp, stx, gpu, kr, wc))
             .map_err(|e| e.to_string())?;
-        Ok(Self { cfg, state, stop, force_key, key_requests, stats, started: std::time::Instant::now() })
+        Ok(Self { cfg, state, stop, force_key, key_requests, stats, started: std::time::Instant::now(), thumb, area })
+    }
+
+    /// 共享摄像头（第 98-120 项）：摄像头线程读画面，送进和屏幕共享同一个编码线程；缩略图每秒一张
+    fn start_camera(cfg: ShareConfig, state: Arc<VoiceState>) -> Result<Self, String> {
+        let cam = cfg.camera.clone().ok_or("camera")?;
+        let stop = Arc::new(AtomicBool::new(false));
+        let force_key = Arc::new(AtomicBool::new(true));
+        let stats = Arc::new(ShareStats::default());
+        let (tx, rx) = mpsc::sync_channel::<CapFrame>(1);
+        let key_requests = Arc::new(AtomicU32::new(0));
+        let thumb = Arc::new(Mutex::new(None));
+        let gpu = Arc::new(AtomicBool::new(false));
+        // 摄像头先在这里试开一下：打不开（被占用 / 没权限）直接报错，不要「共享中」却没画面
+        let (ok_tx, ok_rx) = mpsc::channel::<Result<(), String>>();
+        {
+            let (stop, stats, thumb, want_thumb, fps, h) = (stop.clone(), stats.clone(), thumb.clone(), cfg.thumbs, cfg.fps, cfg.height);
+            std::thread::Builder::new()
+                .name("camera".into())
+                .spawn(move || {
+                    let mut first = Some(ok_tx);
+                    let mut last_thumb: Option<Instant> = None;
+                    let mut sec = (Instant::now(), 0u32);
+                    let r = crate::camera::run(&cam.id, h, fps, stop.clone(), |w, h, bgra| {
+                        if let Some(t) = first.take() {
+                            let _ = t.send(Ok(()));
+                        }
+                        sec.1 += 1;
+                        if sec.0.elapsed() >= Duration::from_secs(1) {
+                            stats.capture_fps.store(sec.1, Ordering::Relaxed);
+                            stats.source_fps.store(sec.1, Ordering::Relaxed);
+                            sec = (Instant::now(), 0);
+                        }
+                        if want_thumb && last_thumb.is_none_or(|t| t.elapsed() >= Duration::from_secs(1)) {
+                            last_thumb = Some(Instant::now());
+                            if let Some(j) = make_thumb(w, h, bgra) {
+                                *thumb.lock().unwrap() = Some(j);
+                            }
+                        }
+                        let _ = tx.try_send(CapFrame::Cpu(RawFrame { w, h, data: bgra.to_vec() }));
+                    });
+                    match (r, first.take()) {
+                        (Err(e), Some(t)) => {
+                            let _ = t.send(Err(e));
+                        }
+                        (Err(e), None) => {
+                            crate::applog::log(format!("摄像头：{e}"));
+                            *stats.error.lock().unwrap() = Some(e);
+                        }
+                        _ => {}
+                    }
+                })
+                .map_err(|e| e.to_string())?;
+        }
+        match ok_rx.recv_timeout(Duration::from_secs(8)) {
+            Ok(Ok(())) => {}
+            Ok(Err(e)) => return Err(e),
+            Err(_) => {
+                stop.store(true, Ordering::Relaxed);
+                return Err(tr("摄像头 8 秒都没出画面（被别的程序占用了？）").into());
+            }
+        }
+        if let Some(l) = state.current_link() {
+            l.set_video_bps(cfg.bitrate());
+            crate::voice::VIDEO_FPS.store(cfg.fps, Ordering::Relaxed);
+        }
+        crate::voice::SHARE_P2P_ONLY.store(cfg.p2p_only, Ordering::Relaxed);
+        let (st, fk, sp, stx, c2, kr) = (state.clone(), force_key.clone(), stop.clone(), stats.clone(), cfg.clone(), key_requests.clone());
+        let wc = Arc::new(AtomicBool::new(false));
+        std::thread::Builder::new()
+            .name("video-encode".into())
+            .spawn(move || encode_loop(c2, rx, st, fk, sp, stx, gpu, kr, wc))
+            .map_err(|e| e.to_string())?;
+        // 摄像头没有「屏幕上的区域」：标注、远程控制都不适用
+        let area = CursorArea::Monitor(String::new());
+        Ok(Self { cfg, state, stop, force_key, key_requests, stats, started: std::time::Instant::now(), thumb, area })
     }
 
     pub fn request_keyframe(&self) {
@@ -3059,5 +3249,22 @@ mod tests {
                 assert!(got >= pkts.len() - 2);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod thumb_tests {
+    #[test]
+    fn thumb_is_small_jpeg() {
+        let (w, h) = (1920usize, 1080usize);
+        let bgra: Vec<u8> = (0..w * h).flat_map(|i| {
+            let (x, y) = (i % w, i / w);
+            [(x * 7 % 256) as u8, (y * 3 % 256) as u8, ((x ^ y) % 256) as u8, 255]
+        }).collect();
+        let j = super::make_thumb(w, h, &bgra).unwrap();
+        assert!(j.len() <= voc_proto::e2e::AVATAR_MAX_BYTES, "{}", j.len());
+        let img = image::load_from_memory(&j).unwrap();
+        assert!(img.width() <= 320 && img.width() >= 192 && img.height() * 16 / img.width() == 9);
+        assert!(super::make_thumb(0, 0, &[]).is_none());
     }
 }

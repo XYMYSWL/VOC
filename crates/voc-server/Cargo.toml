@@ -11,6 +11,8 @@ serde_json.workspace = true
 serde.workspace = true
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "sync", "time", "signal"] }
 socket2 = "0.6"
+# 终端里打印邀请二维码（第 98-2 项）；不要图片支持
+qrcode = { version = "0.14", default-features = false }
 
 [dev-dependencies]
 serde_json.workspace = true

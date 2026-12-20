@@ -99,6 +99,8 @@ impl AtomicF32 {
 pub static LOW_BANDWIDTH: AtomicBool = AtomicBool::new(false);
 /// 语音码率（bps，设置 → 音频「语音音质」，第 68 项）
 pub static VOICE_BITRATE: AtomicU32 = AtomicU32::new(96_000);
+/// 立体声麦克风（第 98-17 项）：采集时左右分开（声卡是立体声时），按立体声编码；降噪和回声消除跳过
+pub static STEREO_MIC: AtomicBool = AtomicBool::new(false);
 
 pub struct Settings {
     pub muted: AtomicBool,
@@ -122,6 +124,13 @@ pub struct Settings {
     pub keys_paused: AtomicBool,
     /// 麦克风连续几秒完全没有声音（Windows 隐私设置关了麦克风等）
     pub mic_silent: AtomicBool,
+    /// 自动灵敏度（第 98-8 项）：按人声概率和噪声底判断；自动定出的线（dBFS，界面电平条上画）
+    pub vad_auto: AtomicBool,
+    pub vad_auto_line_db: AtomicF32,
+    /// 最近一帧是人声的概率（0～1，RNNoise 算的）
+    pub voice_prob: AtomicF32,
+    /// 压键盘 / 鼠标声（第 98-11 项）
+    pub keyclick: AtomicBool,
 }
 
 impl Default for Settings {
@@ -138,6 +147,10 @@ impl Default for Settings {
             aec: AtomicBool::new(true),
             ptt_key: AtomicU32::new(0),
             ptt_tail_ms: AtomicU32::new(200),
+            vad_auto: AtomicBool::new(false),
+            vad_auto_line_db: AtomicF32::new(-50.0),
+            voice_prob: AtomicF32::new(0.0),
+            keyclick: AtomicBool::new(false),
             keys_paused: AtomicBool::new(false),
             mic_silent: AtomicBool::new(false),
         }
@@ -299,7 +312,13 @@ const JB_MIN_MS: f32 = 20.0;
 const JB_MAX_MS: f32 = 160.0;
 /// 伴奏 / 共享声音：连续的声音，多缓冲几十毫秒换不断音（第 54-b 项）
 const STREAM_JB_MIN_MS: f32 = 70.0;
-const STREAM_JB_MAX_MS: f32 = 250.0;
+/// 第 98-89 项：250 → 400 ms（学 NetEq：伴奏晚一点没关系，换不断音）
+const STREAM_JB_MAX_MS: f32 = 400.0;
+/// 目标按到达延迟的哪个分位定（第 98-89 项）：语音 95%，伴奏 / 共享声音 97%
+const VOICE_QUANTILE: f32 = 0.95;
+const STREAM_QUANTILE: f32 = 0.97;
+/// 分位统计看最近多久的包
+const DELAY_WINDOW: std::time::Duration = std::time::Duration::from_secs(10);
 /// 提示音 / 麦克风测试这种本地声音：固定 20 ms
 const LOCAL_PREBUFFER: usize = FRAME_SAMPLES;
 /// 缓冲比目标多出这么多（ms）才直接丢掉多余部分（带淡入淡出）；少于这个靠稍微加快播放慢慢吃掉
@@ -312,13 +331,21 @@ const STREAM_MAX_RATE: f64 = 0.005;
 /// 播空时淡出、恢复时淡入的时长（样本）：约 4 ms，不再「啪」一声
 const FADE_SAMPLES: f32 = 192.0;
 
-/// 自适应抖动缓冲：按到达间隔的抖动决定先攒多少再播。
-/// 目标 = 一帧 + 3 × 抖动估计 + 欠载补偿；欠载（播空）一次补偿加 20 ms，稳定时每秒减 1 ms。
+/// 自适应抖动缓冲（第 98-89 项，学 WebRTC NetEq）：记下最近 10 秒每一包的「相对延迟」
+/// （到达时刻 − 这包在声音里的位置），目标 = 延迟的 95%（伴奏 97%）分位 − 最小值 + 一帧 + 欠载补偿。
+/// 比以前的「3 × 平均抖动」好在：偶尔一两个特别晚的包不会把缓冲撑大，经常晚的才会；欠载一次补偿加 20 ms，稳定时每秒减 1 ms。
 #[derive(Clone, Debug)]
 pub struct JitterEstimator {
     last_arrival: Option<std::time::Instant>,
-    /// 到达间隔偏差的平滑估计（ms），算法同 RFC 3550
-    jitter_ms: f32,
+    /// 这一段（说话停顿后重新开始算一段）的时间零点、下一包在声音里的位置（ms）
+    anchor: Option<std::time::Instant>,
+    media_ms: f64,
+    /// (到达时刻, 相对延迟 ms)
+    delays: VecDeque<(std::time::Instant, f32)>,
+    /// 算好的分位（ms，已减最小值）；每来 8 包重算一次
+    spread_ms: f32,
+    since_calc: u32,
+    quantile: f32,
     /// 欠载后额外加的缓冲（ms）
     penalty_ms: f32,
     last_decay: std::time::Instant,
@@ -334,19 +361,44 @@ impl Default for JitterEstimator {
 
 impl JitterEstimator {
     fn with_range(min_ms: f32, max_ms: f32) -> Self {
-        Self { last_arrival: None, jitter_ms: 0.0, penalty_ms: 0.0, last_decay: std::time::Instant::now(), min_ms, max_ms }
+        let quantile = if max_ms >= STREAM_JB_MAX_MS { STREAM_QUANTILE } else { VOICE_QUANTILE };
+        Self {
+            last_arrival: None,
+            anchor: None,
+            media_ms: 0.0,
+            delays: VecDeque::with_capacity(1024),
+            spread_ms: 0.0,
+            since_calc: 0,
+            quantile,
+            penalty_ms: 0.0,
+            last_decay: std::time::Instant::now(),
+            min_ms,
+            max_ms,
+        }
     }
 
     /// 收到 `samples` 个样本的声音（10 / 20 ms 一包；丢包补出来的会一次到好几包）
     pub fn on_arrival(&mut self, now: std::time::Instant, samples: usize) {
-        if let Some(last) = self.last_arrival {
-            let gap = now.duration_since(last).as_secs_f32() * 1000.0;
-            // 说话停顿后的第一包不算抖动
-            if gap < 400.0 {
-                let expected = samples.max(1) as f32 * 1000.0 / SAMPLE_RATE as f32;
-                let d = (gap - expected).abs();
-                self.jitter_ms += (d - self.jitter_ms) / 16.0;
-            }
+        let len_ms = samples.max(1) as f64 * 1000.0 / SAMPLE_RATE as f64;
+        // 说话停顿后的第一包：重新起算这一段，让它的相对延迟等于窗口里的最小值（不把停顿当成延迟）
+        let new_spurt = self.last_arrival.is_none_or(|l| now.duration_since(l) >= std::time::Duration::from_millis(400));
+        if new_spurt || self.anchor.is_none() {
+            let base = self.delays.iter().map(|d| d.1).fold(f32::INFINITY, f32::min);
+            let base = if base.is_finite() { base } else { 0.0 };
+            self.anchor = Some(now - std::time::Duration::from_secs_f32(base.max(0.0) / 1000.0));
+            self.media_ms = 0.0;
+        }
+        let anchor = self.anchor.unwrap_or(now);
+        let d = (now.duration_since(anchor).as_secs_f64() * 1000.0 - self.media_ms) as f32;
+        self.media_ms += len_ms;
+        self.delays.push_back((now, d));
+        while self.delays.front().is_some_and(|(t, _)| now.duration_since(*t) > DELAY_WINDOW) || self.delays.len() > 2000 {
+            self.delays.pop_front();
+        }
+        self.since_calc += 1;
+        if self.since_calc >= 8 || self.delays.len() < 16 {
+            self.since_calc = 0;
+            self.spread_ms = delay_spread(&self.delays, self.quantile);
         }
         self.last_arrival = Some(now);
         let secs = now.duration_since(self.last_decay).as_secs_f32();
@@ -362,9 +414,102 @@ impl JitterEstimator {
 
     /// 当前的缓冲目标（ms）
     pub fn target_ms(&self) -> f32 {
-        (FRAME_MS + 3.0 * self.jitter_ms + self.penalty_ms).clamp(self.min_ms, self.max_ms)
+        (FRAME_MS + self.spread_ms + self.penalty_ms).clamp(self.min_ms, self.max_ms)
     }
 }
+
+/// 相对延迟的 q 分位 − 最小值（ms）
+fn delay_spread(d: &VecDeque<(std::time::Instant, f32)>, q: f32) -> f32 {
+    if d.len() < 2 {
+        return 0.0;
+    }
+    let mut v: Vec<f32> = d.iter().map(|x| x.1).collect();
+    v.sort_unstable_by(|a, b| a.total_cmp(b));
+    let i = ((v.len() - 1) as f32 * q).round() as usize;
+    (v[i] - v[0]).max(0.0)
+}
+
+// ---------------------------------------------------------------- 变速不变调（第 98-90 项）
+
+/// 按基音周期找最像的两段：返回 (周期样本数, 相似度 -1～1)。在 [start, start + 2·pmax) 里找，buf 不够长返回 None。
+/// 先隔一个样本粗搜、再在附近细搜，计算量小，放在播放线程里也没问题
+fn best_period(buf: &VecDeque<Frame2>, start: usize, pmin: usize, pmax: usize) -> Option<(usize, f32)> {
+    if buf.len() < start + 2 * pmax || pmin < 4 {
+        return None;
+    }
+    let m = |i: usize| {
+        let f = buf[start + i];
+        f[0] + f[1]
+    };
+    let corr = |p: usize, step: usize| {
+        let (mut xy, mut xx, mut yy) = (0.0f32, 0.0f32, 0.0f32);
+        let mut k = 0;
+        while k < p {
+            let (x, y) = (m(k), m(k + p));
+            xy += x * y;
+            xx += x * x;
+            yy += y * y;
+            k += step;
+        }
+        (xy / (xx * yy).sqrt().max(1e-9), xx + yy)
+    };
+    let mut best = (pmin, -1.0f32);
+    let mut p = pmin;
+    while p <= pmax {
+        let (c, _) = corr(p, 4);
+        if c > best.1 {
+            best = (p, c);
+        }
+        p += 2;
+    }
+    let (lo, hi) = (best.0.saturating_sub(2).max(pmin), (best.0 + 2).min(pmax));
+    for p in lo..=hi {
+        let (c, _) = corr(p, 2);
+        if c > best.1 {
+            best = (p, c);
+        }
+    }
+    Some(best)
+}
+
+/// 一段里几乎没声音（静音段怎么拉都听不出来）
+fn quiet(buf: &VecDeque<Frame2>, start: usize, n: usize) -> bool {
+    (start..start + n).all(|i| buf[i][0].abs() < 2e-3 && buf[i][1].abs() < 2e-3)
+}
+
+/// 压短一个周期：[A][B] → [A 渐变到 B]，少 p 个样本
+fn tsm_remove(buf: &mut VecDeque<Frame2>, start: usize, p: usize) {
+    for k in 0..p {
+        let w = (k as f32 + 0.5) / p as f32;
+        let (a, b) = (buf[start + k], buf[start + p + k]);
+        buf[start + k] = [a[0] * (1.0 - w) + b[0] * w, a[1] * (1.0 - w) + b[1] * w];
+    }
+    buf.drain(start + p..start + 2 * p);
+}
+
+/// 拉长一个周期：[A][B] → [A][B 渐变到 A][B]，多 p 个样本
+fn tsm_insert(buf: &mut VecDeque<Frame2>, start: usize, p: usize) {
+    let mid: Vec<Frame2> = (0..p)
+        .map(|k| {
+            let w = (k as f32 + 0.5) / p as f32;
+            let (a, b) = (buf[start + k], buf[start + p + k]);
+            [b[0] * (1.0 - w) + a[0] * w, b[1] * (1.0 - w) + a[1] * w]
+        })
+        .collect();
+    for (k, f) in mid.into_iter().enumerate() {
+        buf.insert(start + p + k, f);
+    }
+}
+
+/// 周期范围（样本）：2.5～15 ms（人声和大部分乐音的基音周期）；拉长时缓冲已经不多，只找到 10 ms
+const TSM_PMIN: usize = 120;
+const TSM_PMAX: usize = 720;
+const TSM_PMAX_EXPAND: usize = 480;
+/// 最多改多快：每播 / 收 100 个样本最多压掉或补上多少（语音 10%、伴奏 4%）
+const TSM_VOICE_SHARE: f32 = 0.10;
+const TSM_STREAM_SHARE: f32 = 0.04;
+/// 已经在播的插值要用 buf[0..3]，从第 4 个样本以后动
+const TSM_START: usize = 4;
 
 fn ms_to_samples(ms: f32) -> usize {
     (ms * SAMPLE_RATE as f32 / 1000.0) as usize
@@ -393,6 +538,8 @@ pub struct StreamStats {
     pub target_ms: u32,
     /// 当前播放速度偏差（千分之几，正 = 加快）
     pub rate_permille: i32,
+    /// 变速不变调压短 / 拉长了几次（第 98-90 项）
+    pub stretched: u32,
     /// 音量开得太大、峰值被限幅器压低的次数（压低超过 3 dB 算一次，第 57 项）和最近一次的时间
     pub limited: u32,
     #[doc(hidden)]
@@ -423,6 +570,9 @@ struct Stream {
     extra_ms: f32,
     /// 下一包和缓冲里已有的声音之间断了一大段：接上时淡出淡入（第 91 项）
     splice: bool,
+    /// 变速不变调（第 98-90 项）：还能压掉 / 补上多少样本（按收到 / 播出的量慢慢攒），下次试拉长前还要等几个样本
+    tsm_budget: f32,
+    tsm_wait: u32,
 }
 
 impl Stream {
@@ -447,6 +597,54 @@ impl Stream {
             limiter: Limiter::new(LIMIT_THRESHOLD),
             extra_ms: 0.0,
             splice: false,
+            tsm_budget: 0.0,
+            tsm_wait: 0,
+        }
+    }
+
+    fn tsm_share(&self) -> f32 {
+        if self.kind == Kind::Stream {
+            TSM_STREAM_SHARE
+        } else {
+            TSM_VOICE_SHARE
+        }
+    }
+
+    /// 缓冲比目标多出一截：压掉一个基音周期（不变调），比丢包、比加快播放都自然
+    fn tsm_accelerate(&mut self) {
+        let target = self.prebuffer();
+        let margin = ms_to_samples(if self.kind == Kind::Stream { 40.0 } else { 20.0 });
+        if !self.playing || self.buf.len() <= target + margin {
+            return;
+        }
+        if let Some((p, c)) = best_period(&self.buf, TSM_START, TSM_PMIN, TSM_PMAX) {
+            if p as f32 <= self.tsm_budget && (c > 0.5 || quiet(&self.buf, TSM_START, 2 * p)) {
+                tsm_remove(&mut self.buf, TSM_START, p);
+                self.tsm_budget -= p as f32;
+                self.stats.stretched += 1;
+            }
+        }
+    }
+
+    /// 缓冲快空了：拉长一个基音周期，多撑一会儿等下一包（不变调），代替播空后的静音
+    fn tsm_expand(&mut self) {
+        if self.kind == Kind::Local || self.tsm_wait > 0 {
+            self.tsm_wait = self.tsm_wait.saturating_sub(1);
+            return;
+        }
+        let low = ms_to_samples(if self.kind == Kind::Stream { 20.0 } else { 10.0 });
+        let n = self.buf.len();
+        if n >= low || n < TSM_START + 2 * TSM_PMIN {
+            return;
+        }
+        self.tsm_wait = 240; // 5 ms 里最多试一次
+        let pmax = TSM_PMAX_EXPAND.min((n - TSM_START) / 2);
+        if let Some((p, c)) = best_period(&self.buf, TSM_START, TSM_PMIN, pmax) {
+            if p as f32 <= self.tsm_budget && (c > 0.3 || quiet(&self.buf, TSM_START, 2 * p)) {
+                tsm_insert(&mut self.buf, TSM_START, p);
+                self.tsm_budget -= p as f32;
+                self.stats.stretched += 1;
+            }
         }
     }
 
@@ -499,6 +697,10 @@ impl Stream {
             } else {
                 return self.fade_tail();
             }
+        }
+        if self.kind != Kind::Local {
+            self.tsm_budget = (self.tsm_budget + self.tsm_share()).min(TSM_PMAX as f32 * 2.0);
+            self.tsm_expand();
         }
         // 4 点 Hermite 插值要 prev、buf[0..3]
         if self.buf.len() < 3 {
@@ -555,9 +757,19 @@ pub struct Mixer {
     suppressed: std::collections::HashSet<u32>,
     /// 各路声音额外多缓冲多久（ms，第 78 项）：这一路还没开始时先记着
     extra: HashMap<u32, f32>,
+    /// 指挥（第 98-26 项）：他在说话时，其他人的语音乘这个增益；平滑后的当前增益
+    duck_id: Option<u32>,
+    duck_gain: f32,
+    duck_cur: f32,
 }
 
 impl Mixer {
+    /// 指挥说话时其他人压低 db 分贝（None = 没有指挥）
+    pub fn set_duck(&mut self, commander: Option<u32>, db: f32) {
+        self.duck_id = commander;
+        self.duck_gain = 10f32.powf(-db.max(0.0) / 20.0);
+    }
+
     /// 单声道的一帧
     pub fn push(&mut self, user: u32, seq: u16, pcm: &[i16]) {
         self.push_ch(user, seq, pcm, 1);
@@ -565,6 +777,16 @@ impl Mixer {
 
     /// channels = 1（单声道）或 2（左右交错）
     pub fn push_ch(&mut self, user: u32, seq: u16, pcm: &[i16], channels: usize) {
+        self.push_ch_at(user, seq, pcm, channels, std::time::Instant::now());
+    }
+
+    /// 测试用：按指定的到达时刻送进来（真实网络里包是隔 10 / 20 ms 到的，测试里不用真的等）
+    #[cfg(test)]
+    pub fn push_at(&mut self, user: u32, seq: u16, pcm: &[i16], at: std::time::Instant) {
+        self.push_ch_at(user, seq, pcm, 1, at);
+    }
+
+    fn push_ch_at(&mut self, user: u32, seq: u16, pcm: &[i16], channels: usize, now: std::time::Instant) {
         let kind = if user == LOOPBACK_ID || user == SFX_ID {
             Kind::Local
         } else if user & (MUSIC_FLAG | SHARE_FLAG) != 0 {
@@ -587,7 +809,7 @@ impl Mixer {
         s.last_seq = Some(seq);
         let samples = pcm.len() / channels.max(1);
         if s.kind != Kind::Local {
-            s.jitter.on_arrival(std::time::Instant::now(), samples);
+            s.jitter.on_arrival(now, samples);
         }
         // 断了一大段后的第一包（第 91 项）：缓冲里最后约 4 ms 淡出、新的这段开头淡入，接口处不咔
         let splice_at = std::mem::take(&mut s.splice).then_some(s.buf.len());
@@ -620,6 +842,9 @@ impl Mixer {
                 }
             }
             _ => {
+                // 积压一截：先按基音周期压短（不变调，第 98-90 项）
+                s.tsm_budget = (s.tsm_budget + samples as f32 * s.tsm_share()).min(TSM_PMAX as f32 * 2.0);
+                s.tsm_accelerate();
                 // 积压一点点：稍微加快播放慢慢吃掉。积压特别多（网络卡了很久一下子到了一堆）才丢旧的，
                 // 丢的时候旧的淡出、新的淡入，不会「咔」一声
                 let target = s.prebuffer();
@@ -715,6 +940,12 @@ impl Mixer {
     /// 取出一个混音样本（左, 右）
     fn next_frame(&mut self) -> Frame2 {
         let mut sum = [0.0f32; 2];
+        // 指挥在说话：其他人的语音平滑压低（约 10 ms 压下去、约 300 ms 放开）
+        let cmd_on = self.duck_id.is_some_and(|c| self.streams.get(&c).is_some_and(|s| s.playing && !s.buf.is_empty()));
+        let target = if cmd_on { self.duck_gain } else { 1.0 };
+        let k = if target < self.duck_cur { 0.002 } else { 0.00007 };
+        self.duck_cur = if self.duck_cur == 0.0 { 1.0 } else { self.duck_cur + (target - self.duck_cur) * k };
+        let (duck_id, duck) = (self.duck_id, self.duck_cur);
         for (id, s) in self.streams.iter_mut() {
             if self.suppressed.contains(id) {
                 s.buf.clear();
@@ -722,7 +953,10 @@ impl Mixer {
                 s.tail = [0.0; 2];
                 continue;
             }
-            let v = self.volumes.get(id).copied().unwrap_or(1.0);
+            let mut v = self.volumes.get(id).copied().unwrap_or(1.0);
+            if s.kind == Kind::Voice && Some(*id) != duck_id && duck < 0.999 {
+                v *= duck;
+            }
             let x = s.next();
             // 每一路先乘音量、再过限幅器（有 3 ms 预读：峰值到之前就平滑压下去，不削波形）。
             // 这一路停了也要把限幅器里预读的那 3 ms 放完
@@ -1103,15 +1337,20 @@ fn start_input(
 
 /// 低延迟模式打开麦克风：混成单声道 → 变采样率到 48 kHz → 每 10 ms 一帧交给编码线程
 fn start_input_ll(name: Option<&str>, frames_tx: SyncSender<Vec<f32>>, health: StreamHealth) -> Result<(Held, String, String), String> {
-    let rs = Arc::new(Mutex::new(None::<PushResampler>));
+    let rs = Arc::new(Mutex::new(None::<(PushResampler, PushResampler)>));
     let rs2 = rs.clone();
     let mut frame = Vec::with_capacity(CAPTURE_FRAME);
     let (s, (rate, ch, period, dname)) = crate::wasapi_ll::start_capture(
         name,
         move |data, ch| {
             let mut g = rs2.lock().unwrap();
-            let Some(r) = g.as_mut() else { return };
+            let Some((r, rr)) = g.as_mut() else { return };
+            let stereo = ch >= 2 && STEREO_MIC.load(Ordering::Relaxed);
             for chunk in data.chunks(ch) {
+                if stereo {
+                    push_stereo(r, rr, chunk[0], chunk[1], &mut frame, &frames_tx);
+                    continue;
+                }
                 let mono = chunk.iter().sum::<f32>() / ch as f32;
                 r.push(mono, |y| {
                     frame.push(y);
@@ -1127,7 +1366,7 @@ fn start_input_ll(name: Option<&str>, frames_tx: SyncSender<Vec<f32>>, health: S
             health.failed.store(true, Ordering::Relaxed);
         },
     )?;
-    *rs.lock().unwrap() = Some(PushResampler::new(rate, CAPTURE_RATE));
+    *rs.lock().unwrap() = Some((PushResampler::new(rate, CAPTURE_RATE), PushResampler::new(rate, CAPTURE_RATE)));
     let desc = tr!("{dname}（{rate} Hz, {ch} 声道，低延迟模式 {0} ms 周期）", "dname" => dname, "rate" => rate, "ch" => ch, "0" => format!("{:.1}", period as f32 * 1000.0 / rate as f32));
     Ok((Held::Ll(s), desc, dname))
 }
@@ -1176,11 +1415,17 @@ where
 {
     let ch = cfg.channels.max(1) as usize;
     let mut rs = PushResampler::new(cfg.sample_rate, CAPTURE_RATE);
+    let mut rs_r = PushResampler::new(cfg.sample_rate, CAPTURE_RATE);
     let mut frame = Vec::with_capacity(CAPTURE_FRAME);
     dev.build_input_stream::<T, _, _>(
         cfg,
         move |data: &[T], _| {
+            let stereo = ch >= 2 && STEREO_MIC.load(Ordering::Relaxed);
             for chunk in data.chunks(ch) {
+                if stereo {
+                    push_stereo(&mut rs, &mut rs_r, chunk[0].to_sample::<f32>(), chunk[1].to_sample::<f32>(), &mut frame, &frames_tx);
+                    continue;
+                }
                 let mono = chunk.iter().map(|s| s.to_sample::<f32>()).sum::<f32>() / ch as f32;
                 rs.push(mono, |y| {
                     frame.push(y);
@@ -1195,6 +1440,32 @@ where
         None,
     )
     .map_err(|e| e.to_string())
+}
+
+/// 立体声麦克风（第 98-17 项）：左右各自重采样，攒成左右交错的一帧（2 × CAPTURE_FRAME 个样本）送给编码线程。
+/// 编码线程按长度区分单声道 / 立体声
+fn push_stereo(rl: &mut PushResampler, rr: &mut PushResampler, l: f32, r: f32, frame: &mut Vec<f32>, tx: &SyncSender<Vec<f32>>) {
+    // 两个重采样器参数一样、步调一致：左边出几个样本，右边也正好出几个（升采样时一次可能出两个）
+    let mut ls = [0f32; 8];
+    let mut n = 0;
+    rl.push(l, |y| {
+        if n < ls.len() {
+            ls[n] = y;
+            n += 1;
+        }
+    });
+    let mut k = 0;
+    rr.push(r, |y| {
+        if k < n {
+            frame.push(ls[k]);
+            frame.push(y);
+            k += 1;
+        }
+    });
+    if frame.len() >= CAPTURE_FRAME * 2 {
+        let full = std::mem::replace(frame, Vec::with_capacity(CAPTURE_FRAME * 2));
+        let _ = tx.try_send(full);
+    }
 }
 
 fn start_output(
@@ -1450,11 +1721,12 @@ mod tests {
         let mut m = Mixer::default();
         let f = vec![16384i16; FRAME_SAMPLES];
         let half = vec![16384i16; FRAME_SAMPLES / 2];
-        m.push(5, 1, &half);
+        let t0 = std::time::Instant::now();
+        m.push_at(5, 1, &half, t0);
         assert_eq!(m.next_frame()[0], 0.0); // 不到一帧（20 ms）：还在预缓冲
-        m.push(5, 0, &f); // 旧包丢弃
-        // 测试里两包是同时到的（真实网络约隔 20 ms），会算出一点抖动，所以攒到一帧多一点就开播
-        m.push(5, 2, &f);
+        m.push_at(5, 0, &f, t0 + std::time::Duration::from_millis(5)); // 旧包丢弃
+        // 按真实网络的节奏到（隔 10 ms：上一包是 10 ms 的半帧）
+        m.push_at(5, 2, &f, t0 + std::time::Duration::from_millis(10));
         // 开播时淡入：几毫秒后到满音量；限幅器有 3 ms 预读（第 57 项），所以开头 144 个采样还是静音
         for _ in 0..LIMIT_LOOKAHEAD {
             assert_eq!(m.next_frame()[0], 0.0, "limiter lookahead");
@@ -1539,8 +1811,9 @@ mod tests {
         let mut m = Mixer::default();
         let id = SHARE_FLAG | 3;
         let f = vec![1000i16; FRAME_SAMPLES];
+        let t0 = std::time::Instant::now();
         for seq in 0..12u16 {
-            m.push(id, seq, &f); // 240 ms，目标 70 ms
+            m.push_at(id, seq, &f, t0 + std::time::Duration::from_millis(seq as u64 * 20)); // 240 ms，目标 70 ms
         }
         let st = m.stream_stats(id).unwrap();
         assert_eq!(st.drops, 0);
@@ -1597,8 +1870,9 @@ mod tests {
             let wobble = if i % 2 == 0 { 0 } else { 30 };
             j.on_arrival(t0 + Duration::from_millis(20 * i + wobble), FRAME_SAMPLES);
         }
+        // 第 98-89 项：按分位算，一半的包晚 30 ms → 目标 ≈ 一帧 + 30 ms（以前的 3 × 平均抖动会给到 100 ms 以上）
         let t = j.target_ms();
-        assert!(t > 60.0 && t <= JB_MAX_MS, "{t}");
+        assert!(t >= 48.0 && t <= JB_MAX_MS, "{t}");
         // 欠载一次多攒 20 ms
         let before = j.target_ms();
         j.on_underrun();
@@ -1647,12 +1921,13 @@ mod tests {
         let sid = SHARE_FLAG | 5;
         m.set_extra_delay(sid, 200.0);
         let f = vec![1000i16; FRAME_SAMPLES];
-        m.push(sid, 0, &f);
+        let t0 = std::time::Instant::now();
+        m.push_at(sid, 0, &f, t0);
         let st = m.stream_stats(sid).unwrap();
         assert!(st.target_ms >= 270, "{st:?}"); // 共享声音自己最少 70 ms + 额外 200 ms
         // 攒够目标才开始播
         for seq in 1..20u16 {
-            m.push(sid, seq, &f);
+            m.push_at(sid, seq, &f, t0 + std::time::Duration::from_millis(seq as u64 * 20));
         }
         let s = &m.streams[&sid];
         assert!(s.buf.len() >= ms_to_samples(250.0));
@@ -1669,5 +1944,99 @@ mod tests {
         m.set_extra_delay(sid, 150.0);
         assert!(!m.streams[&sid].playing);
         assert_eq!(m.extra_delay(sid), 150.0);
+    }
+}
+
+#[cfg(test)]
+mod neteq_tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    /// 第 98-89 项：均匀到达 → 目标贴着下限；10% 的包晚 60 ms → 目标跟上去；只偶尔一个晚包 → 不被撑大
+    #[test]
+    fn quantile_target() {
+        let t0 = Instant::now();
+        let run = |late_every: usize, late_ms: u64| {
+            let mut j = JitterEstimator::with_range(JB_MIN_MS, JB_MAX_MS);
+            for i in 0..400u64 {
+                let late = late_every > 0 && i % late_every as u64 == 5;
+                let at = t0 + Duration::from_millis(i * 20 + if late { late_ms } else { 0 });
+                j.on_arrival(at, FRAME_SAMPLES);
+            }
+            j.target_ms()
+        };
+        let steady = run(0, 0);
+        assert!(steady <= JB_MIN_MS + 2.0, "{steady}");
+        let often = run(10, 60);
+        assert!(often >= 60.0, "10% late by 60 ms: {often}");
+        let rare = run(200, 120);
+        assert!(rare < 40.0, "two late packets in 8 s should not set the target: {rare}");
+        // 说话停顿 2 秒不算延迟
+        let mut j = JitterEstimator::with_range(JB_MIN_MS, JB_MAX_MS);
+        for i in 0..50u64 {
+            j.on_arrival(t0 + Duration::from_millis(i * 20), FRAME_SAMPLES);
+        }
+        for i in 0..50u64 {
+            j.on_arrival(t0 + Duration::from_millis(3000 + i * 20), FRAME_SAMPLES);
+        }
+        assert!(j.target_ms() <= JB_MIN_MS + 2.0, "{}", j.target_ms());
+        // 伴奏的上限是 400 ms
+        assert_eq!(STREAM_JB_MAX_MS, 400.0);
+    }
+
+    fn tone(n: usize, period: f32) -> VecDeque<Frame2> {
+        (0..n)
+            .map(|i| {
+                let v = 0.4 * (i as f32 * std::f32::consts::TAU / period).sin() + 0.2 * (i as f32 * 2.0 * std::f32::consts::TAU / period).sin();
+                [v, v]
+            })
+            .collect()
+    }
+
+    /// 第 98-90 项：周期 240 的声音：找得到周期，压短 / 拉长正好一个周期，接口处没有跳变
+    #[test]
+    fn time_stretch_keeps_waveform_smooth() {
+        let buf = tone(4000, 240.0);
+        let (p, c) = best_period(&buf, TSM_START, TSM_PMIN, TSM_PMAX).unwrap();
+        assert!(p % 240 == 0 || (p as i32 - 240).abs() <= 2, "period {p}");
+        assert!(c > 0.95, "{c}");
+        let max_step = |b: &VecDeque<Frame2>| b.iter().zip(b.iter().skip(1)).map(|(a, x)| (a[0] - x[0]).abs()).fold(0.0f32, f32::max);
+        let orig_step = max_step(&buf);
+        let mut a = buf.clone();
+        tsm_remove(&mut a, TSM_START, p);
+        assert_eq!(a.len(), buf.len() - p);
+        assert!(max_step(&a) < orig_step * 1.5, "removal smooth: {} vs {}", max_step(&a), orig_step);
+        let mut b = buf.clone();
+        tsm_insert(&mut b, TSM_START, p);
+        assert_eq!(b.len(), buf.len() + p);
+        assert!(max_step(&b) < orig_step * 1.5, "insertion smooth");
+    }
+
+    /// 缓冲快空时拉长、积压时压短：同样的抖动下，播空（静音）的次数比不变调变速少
+    #[test]
+    fn stretching_reduces_underruns() {
+        let mut m = Mixer::default();
+        let id = MUSIC_FLAG | 7;
+        let pcm: Vec<i16> = (0..FRAME_SAMPLES * 2).map(|i| ((i as f32 * std::f32::consts::TAU / 240.0).sin() * 12000.0) as i16).collect();
+        let mut seq = 0u16;
+        // 先攒够，再模拟：每 20 ms 来一包，但每第 7 包晚到（中间多放 15 ms）
+        for _ in 0..12 {
+            m.push_ch(id, seq, &pcm, 2);
+            seq = seq.wrapping_add(1);
+        }
+        let mut played = 0usize;
+        for k in 0..300 {
+            let n = if k % 7 == 6 { FRAME_SAMPLES * 35 / 20 } else { FRAME_SAMPLES };
+            for _ in 0..n {
+                m.next_frame();
+                played += 1;
+            }
+            m.push_ch(id, seq, &pcm, 2);
+            seq = seq.wrapping_add(1);
+        }
+        let st = m.stream_stats(id).unwrap();
+        assert!(played > 0);
+        assert!(st.stretched > 0, "time-stretch used: {st:?}");
+        assert_eq!(st.drops, 0, "{st:?}");
     }
 }

@@ -1,6 +1,9 @@
 //! 编译 RNNoise 0.2（xiph/rnnoise v0.2，BSD-3-Clause，源码和模型在 third_party/rnnoise-0.2，第 68 项）。
 //! 只编通用 C 版本（不编 x86 目录里按 CPU 挑 AVX2 / SSE4.1 的那套）：一路 48 kHz 麦克风用不着。
+include!("../../deploy/windows/ico_res.rs");
+
 fn main() {
+    embed_icon(std::path::Path::new("../../deploy/windows/Assets/voc.ico"));
     let dir = std::path::Path::new("third_party/rnnoise-0.2");
     let files = [
         "celt_lpc.c",

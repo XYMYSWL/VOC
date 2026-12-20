@@ -3,7 +3,10 @@
 //! 也可以用环境变量 VOC_SETUP_MSIX / VOC_SETUP_CER 指定。缺文件时照常编译，安装程序运行时会提示。
 use std::{env, fs, path::PathBuf};
 
+include!("../../deploy/windows/ico_res.rs");
+
 fn main() {
+    embed_icon(std::path::Path::new("../../deploy/windows/Assets/voc.ico"));
     let out = PathBuf::from(env::var("OUT_DIR").unwrap());
     let root = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap()).join("..").join("..");
     let ver = env::var("CARGO_PKG_VERSION").unwrap();

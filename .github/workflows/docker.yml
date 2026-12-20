@@ -1,0 +1,50 @@
+# 发版后构建服务器的 Docker 镜像（第 98-109 项）：用 Release 里已经编好、校验过的 voc-server-linux.tar.gz，
+# 不重新编译。推到 ghcr.io/<仓库主人>/voc-server（版本号和 latest 两个标签）。
+name: Docker
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "要打包的版本标签（例如 v7.0.0）"
+        required: true
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: 取 Release 里的 Linux 服务端
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name || inputs.tag }}
+        run: |
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" -p voc-server-linux.tar.gz -D /tmp/rel
+          tar -xzf /tmp/rel/voc-server-linux.tar.gz -C /tmp/rel
+          mkdir -p ctx/amd64 ctx/arm64
+          cp /tmp/rel/voc-server-linux/bin/x86_64/voc-server ctx/amd64/
+          cp /tmp/rel/voc-server-linux/bin/aarch64/voc-server ctx/arm64/
+          chmod 0755 ctx/*/voc-server
+          cp deploy/docker/Dockerfile ctx/
+          echo "VERSION=${TAG#v}" >> "$GITHUB_ENV"
+          echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/voc-server" >> "$GITHUB_ENV"
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - uses: docker/build-push-action@v6
+        with:
+          context: ctx
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: |
+            ${{ env.IMAGE }}:${{ env.VERSION }}
+            ${{ env.IMAGE }}:latest

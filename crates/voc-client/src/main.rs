@@ -5,6 +5,7 @@ mod app;
 mod applog;
 mod audio;
 mod autostart;
+mod camera;
 mod denoise;
 mod glass;
 mod speedtest;
@@ -21,8 +22,10 @@ mod netcheck;
 mod notify;
 mod nv12view;
 mod opusx;
+mod overlay;
 mod pathcache;
 mod portmap;
+mod rcinject;
 mod secret;
 mod theme;
 mod traffic;
@@ -84,7 +87,19 @@ pub fn setup_fonts(ctx: &egui::Context) {
     ctx.set_fonts(fonts);
 }
 
-/// 窗口 / 任务栏 / 托盘图标（与 MSIX 包里的图标相同）
+/// 托盘图标（第 99-5 项）：32 px、不带底板、五根竖线，任务栏右下角小尺寸也认得出
+pub fn tray_icon() -> egui::IconData {
+    let bytes: &[u8] = include_bytes!("../../../deploy/windows/Assets/tray-32.png");
+    let mut dec = png::Decoder::new(std::io::Cursor::new(bytes));
+    dec.set_transformations(png::Transformations::EXPAND | png::Transformations::ALPHA);
+    let Ok(mut reader) = dec.read_info() else { return window_icon() };
+    let mut buf = vec![0; reader.output_buffer_size().unwrap_or(0)];
+    let Ok(info) = reader.next_frame(&mut buf) else { return window_icon() };
+    buf.truncate(info.buffer_size());
+    egui::IconData { rgba: buf, width: info.width, height: info.height }
+}
+
+/// 窗口 / 任务栏图标（与 MSIX 包里的图标相同）
 pub fn window_icon() -> egui::IconData {
     let bytes: &[u8] = include_bytes!("../../../deploy/windows/Assets/icon-256.png");
     let mut dec = png::Decoder::new(std::io::Cursor::new(bytes));
