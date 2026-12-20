@@ -32,6 +32,9 @@ pub const SPEED: u8 = 9;
 pub const FILE: u8 = 14;
 /// 语音 / 伴奏 / 共享声音的补发请求（第 98-88 / 91 项，客户端 → 服务器）：服务器从最近 1 秒的缓存里重发。内容见 [`audio_nack`]
 pub const AUDIO_NACK: u8 = 15;
+/// 远程控制的输入（第 104 项）：只在 P2P 直连上走（成对密钥加密），内容是端到端的 Rc::Input（JSON）。
+/// 同时也经服务器发一份（可靠），收的那边按 seq 排序、去重
+pub const RC: u8 = 16;
 
 /// 鼠标：x、y 是在共享画面里的位置（0–65535 对应左到右 / 上到下），shape 见 CURSOR_*，visible = 显示着
 pub fn cursor_payload(x: u16, y: u16, shape: u8, visible: bool) -> [u8; 6] {

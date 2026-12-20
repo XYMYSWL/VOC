@@ -167,6 +167,8 @@ pub const FEATURE_AVATAR: &str = "avatar";
 /// 直连收到的语音 / 伴奏 / 共享声音缺号时，直接问发的人补发（udp::AUDIO_NACK 走直连，第 104 项）。
 /// 只给公告过它的人发这种请求（旧版本不认识这个包）
 pub const FEATURE_AUDIO_NACK_P2P: &str = "audio_nack_p2p";
+/// 远程控制的输入也走 P2P 直连（udp::RC，第 104 项）：只给公告过它的人直连发
+pub const FEATURE_RC_P2P: &str = "rc_p2p";
 
 #[derive(serde::Serialize, serde::Deserialize, Debug, Clone, PartialEq)]
 pub struct Hello {

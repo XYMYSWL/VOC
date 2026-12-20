@@ -31,8 +31,13 @@ pub(crate) struct RcActive {
     pub keyboard: bool,
     pub since: Instant,
     last_seq: u64,
+    /// 先到的、序号跳了的输入（直连和服务器两条路一起发，第 104 项）：等缺的那批经服务器到了再按顺序执行
+    held: std::collections::BTreeMap<u64, (Vec<RcEv>, Instant)>,
     inj: Injector,
 }
+
+/// 缺的那批最多等多久（服务器那条比直连慢；等不到就跳过，免得后面的都卡住）
+const RC_GAP_WAIT: Duration = Duration::from_millis(250);
 
 /// 观看者这边（每个观看窗口一份）
 #[derive(Default)]
@@ -73,8 +78,10 @@ impl App {
             }
             Rc::Input { seq, ev } => {
                 if let Some(a) = self.rc.active.as_mut() {
-                    if input_ok(a.by, &mut a.last_seq, from, seq) {
-                        a.inj.send(ev);
+                    if from == a.by {
+                        for batch in order_input(&mut a.last_seq, &mut a.held, seq, ev, Instant::now()) {
+                            a.inj.send(batch);
+                        }
                     }
                 }
             }
@@ -116,7 +123,7 @@ impl App {
         let area = self.sharer.as_ref().map(|s| s.area.clone());
         match (allow, area) {
             (true, Some(area)) => {
-                self.rc.active = Some(RcActive { by, keyboard, since: Instant::now(), last_seq: 0, inj: Injector::start(area, keyboard) });
+                self.rc.active = Some(RcActive { by, keyboard, since: Instant::now(), last_seq: 0, held: Default::default(), inj: Injector::start(area, keyboard) });
                 self.sharex.overlay_scene_dirty = true;
                 crate::applog::log(format!("远程控制：允许 #{by} 控制{}", if keyboard { "鼠标和键盘" } else { "鼠标" }));
                 self.send_rc(by, &Rc::Grant { keyboard });
@@ -141,6 +148,18 @@ impl App {
     pub(crate) fn rc_tick(&mut self) {
         if self.rc.ask.is_some_and(|(_, _, at)| at.elapsed() >= ASK_TIMEOUT) {
             self.answer_rc(false);
+        }
+        // 直连收到的输入（第 104 项）：和经服务器的一样处理（按序号排序、去重）
+        for (from, payload) in self.voice.take_rc() {
+            if let Ok(rc @ Rc::Input { .. }) = serde_json::from_slice::<Rc>(&payload) {
+                self.on_rc(from, rc);
+            }
+        }
+        // 缺的那批等太久：跳过，把扣着的按顺序执行
+        if let Some(a) = self.rc.active.as_mut() {
+            for batch in flush_held(&mut a.last_seq, &mut a.held, Instant::now()) {
+                a.inj.send(batch);
+            }
         }
         let Some(a) = &self.rc.active else { return };
         let gone = match &self.screen {
@@ -363,6 +382,7 @@ pub(crate) fn rc_layer(ui: &mut egui::Ui, img: egui::Rect, v: &mut Viewer, id: u
 }
 
 /// 只认被允许的那个人、序号只增不减（重放的旧包不执行）
+#[cfg(test)]
 fn input_ok(by: u32, last: &mut u64, from: u32, seq: u64) -> bool {
     if from != by || seq <= *last {
         return false;
@@ -371,8 +391,64 @@ fn input_ok(by: u32, last: &mut u64, from: u32, seq: u64) -> bool {
     true
 }
 
+/// 一批输入到了（第 104 项：直连和服务器各来一份）：执行过的、重复的不要；正好接上的执行，再把扣着的接着执行；
+/// 跳了号的先扣住，等缺的那批（一般经服务器晚一点到）
+fn order_input(last: &mut u64, held: &mut std::collections::BTreeMap<u64, (Vec<RcEv>, Instant)>, seq: u64, ev: Vec<RcEv>, now: Instant) -> Vec<Vec<RcEv>> {
+    let mut out = Vec::new();
+    if seq <= *last {
+        return out;
+    }
+    if seq == *last + 1 {
+        *last = seq;
+        out.push(ev);
+        while let Some(next) = held.remove(&(*last + 1)) {
+            *last += 1;
+            out.push(next.0);
+        }
+    } else if held.len() < 64 {
+        held.entry(seq).or_insert((ev, now));
+    }
+    out
+}
+
+/// 扣着的最早那批等够了：放弃缺的，按顺序执行扣着的
+fn flush_held(last: &mut u64, held: &mut std::collections::BTreeMap<u64, (Vec<RcEv>, Instant)>, now: Instant) -> Vec<Vec<RcEv>> {
+    let mut out = Vec::new();
+    let waited = held.values().map(|(_, t)| *t).min().is_some_and(|t| now.duration_since(t) >= RC_GAP_WAIT);
+    if waited {
+        while let Some((&s, _)) = held.iter().next() {
+            let (ev, _) = held.remove(&s).unwrap();
+            if s > *last {
+                *last = s;
+                out.push(ev);
+            }
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
+    /// 第 104 项：直连先到 3、服务器再到 2 → 按 1、2、3 执行；重复的不执行；缺的一直不到就等够了跳过
+    #[test]
+    fn input_batches_run_in_order_once() {
+        use super::*;
+        let ev = |n: u16| vec![RcEv::Move { x: n, y: n }];
+        let t0 = Instant::now();
+        let (mut last, mut held) = (0u64, std::collections::BTreeMap::new());
+        assert_eq!(order_input(&mut last, &mut held, 1, ev(1), t0), vec![ev(1)]);
+        assert!(order_input(&mut last, &mut held, 3, ev(3), t0).is_empty(), "gap: hold 3");
+        assert_eq!(order_input(&mut last, &mut held, 2, ev(2), t0), vec![ev(2), ev(3)]);
+        assert!(order_input(&mut last, &mut held, 2, ev(2), t0).is_empty(), "duplicate from the other path");
+        assert!(order_input(&mut last, &mut held, 3, ev(3), t0).is_empty());
+        // 5 到了、4 一直没到
+        assert!(order_input(&mut last, &mut held, 5, ev(5), t0).is_empty());
+        assert!(flush_held(&mut last, &mut held, t0 + Duration::from_millis(100)).is_empty(), "still waiting");
+        assert_eq!(flush_held(&mut last, &mut held, t0 + RC_GAP_WAIT), vec![ev(5)]);
+        assert_eq!(last, 5);
+        assert!(order_input(&mut last, &mut held, 4, ev(4), t0).is_empty(), "too late, skipped");
+    }
+
     #[test]
     fn only_granted_user_and_fresh_seq() {
         let mut last = 0;

@@ -1478,6 +1478,18 @@ impl Link {
         }
     }
 
+    /// 远程控制的输入直连发给 peer（第 104 项）：直连通着就发，返回 true；同时界面那边照样经服务器发一份
+    pub fn send_rc_direct(&self, peer: u32, payload: &[u8]) -> bool {
+        let mut buf = Vec::new();
+        let mut peers = self.peers.lock().unwrap();
+        let Some(p) = peers.map.get_mut(&peer) else { return false };
+        let (true, Some(path), Some(s)) = (p.confirmed, p.path, p.sealer.as_mut()) else { return false };
+        s.seal(udp::RC, payload, &mut buf);
+        drop(peers);
+        self.send_peer(udp::RC, &buf, path);
+        true
+    }
+
     /// 测试：直连收到的这一包要不要假装丢了
     #[cfg(test)]
     fn test_drop(&self, kind: u8, v: &[u8]) -> bool {
@@ -3310,7 +3322,7 @@ impl Link {
                     p.on_pong(&data);
                     p.path = Some(from);
                 }
-                udp::VOICE | udp::VIDEO | udp::MUSIC | udp::SHARE_AUDIO | udp::NACK | udp::CURSOR | udp::FILE | udp::AUDIO_NACK => return Some((id, kind, data)),
+                udp::VOICE | udp::VIDEO | udp::MUSIC | udp::SHARE_AUDIO | udp::NACK | udp::CURSOR | udp::FILE | udp::AUDIO_NACK | udp::RC => return Some((id, kind, data)),
                 _ => {}
             }
             return None;
@@ -3511,6 +3523,8 @@ pub struct VoiceState {
     decoders: Mutex<HashMap<u32, UserDecoder>>,
     /// 当前会话的端到端加密状态
     pub e2e: Mutex<Option<Arc<Mutex<E2e>>>>,
+    /// 直连收到的远程控制输入（发的人, JSON），界面每帧取走（第 104 项）
+    rc_in: Mutex<Vec<(u32, Vec<u8>)>>,
     /// 正在观看的屏幕共享
     pub video: VideoRx,
     /// 每个在线成员能解码的视频格式（共享时协商编码格式用）
@@ -3530,6 +3544,20 @@ pub struct VoiceState {
 }
 
 impl VoiceState {
+    /// 直连收到一批远程控制输入（第 104 项）。攒太多（界面没在取）就丢旧的
+    fn push_rc(&self, from: u32, payload: Vec<u8>) {
+        let mut q = self.rc_in.lock().unwrap();
+        if q.len() >= 256 {
+            q.remove(0);
+        }
+        q.push((from, payload));
+    }
+
+    /// 界面每帧取走直连收到的远程控制输入
+    pub fn take_rc(&self) -> Vec<(u32, Vec<u8>)> {
+        std::mem::take(&mut *self.rc_in.lock().unwrap())
+    }
+
     /// 最近这段时间里收到过他的语音
     pub fn heard_within(&self, user: u32, d: Duration) -> bool {
         self.last_heard.lock().unwrap().get(&user).is_some_and(|t| t.elapsed() < d)
@@ -4503,6 +4531,8 @@ pub fn connect(
                     udp::NACK => l.resend_video(Some(peer), &v),
                     // 直连的人问我补发声音（第 104 项）
                     udp::AUDIO_NACK => l.resend_audio_direct(peer, &v),
+                    // 远程控制的输入（第 104 项）：交给界面（和经服务器来的一起按 seq 排序）
+                    udp::RC => state.push_rc(peer, v),
                     udp::MUSIC | udp::SHARE_AUDIO if test_drop_stream() || l.test_drop(kind, &v) => {}
                     udp::MUSIC | udp::SHARE_AUDIO => l.reorder_audio_direct(peer, kind, &v, |p| on_stream_audio(kind, p, &state, &mixer, &mut pcm)),
                     udp::CURSOR => on_cursor(&v, &state),
@@ -6026,6 +6056,19 @@ mod tests {
         while let Ok(o) = rxa.try_recv() {
             assert!(!matches!(o, Outgoing::Stream(..)), "music must not go via server");
         }
+        // 远程控制的输入也能直连送到（udp::RC，第 104 项）
+        assert!(la.send_rc_direct(7, b"{\"Input\":{\"seq\":1,\"ev\":[]}}"));
+        let t = Instant::now();
+        let got = loop {
+            let v = sb.take_rc();
+            if !v.is_empty() {
+                break v;
+            }
+            assert!(t.elapsed() < Duration::from_secs(2), "rc input not received directly");
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        assert_eq!(got[0].0, 3);
+        assert!(got[0].1.starts_with(b"{\"Input\""));
         sa.disconnect();
         sb.disconnect();
     }

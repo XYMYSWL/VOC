@@ -4129,11 +4129,18 @@ impl App {
         for (id, low, route) in relayer {
             s.send(ClientMsg::Watch { target: id, on: true, low, route, cursor: true });
         }
-        // 远程控制（第 98-62 项）：只发给那个共享者
+        // 远程控制（第 98-62 项）：只发给那个共享者。输入同时直连发一份（第 104 项，对方认识时）：快；经服务器那份保证不丢
         if let Some(e2e) = &s.e2e {
             let mut e = e2e.lock().unwrap();
+            let link = self.voice.current_link();
             for (to, rc) in &rc_out {
-                e.send_blob(&[*to], voc_proto::e2e::BLOB_RC, voc_proto::e2e::FEATURE_RC, &serde_json::to_vec(rc).unwrap_or_default());
+                let json = serde_json::to_vec(rc).unwrap_or_default();
+                if matches!(rc, voc_proto::e2e::Rc::Input { .. }) && e.member_has(*to, voc_proto::e2e::FEATURE_RC_P2P) {
+                    if let Some(l) = &link {
+                        l.send_rc_direct(*to, &json);
+                    }
+                }
+                e.send_blob(&[*to], voc_proto::e2e::BLOB_RC, voc_proto::e2e::FEATURE_RC, &json);
             }
         }
         // 画好的标注（第 98-61 项）：发给共享者和同频道其他人（他们在看就画出来）
