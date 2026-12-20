@@ -29,9 +29,9 @@ fn server_exe() -> Option<PathBuf> {
     ["debug", "release"].iter().map(|p| target.join(p).join(name)).find(|p| p.exists())
 }
 
-fn start_server() -> Option<Server> {
+fn start_server(tag: &str) -> Option<Server> {
     let exe = server_exe()?;
-    let codes = std::env::temp_dir().join(format!("voc-mobile-test-{}.json", std::process::id()));
+    let codes = std::env::temp_dir().join(format!("voc-mobile-test-{tag}-{}.json", std::process::id()));
     let _ = std::fs::remove_file(&codes);
     for _ in 0..10 {
         let port = {
@@ -72,6 +72,9 @@ impl Server {
     }
 }
 
+/// 手机端的「在看谁 / 在共享」是整个进程共用的（一个 App 只有一个会话）：测试一个一个跑，免得一个退出登录清掉另一个的观看
+static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 fn snap(h: &Handle) -> Value {
     serde_json::from_str(&h.snapshot_since(u64::MAX).unwrap()).unwrap()
 }
@@ -87,9 +90,10 @@ fn wait(what: &str, mut f: impl FnMut() -> bool) {
 
 #[test]
 fn two_phones_login_join_and_chat() {
+    let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
     std::env::set_var("VOC_TEST_NO_AUDIO", "1");
     std::env::set_var("VOC_NO_LOG", "1");
-    let Some(srv) = start_server() else {
+    let Some(srv) = start_server("chat") else {
         eprintln!("skip: voc-server not built");
         return;
     };
@@ -166,5 +170,84 @@ fn two_phones_login_join_and_chat() {
     wait("left", || snap(&b)["users"].as_array().unwrap().iter().any(|u| u["id"].as_u64() == Some(ida) && u["channel"].is_null()));
     a.cmd(Cmd::Logout).unwrap();
     wait("logged out", || snap(&a)["screen"] == "login");
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// 第 103 项：甲从「电脑」换到「手机」（同一个授权码、新的加密身份），乙那边暂停加密通信、标出 changed；
+/// 乙在手机上点「信任」后恢复；甲再换回原来的设备，乙不再暂停（记住了两个身份）。
+#[test]
+fn switching_devices_needs_trust_once() {
+    let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    std::env::set_var("VOC_TEST_NO_AUDIO", "1");
+    std::env::set_var("VOC_NO_LOG", "1");
+    let Some(srv) = start_server("trust") else {
+        eprintln!("skip: voc-server not built");
+        return;
+    };
+    let codes = srv.gen_codes(2);
+    let addr = format!("127.0.0.1:{}", srv.port);
+    let base = std::env::temp_dir().join(format!("voc-mobile-trust-dirs-{}", std::process::id()));
+    let b = session::start(base.join("b"), "zh");
+    b.cmd(Cmd::Login { server: addr.clone(), name: "乙".into(), code: codes[1].clone(), takeover: false }).unwrap();
+    wait("b signed in", || snap(&b)["screen"] == "main" && !snap(&b)["channels"].as_array().unwrap().is_empty());
+    let ch = snap(&b)["channels"][0]["id"].as_u64().unwrap() as u32;
+    b.cmd(Cmd::Join { channel: ch }).unwrap();
+
+    // 甲用某台设备登录、进频道、发一条消息（乙记住这个身份）；返回甲在乙那边的编号
+    let sign_in = |dir: &str| -> (Handle, u64) {
+        let a = session::start(base.join(dir), "zh");
+        a.cmd(Cmd::Login { server: addr.clone(), name: "甲".into(), code: codes[0].clone(), takeover: true }).unwrap();
+        wait("a signed in", || snap(&a)["screen"] == "main" && snap(&a)["me"].as_u64().unwrap_or(0) > 0);
+        let id = snap(&a)["me"].as_u64().unwrap();
+        a.cmd(Cmd::Join { channel: ch }).unwrap();
+        wait("b sees a", || snap(&b)["users"].as_array().unwrap().iter().any(|u| u["id"].as_u64() == Some(id) && u["channel"].as_u64() == Some(ch as u64) && u["name"] == "甲"));
+        (a, id)
+    };
+    // 加密通道刚（重新）建立时，第一条可能还用旧的成对密钥：每秒重发一次，直到乙收到
+    let chat_arrives = |a: &Handle, text: &str| {
+        let got = || snap(&b)["chat"].as_array().unwrap().iter().any(|l| l["text"] == text && l["from"] == "甲");
+        let t = Instant::now();
+        let mut tries = 0;
+        while !got() {
+            assert!(t.elapsed() < Duration::from_secs(15), "timed out waiting for chat {text}");
+            tries += 1;
+            let _ = a.cmd(Cmd::Chat { text: text.into() });
+            let sent = Instant::now();
+            while !got() && sent.elapsed() < Duration::from_secs(1) {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        }
+        eprintln!("{text}: sent {tries} time(s), {} ms", t.elapsed().as_millis());
+    };
+    let changed = |id: u64| snap(&b)["users"].as_array().unwrap().iter().any(|u| u["id"].as_u64() == Some(id) && u["changed"] == true);
+    let sign_out = |a: Handle| {
+        a.cmd(Cmd::Logout).unwrap();
+        wait("a signed out", || snap(&a)["screen"] == "login");
+    };
+
+    // 「电脑」：第一次见，自动记住
+    let (pc, id) = sign_in("pc");
+    chat_arrives(&pc, "从电脑发的");
+    assert!(!changed(id));
+    sign_out(pc);
+
+    // 换到「手机」：新身份，乙那边暂停，安全码给出来
+    let (phone, id) = sign_in("phone");
+    wait("b flags the new identity", || changed(id));
+    let u = snap(&b)["users"].as_array().unwrap().iter().find(|u| u["id"].as_u64() == Some(id)).cloned().unwrap();
+    assert_eq!(u["safety"].as_str().unwrap().len(), 30 + 5, "safety code shown");
+    assert!(!snap(&b)["my_safety"].as_str().unwrap().is_empty());
+    let _ = phone.cmd(Cmd::Chat { text: "暂停时发的".into() });
+    b.cmd(Cmd::Trust { user: id as u32 }).unwrap();
+    assert!(!changed(id));
+    chat_arrives(&phone, "从手机发的");
+    sign_out(phone);
+
+    // 换回「电脑」：两个身份都记住了，不再暂停
+    let (pc, id) = sign_in("pc");
+    chat_arrives(&pc, "又从电脑发的");
+    assert!(!changed(id), "a device trusted before is still trusted");
+    assert!(!snap(&b)["chat"].as_array().unwrap().iter().any(|l| l["text"] == "暂停时发的"), "nothing decrypted while paused");
+    sign_out(pc);
     let _ = std::fs::remove_dir_all(&base);
 }

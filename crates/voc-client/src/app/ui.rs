@@ -256,6 +256,8 @@ impl App {
         // 左下角麦克风 / 耳机菜单里换了设备、要列设备（第 86 项）
         let (mut restart_audio_req, mut dev_refresh_req) = (false, false);
         let mut trust_id: Option<u32> = None;
+        // 点了名字旁的 ⚠：打开核对安全码窗口（第 103 项）
+        let mut verify_open: Option<u32> = None;
         let mut watch_toggle: Option<(u32, bool)> = None;
         // 右键「私聊」打开的对话、点 ✕ 关闭的对话、切换到的标签（Some(None) = 频道聊天）
         let mut open_dm: Option<String> = None;
@@ -723,8 +725,13 @@ impl App {
                                         .on_hover_text(tr("指挥：他说话时，其他人的声音会自动变小（每个人可以在 设置 → 音频 里调或关掉）"));
                                 }
                                 if !is_me && matches!(info, Some((Trust::Changed, _, _))) {
-                                    crate::icons::show(ui, Icon::Warn, 15.0, th::RED())
-                                        .on_hover_text(tr("加密身份和上次不一样，已暂停加密通信。右键核对安全码后信任。"));
+                                    let r = crate::icons::show(ui, Icon::Warn, 15.0, th::RED())
+                                        .interact(Sense::click())
+                                        .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                        .on_hover_text(tr("加密身份变了（可能换了设备，也可能有人冒充），已暂停加密通信。点这里核对安全码。"));
+                                    if r.clicked() {
+                                        verify_open = Some(u.id);
+                                    }
                                 }
                             });
                             let e2e_tip = match info {
@@ -934,6 +941,10 @@ impl App {
                                         ui.separator();
                                         ui.label(RichText::new(tr("对方的安全码")).size(12.0).color(th::TEXT_DIM()));
                                         ui.label(RichText::new(code).monospace());
+                                        if *trust == Trust::Changed && crate::icons::item(ui, Icon::Shield, tr("核对安全码…")).clicked() {
+                                            verify_open = Some(u.id);
+                                            ui.close();
+                                        }
                                         if *trust == Trust::Changed && crate::icons::item(ui, Icon::CheckCircle, tr("已核对，信任新身份")).clicked() {
                                             trust_id = Some(u.id);
                                             ui.close();
@@ -2170,6 +2181,67 @@ impl App {
             } else {
                 self.views.remove(&id);
                 self.voice.video.watch(id, false);
+            }
+        }
+        if verify_open.is_some() {
+            self.verify_id = verify_open;
+        }
+        // 核对安全码窗口（第 103 项）：对方的、我的安全码，一致就信任
+        if let Some(id) = self.verify_id {
+            // 名字用成员列表里显示的（同名会带 #编号）；演示截图没有 e2e，用假数据
+            let shown = s.users.iter().find(|u| u.id == id).map(|u| u.name.clone());
+            let member = match &s.e2e {
+                Some(e2e) => e2e.lock().unwrap().members.get(&id).map(|m| (shown.clone().unwrap_or_else(|| m.name.clone()), m.safety.clone(), m.trust)),
+                None => self.demo.e2e.get(&id).map(|(t, code, _)| (shown.clone().unwrap_or_default(), code.clone(), *t)),
+            };
+            match member {
+                Some((name, theirs, Trust::Changed)) => {
+                    let mine = voc_proto::e2e::safety_code(&Identity::from_seed(&self.identity_seed).public);
+                    let mut open = true;
+                    let (mut ok, mut later) = (false, false);
+                    egui::Window::new(tr("核对安全码"))
+                        .id(egui::Id::unique("verify-safety"))
+                        .open(&mut open)
+                        .collapsible(false)
+                        .resizable(false)
+                        .default_width(420.0)
+                        .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
+                        .show(ui.ctx(), |ui| {
+                            ui.label(tr!("{name} 的加密身份变了：可能是换了设备（比如用手机登录），也可能有人冒充。", "name" => name));
+                            ui.add_space(4.0);
+                            ui.label(
+                                RichText::new(tr!("请通过电话、当面或别的可靠方式，和 {name} 核对下面的数字：两边看到的一致，就是本人。", "name" => name))
+                                    .size(12.5)
+                                    .color(th::TEXT_DIM()),
+                            );
+                            ui.add_space(8.0);
+                            for (label, code) in [(tr!("{name} 的安全码", "name" => name), &theirs), (tr("我的安全码").to_string(), &mine)] {
+                                ui.label(RichText::new(label).size(12.0).color(th::TEXT_DIM()));
+                                egui::Frame::new().fill(th::BG_BASE()).corner_radius(CornerRadius::same(8)).inner_margin(Margin::symmetric(10, 6)).show(ui, |ui| {
+                                    ui.label(RichText::new(code.as_str()).monospace().size(15.0));
+                                });
+                                ui.add_space(6.0);
+                            }
+                            ui.label(
+                                RichText::new(tr!("{name} 可以在 VOC 的设置里看到自己的安全码（电脑：设置 → 加密；手机：设置 → 我的安全码）。", "name" => name))
+                                    .size(12.0)
+                                    .color(th::TEXT_FAINT()),
+                            );
+                            ui.add_space(8.0);
+                            ui.horizontal(|ui| {
+                                ok = th::primary_button(ui, &tr("一致，信任"), 140.0, true).clicked();
+                                later = ui.button(tr("以后再说")).clicked();
+                            });
+                        });
+                    if ok {
+                        trust_id = Some(id);
+                    }
+                    if ok || later || !open {
+                        self.verify_id = None;
+                    }
+                }
+                // 已经信任了、或人走了：关掉
+                _ => self.verify_id = None,
             }
         }
         if let (Some(id), Some(e2e)) = (trust_id, &s.e2e) {
@@ -3886,6 +3958,7 @@ impl App {
                         let e = e.lock().unwrap();
                         e.member_has(*id, voc_proto::e2e::FEATURE_RC) && e.profiles.get(id).is_some_and(|p| p.share_rc)
                     }),
+                    paused: s.e2e.as_ref().is_some_and(|e| e.lock().unwrap().members.get(id).is_some_and(|m| m.trust == Trust::Changed)),
                 };
             }
             let (name, desc) = (v.info.name.clone(), v.info.desc.clone());
@@ -4900,7 +4973,12 @@ fn viewer_body(
             });
         }
         (None, None) => {
-            ui.centered_and_justified(|ui| ui.label(RichText::new(tr("正在等待画面…")).color(th::TEXT_DIM())));
+            let text = if info.paused {
+                tr!("和 {name} 的加密通信已暂停（加密身份变了），核对安全码并信任后才能看到画面", "name" => info.name)
+            } else {
+                tr("正在等待画面…").to_string()
+            };
+            ui.centered_and_justified(|ui| ui.label(RichText::new(text).color(th::TEXT_DIM())));
         }
     };
     match img_h {

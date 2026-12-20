@@ -68,6 +68,8 @@ pub enum Cmd {
     ReadDm { peer: u32 },
     /// 开始 / 停止看某人的屏幕共享或摄像头
     Watch { user: u32, on: bool },
+    /// 核对过安全码：信任某人变了的加密身份（第 103 项）
+    Trust { user: u32 },
     /// 手机端开始共享屏幕 / 摄像头（系统已经在采集、编码）：告诉服务器，准备接收编好的帧
     ShareStart {
         #[serde(default)]
@@ -207,6 +209,8 @@ struct Snapshot<'a> {
     watching: Vec<u32>,
     /// 我在共享（screen / camera，没在共享为 null）
     my_share: Option<&'static str>,
+    /// 我的安全码（别人核对我的身份时念给对方，第 103 项）
+    my_safety: String,
 }
 
 struct Engine {
@@ -447,6 +451,18 @@ impl Engine {
             Cmd::Watch { user, on } => {
                 self.with_live(|s| s.send(ClientMsg::Watch { target: user, on, low: false, route: 0, cursor: false }))?;
                 set_watch(&self.voice, user, on);
+            }
+            Cmd::Trust { user } => {
+                let Screen::Main(s) = &self.screen else { return Err(tr("还没连上服务器").into()) };
+                let Some(e2e) = &s.e2e else { return Err(tr("端到端加密还没准备好，请稍等").into()) };
+                let name = {
+                    let mut e = e2e.lock().unwrap();
+                    e.trust(user);
+                    e.members.get(&user).map(|m| m.name.clone()).unwrap_or_default()
+                };
+                let name = if name.is_empty() { s.name_of(user) } else { name };
+                push(&mut self.chat, Line::system(voc_i18n::tr!("已信任 {name} 的新身份，恢复加密通信", "name" => name)));
+                self.dirty = true;
             }
             Cmd::ShareStart { camera, height, fps, bps } => {
                 let mut desc = format!("{height}p{fps}");
@@ -840,9 +856,16 @@ impl Engine {
             .unwrap_or_default();
         let users = live
             .map(|s| {
+                // 加密身份：changed = 变了、暂停加密通信，要核对安全码（第 103 项）
+                let e2e = s.e2e.as_ref().map(|e| e.lock().unwrap());
                 s.users
                     .iter()
-                    .map(|u| json!({ "id": u.id, "name": u.name, "channel": u.channel_id, "muted": u.muted, "deafened": u.deafened, "sharing": u.sharing.is_some(), "camera": u.sharing.as_deref().is_some_and(video::is_camera), "music": u.music, "admin": u.admin }))
+                    .map(|u| {
+                        let m = e2e.as_ref().and_then(|e| e.members.get(&u.id));
+                        let changed = m.is_some_and(|m| m.trust == Trust::Changed);
+                        let safety = m.map(|m| m.safety.clone());
+                        json!({ "id": u.id, "name": u.name, "channel": u.channel_id, "muted": u.muted, "deafened": u.deafened, "sharing": u.sharing.is_some(), "camera": u.sharing.as_deref().is_some_and(video::is_camera), "music": u.music, "admin": u.admin, "changed": changed, "safety": safety })
+                    })
                     .collect()
             })
             .unwrap_or_default();
@@ -870,6 +893,7 @@ impl Engine {
                 let cam = live.and_then(|s| s.me()).and_then(|u| u.sharing.clone()).is_some_and(|d| video::is_camera(&d));
                 if cam { "camera" } else { "screen" }
             }),
+            my_safety: voc_proto::e2e::safety_code(&Identity::from_seed(&self.seed).public),
         };
         serde_json::to_string(&snap).unwrap_or_default()
     }
@@ -919,7 +943,7 @@ fn on_entry(s: &mut Live, chat: &mut Vec<Line>, entry: voc_proto::E2eEntry) {
         Err(why) => push(chat, Line::system(format!("⚠ {why}"))),
         Ok(Trust::Changed) => push(
             chat,
-            Line::system(voc_i18n::tr!("⚠ {name} 的加密身份和上次不一样（可能换了电脑，也可能有人冒充）。已暂停与其加密通信，请与对方核对安全码后在其名字上右键「信任」。", "name" => name)),
+            Line::system(voc_i18n::tr!("⚠ {name} 的加密身份变了：可能换了设备，也可能有人冒充。已暂停与其加密通信。点他名字旁的 ⚠ 核对安全码，一致后点「信任」。", "name" => name)),
         ),
         Ok(_) => {}
     }

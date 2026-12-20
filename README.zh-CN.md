@@ -56,7 +56,7 @@ docker run -d --name voc --restart unless-stopped --network host -v voc-data:/da
 docker exec voc /voc-server gen-code --note 小明 --codes /data/voc-codes.json
 ```
 
-> 7.0 和 0.6.x 能混用（协议没变）：旧服务器上新客户端照常能用，只是频道管理、指挥、补发、同码两处登录提示这几项要服务器也升到 7.0。0.5.x 不兼容。
+> 0.7 和 0.6.x 能混用（协议没变）：旧服务器上新客户端照常能用，只是频道管理、指挥、补发、同码两处登录提示这几项要服务器也升到 0.7。0.5.x 不兼容。
 
 > 云服务器记得在控制台「安全组」放行 **TCP 和 UDP 7878**，以及 **UDP 7879**（NAT 探测，可选：放行后能准确判断 NAT 类型、提高直连成功率）。Windows 服务端、换端口、离线安装、卸载见 [服务端部署](docs/服务端部署.md)。
 

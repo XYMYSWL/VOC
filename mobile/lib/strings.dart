@@ -73,6 +73,16 @@ const Map<String, List<String>> _t = {
   'camera': ['打开摄像头', 'Turn on camera', 'カメラをオン'],
   'stop_camera': ['关掉摄像头', 'Turn off camera', 'カメラをオフ'],
   'share_failed': ['开不了：{e}', 'Couldn’t start: {e}', '開始できませんでした：{e}'],
+  'id_changed': ['加密身份变了，已暂停加密通信，点这里核对', 'Encryption identity changed, encrypted chat paused. Tap to verify', '暗号化 ID が変わったため暗号化通信を停止中。タップして確認'],
+  'verify_title': ['核对安全码', 'Verify safety code', '安全コードの照合'],
+  'verify_body': ['{x} 的加密身份变了：可能是换了设备（比如用手机登录），也可能有人冒充。', '{x}’s encryption identity changed. They may have switched devices (for example, signed in on a phone), or someone may be impersonating them.', '{x} の暗号化 ID が変わりました。端末を変えた（スマホでログインしたなど）か、誰かがなりすましている可能性があります。'],
+  'verify_how': ['请通过电话、当面或别的可靠方式，和 {x} 核对下面的数字：两边看到的一致，就是本人。', 'Compare the numbers below with {x} by phone, in person or another way you trust. If you both see the same numbers, it’s really them.', '電話や対面など信頼できる方法で、下の数字を {x} と照合してください。両方で同じなら本人です。'],
+  'their_code': ['{x} 的安全码', '{x}’s safety code', '{x} の安全コード'],
+  'my_code': ['我的安全码', 'My safety code', '自分の安全コード'],
+  'my_code_desc': ['别人核对你的身份时，把这串数字念给对方。换设备或重装后会变。', 'Read these numbers to someone who is verifying you. They change on a new device or after reinstalling.', '相手があなたを確認するときに読み上げてください。端末を変えたり再インストールしたりすると変わります。'],
+  'verify_where': ['{x} 可以在 VOC 的设置里看到自己的安全码（电脑：设置 → 加密；手机：设置 → 我的安全码）。', '{x} can find their own code in VOC settings (computer: Settings → Encryption; phone: Settings → My safety code).', '{x} は VOC の設定で自分のコードを確認できます（PC：設定 → 暗号化、スマホ：設定 → 自分の安全コード）。'],
+  'trust_ok': ['一致，信任', 'They match, trust', '一致したので信頼する'],
+  'later': ['以后再说', 'Not now', '後で'],
   'about': ['VOC 手机版 · 语音、文字聊天、屏幕共享、摄像头、看别人的共享。', 'VOC for phones · voice, text chat, screen sharing, camera and watching shares.', 'VOC モバイル版・音声、テキストチャット、画面共有、カメラ、共有の視聴。'],
 };
 

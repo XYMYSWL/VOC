@@ -10,13 +10,21 @@ use voc_proto::e2e::{self, b64, unb64, Identity, ReceiverKeyring, SenderKey};
 use voc_proto::p2p::{self, LocalKem, PairKeys};
 use voc_proto::{ClientMsg, E2eEntry};
 
+/// 每个人最多记住几个信任过的身份（第 103 项：电脑、手机、换过的电脑……）
+pub const MAX_PINS: usize = 8;
+
+/// 记住的指纹里有没有这个
+fn pinned(list: &str, fp: &str) -> bool {
+    list.split(',').any(|x| x == fp)
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Trust {
     /// 第一次见到，已自动记住
     New,
     /// 与记住的身份一致
     Known,
-    /// 身份和以前记住的不一样：可能换了电脑，也可能有人（包括服务器）在冒充。暂停加密通信。
+    /// 身份不是以前信任过的任何一个：可能换了设备（比如用手机登录），也可能有人（包括服务器）在冒充。暂停加密通信。
     Changed,
 }
 
@@ -43,7 +51,8 @@ pub struct E2e {
     sent_epoch: HashMap<u32, u16>,
     channel_others: Vec<u32>,
     keyring: ReceiverKeyring,
-    /// 昵称 → 身份指纹（这台服务器上记住的）
+    /// 昵称 / 授权码标记 → 信任过的身份指纹，逗号分隔，最新的在前（第 103 项：同一个人的电脑、手机各一个，最多 MAX_PINS 个；
+    /// 旧版只存一个指纹，照样能读）
     pub pins: HashMap<String, String>,
     pub pins_dirty: bool,
     out: Vec<ClientMsg>,
@@ -329,7 +338,7 @@ impl E2e {
                 self.pins_dirty = true;
                 Trust::New
             }
-            Some(p) if *p == fp => Trust::Known,
+            Some(p) if pinned(p, &fp) => Trust::Known,
             Some(_) => Trust::Changed,
         };
         // 重新公告（换了会话密钥）就作废旧的成对密钥
@@ -375,10 +384,14 @@ impl E2e {
         if from >= self.my_id {
             return; // 只接受 id 比自己小的一方发起
         }
-        if self.members.contains_key(&from) {
-            self.accept_ct(from, &ct, &sig);
-        } else {
-            self.pending_ct.insert(from, (ct, sig));
+        match self.members.get(&from).map(|m| m.trust) {
+            // 身份变了、还没信任：先留着，信任后（trust → start_pair）再用。以前直接丢掉，信任后成对密钥永远建不起来（第 103 项）
+            Some(Trust::Changed) | None => {
+                self.pending_ct.insert(from, (ct, sig));
+            }
+            Some(_) => {
+                self.accept_ct(from, &ct, &sig);
+            }
         }
     }
 
@@ -393,14 +406,20 @@ impl E2e {
         ))
     }
 
-    /// 用户核对安全码后，接受某人的新身份
+    /// 用户核对安全码后，接受某人的新身份。以前信任过的也留着（最多 MAX_PINS 个），他在电脑和手机之间切换就不会再暂停
     pub fn trust(&mut self, id: u32) {
-        let Some(name) = self.members.get(&id).map(|m| m.name.clone()) else { return };
+        let Some((name, fp)) = self.members.get(&id).map(|m| (m.name.clone(), e2e::fingerprint(&m.idk))) else { return };
         let key = self.pin_key(id, &name);
-        let Some(m) = self.members.get_mut(&id) else { return };
-        self.pins.insert(key, e2e::fingerprint(&m.idk));
+        let mut list: Vec<String> = vec![fp.clone()];
+        if let Some(old) = self.pins.get(&key) {
+            list.extend(old.split(',').filter(|x| !x.is_empty() && *x != fp).map(String::from));
+        }
+        list.truncate(MAX_PINS);
+        self.pins.insert(key, list.join(","));
         self.pins_dirty = true;
-        m.trust = Trust::Known;
+        if let Some(m) = self.members.get_mut(&id) {
+            m.trust = Trust::Known;
+        }
         self.start_pair(id);
     }
 
@@ -862,7 +881,78 @@ pub mod tests {
         assert!(b2.take_outgoing().iter().all(|m| !matches!(m, ClientMsg::E2eBlob { .. })), "no sender key to changed identity");
         // 核对安全码后手动信任
         b2.trust(1);
-        assert!(!b2.pins_dirty || b2.pins["alice"] == e2e::fingerprint(&b2.members[&1].idk));
+        assert_eq!(b2.pins["alice"].split(',').next(), Some(e2e::fingerprint(&b2.members[&1].idk).as_str()));
+    }
+
+    /// 第 103 项：换了设备的一方编号更小（由他发起成对密钥）时，对方信任后也要能建起加密通道
+    #[test]
+    fn trust_completes_pairing_when_other_side_initiates() {
+        let mut a = E2e::new(1, "alice", Identity::generate(), HashMap::new());
+        let mut b = E2e::new(2, "bob", Identity::generate(), HashMap::new());
+        pair_up(&mut a, &mut b);
+        let pins = b.pins.clone();
+        let mut b = E2e::new(2, "bob", Identity::generate(), pins);
+        let mut a = E2e::new(1, "alice", Identity::generate(), HashMap::new());
+        pair_up(&mut a, &mut b);
+        assert_eq!(b.members[&1].trust, Trust::Changed);
+        assert!(!b.has_pair(1));
+        b.trust(1);
+        pair_up(&mut a, &mut b);
+        assert!(b.has_pair(1) && a.has_pair(2), "pairing completes after trust");
+        a.set_channel_others(vec![2]);
+        b.set_channel_others(vec![1]);
+        pair_up(&mut a, &mut b);
+        assert!(b.member_status(1).is_some_and(|(t, pair, _, _)| t == Trust::Known && pair));
+    }
+
+    fn announce(e: &mut E2e, to: &mut E2e) -> E2eEntry {
+        relay(to, e);
+        e.take_outgoing()
+            .into_iter()
+            .find_map(|m| match m {
+                ClientMsg::E2eAnnounce { entry } => Some(entry),
+                _ => None,
+            })
+            .unwrap()
+    }
+
+    /// 第 103 项：同一个人电脑、手机都信任过以后，来回切换不再暂停；没见过的第三个身份照样暂停
+    #[test]
+    fn trusted_devices_are_remembered() {
+        let (pc, phone) = (Identity::generate(), Identity::generate());
+        let pc_seed = pc.seed();
+        let phone_seed = phone.seed();
+        let mut b = E2e::new(2, "bob", Identity::generate(), HashMap::new());
+        let mut a = E2e::new(1, "alice", pc, HashMap::new());
+        assert_eq!({ let e = announce(&mut a, &mut b); b.on_entry(e) }.unwrap(), Trust::New);
+
+        // 换到手机：第一次要核对
+        let mut a = E2e::new(1, "alice", phone, HashMap::new());
+        assert_eq!({ let e = announce(&mut a, &mut b); b.on_entry(e) }.unwrap(), Trust::Changed);
+        b.trust(1);
+        assert_eq!(b.pins["alice"].split(',').count(), 2);
+
+        // 再换回电脑、再换手机：都认识
+        let mut a = E2e::new(1, "alice", Identity::from_seed(&pc_seed), HashMap::new());
+        assert_eq!({ let e = announce(&mut a, &mut b); b.on_entry(e) }.unwrap(), Trust::Known);
+        let mut a = E2e::new(1, "alice", Identity::from_seed(&phone_seed), HashMap::new());
+        assert_eq!({ let e = announce(&mut a, &mut b); b.on_entry(e) }.unwrap(), Trust::Known);
+
+        // 没见过的身份：暂停
+        let mut a = E2e::new(1, "alice", Identity::generate(), HashMap::new());
+        assert_eq!({ let e = announce(&mut a, &mut b); b.on_entry(e) }.unwrap(), Trust::Changed);
+
+        // 旧版存的单个指纹照样认；最多记 MAX_PINS 个
+        let old = HashMap::from([("alice".to_string(), b.pins["alice"].split(',').nth(1).unwrap().to_string())]);
+        let mut c = E2e::new(3, "carol", Identity::generate(), old);
+        let mut a = E2e::new(1, "alice", Identity::from_seed(&pc_seed), HashMap::new());
+        assert_eq!({ let e = announce(&mut a, &mut c); c.on_entry(e) }.unwrap(), Trust::Known);
+        for _ in 0..MAX_PINS + 2 {
+            let mut a = E2e::new(1, "alice", Identity::generate(), HashMap::new());
+            { let e = announce(&mut a, &mut c); c.on_entry(e) }.unwrap();
+            c.trust(1);
+        }
+        assert_eq!(c.pins["alice"].split(',').count(), MAX_PINS);
     }
 
     #[test]

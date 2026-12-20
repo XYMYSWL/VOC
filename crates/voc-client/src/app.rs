@@ -718,7 +718,7 @@ impl Session {
         let name = entry.name.clone();
         match e2e.lock().unwrap().on_entry(entry) {
             Err(why) => self.chat.push(ChatLine::System(format!("⚠ {why}"))),
-            Ok(Trust::Changed) => self.chat.push(ChatLine::System(tr!("⚠ {name} 的加密身份和上次不一样（可能换了电脑，也可能有人冒充）。已暂停与其加密通信，请与对方核对安全码后在其名字上右键「信任」。", "name" => name))),
+            Ok(Trust::Changed) => self.chat.push(ChatLine::System(tr!("⚠ {name} 的加密身份变了：可能换了设备（比如用手机登录），也可能有人冒充。已暂停与其加密通信。点名字旁的 ⚠ 核对安全码，一致后点「信任」。", "name" => name))),
             Ok(_) => {}
         }
     }
@@ -913,6 +913,8 @@ pub struct App {
     cameras: Vec<crate::camera::CamDevice>,
     share_error: Option<String>,
     views: HashMap<u32, ViewerRef>,
+    /// 正在核对安全码的人（第 103 项：点名字旁的 ⚠ 打开）
+    verify_id: Option<u32>,
     adding_channel: bool,
     settings_tab: u8,
     sfx_seq: u16,
@@ -1080,6 +1082,8 @@ pub(crate) struct ViewInfo {
     pub my_color: u8,
     /// 共享者允许请求远程控制（第 98-62 项）
     pub rc: bool,
+    /// 和共享者的加密通信暂停了（身份变了、还没信任，第 103 项）：画面解不开
+    pub paused: bool,
 }
 
 /// 观看窗口里点了什么（主循环下一次处理；弹出窗口独立刷新，所以不能直接改主界面的状态）
@@ -1319,6 +1323,7 @@ impl App {
             cameras: Vec::new(),
             share_error: None,
             views: HashMap::new(),
+            verify_id: None,
             adding_channel: false,
             settings_tab: 0,
             sfx_seq: 0,
@@ -3766,6 +3771,10 @@ impl App {
             self.reply_to = Some((None, voc_proto::e2e::ReplyRef { from: 2, id: 2, name: "阿豪".into(), text: "我先开个屏幕给你们看配装".into() }));
         }
         self.narrow_channels = std::env::var_os("VOC_DEMO_SIDE").is_some();
+        // 第 103 项截图：VOC_DEMO_VERIFY=1 打开「核对安全码」（演示里 5 号的身份变了）
+        if std::env::var_os("VOC_DEMO_VERIFY").is_some() {
+            self.verify_id = Some(5);
+        }
         // VOC_GLASS=1：弹框后面的毛玻璃（截图用）
         self.cfg.glass = std::env::var_os("VOC_GLASS").is_some();
         // VOC_DEMO_KEYS=1：按键页演示冲突提示；=2 再打开录键框（第 58 项）

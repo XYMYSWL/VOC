@@ -56,7 +56,7 @@ docker run -d --name voc --restart unless-stopped --network host -v voc-data:/da
 docker exec voc /voc-server gen-code --note Alice --codes /data/voc-codes.json
 ```
 
-> 7.0 works together with 0.6.x (same protocol): new clients work on old servers, but channel management, shotcaller mode, audio resends and the second-device prompt need the server on 7.0 too. 0.5.x is not compatible.
+> 0.7 works together with 0.6.x (same protocol): new clients work on old servers, but channel management, shotcaller mode, audio resends and the second-device prompt need the server on 0.7 too. 0.5.x is not compatible.
 
 > On a cloud server, open **TCP and UDP 7878** in the provider's security group, plus **UDP 7879** (NAT probing, optional: it makes NAT type detection accurate and improves direct connection rates). For a Windows server, other ports, offline install and uninstalling, see [Server setup](docs/服务端部署.md) (Chinese). The server's command-line output is currently in Chinese.
 

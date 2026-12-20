@@ -2,7 +2,6 @@
 加密身份	encryption identity	暗号化 ID
 记住的授权码	saved access code	保存したアクセスコード
 （已撤回）	(unsent)	（取り消し済み）
-⚠ {name} 的加密身份和上次不一样（可能换了电脑，也可能有人冒充）。已暂停与其加密通信，请与对方核对安全码后在其名字上右键「信任」。	⚠ {name}'s encryption identity has changed (new computer, or someone impersonating them). Encrypted communication with them is paused. Compare safety codes with them, then right-click their name and choose "Trust".	⚠ {name} の暗号化 ID が前回と違います（PC を変えたか、なりすましの可能性があります）。暗号化通信を一時停止しました。相手と安全コードを照合してから、名前を右クリックして「信頼」を選んでください。
 对方采集与编码约 {capture} ms + 网络约 {network_one_way} ms + 抖动缓冲 {buffer} ms + 你的声卡 {device} ms	Their capture & encoding ~{capture} ms + network ~{network_one_way} ms + jitter buffer {buffer} ms + your sound card {device} ms	相手の録音・エンコード 約 {capture} ms + ネットワーク 約 {network_one_way} ms + ジッターバッファー {buffer} ms + あなたのサウンドカード {device} ms
 已启用：{0}	Active: {0}	有効：{0}
 未启用降噪	Noise suppression off	ノイズ抑制オフ
@@ -467,7 +466,6 @@ UDP 不通或被限速，语音暂时走加密 TCP；UDP 恢复后自动切回	U
 静音	Deafen	スピーカーミュート
 闭麦@@状态	Muted	マイクミュート
 听不到别人	Can't hear others	他の人の声を聞いていません
-加密身份和上次不一样，已暂停加密通信。右键核对安全码后信任。	Their encryption identity changed, so encrypted communication is paused. Right-click to compare safety codes and trust.	暗号化 ID が前回と違うため、暗号化通信を一時停止しました。右クリックして安全コードを照合してから信頼してください。
 这是你	This is you	あなたです
 正在建立端到端加密…	Setting up end-to-end encryption…	エンドツーエンド暗号化を確立中…
 你选了不和他直连、互相不透露 IP：语音、画面都经服务器（语音可以经队友中转）。右键他的名字可以改	You chose no direct connection and no IP sharing with them: voice and video go through the server (voice may be relayed by a teammate). Right-click their name to change	この相手とは直接接続せず、IP を互いに公開しない設定です：音声も映像もサーバー経由です（音声はメンバー経由の中継も可）。名前を右クリックで変更できます
@@ -1178,3 +1176,15 @@ UDP 不通	UDP blocked	UDP 不通
 请填写服务器地址、昵称和授权码	Enter the server address, nickname and access code	サーバーアドレス、ニックネーム、アクセスコードを入力してください
 还没连上服务器	Not connected to the server yet	まだサーバーに接続していません
 这不是 VOC 的邀请码	This isn’t a VOC invite	VOC の招待コードではありません
+⚠ {name} 的加密身份变了：可能换了设备（比如用手机登录），也可能有人冒充。已暂停与其加密通信。点名字旁的 ⚠ 核对安全码，一致后点「信任」。	⚠ {name}'s encryption identity changed: they may have switched devices (for example, signed in on a phone), or someone may be impersonating them. Encrypted communication with them is paused. Click the ⚠ next to their name to verify the safety code, then click "Trust" if it matches.	⚠ {name} の暗号化 ID が変わりました。端末を変えた（スマホでログインしたなど）か、誰かがなりすましている可能性があります。暗号化通信を停止しました。名前の横の ⚠ から安全コードを照合し、一致したら「信頼」を押してください。
+加密身份变了（可能换了设备，也可能有人冒充），已暂停加密通信。点这里核对安全码。	Encryption identity changed (they may have switched devices, or someone may be impersonating them). Encrypted communication is paused. Click to verify the safety code.	暗号化 ID が変わりました（端末を変えたか、なりすましの可能性があります）。暗号化通信を停止中です。クリックして安全コードを照合してください。
+核对安全码…	Verify safety code…	安全コードを照合…
+核对安全码	Verify safety code	安全コードの照合
+{name} 的加密身份变了：可能是换了设备（比如用手机登录），也可能有人冒充。	{name}'s encryption identity changed. They may have switched devices (for example, signed in on a phone), or someone may be impersonating them.	{name} の暗号化 ID が変わりました。端末を変えた（スマホでログインしたなど）か、誰かがなりすましている可能性があります。
+请通过电话、当面或别的可靠方式，和 {name} 核对下面的数字：两边看到的一致，就是本人。	Compare the numbers below with {name} by phone, in person or another way you trust. If you both see the same numbers, it's really them.	電話や対面など信頼できる方法で、下の数字を {name} と照合してください。両方で同じなら本人です。
+{name} 的安全码	{name}'s safety code	{name} の安全コード
+{name} 可以在 VOC 的设置里看到自己的安全码（电脑：设置 → 加密；手机：设置 → 我的安全码）。	{name} can find their own code in VOC settings (computer: Settings → Encryption; phone: Settings → My safety code).	{name} は VOC の設定で自分のコードを確認できます（PC：設定 → 暗号化、スマホ：設定 → 自分の安全コード）。
+一致，信任	They match, trust	一致したので信頼する
+以后再说	Not now	後で
+和 {name} 的加密通信已暂停（加密身份变了），核对安全码并信任后才能看到画面	Encrypted communication with {name} is paused (their encryption identity changed). Verify the safety code and trust them to see the video.	{name} との暗号化通信を停止中です（暗号化 ID が変わりました）。安全コードを照合して信頼すると映像が見られます。
+⚠ {name} 的加密身份变了：可能换了设备，也可能有人冒充。已暂停与其加密通信。点他名字旁的 ⚠ 核对安全码，一致后点「信任」。	⚠ {name}'s encryption identity changed: they may have switched devices, or someone may be impersonating them. Encrypted communication with them is paused. Tap the ⚠ next to their name to verify the safety code, then tap "Trust" if it matches.	⚠ {name} の暗号化 ID が変わりました。端末を変えたか、なりすましの可能性があります。暗号化通信を停止しました。名前の横の ⚠ から安全コードを照合し、一致したら「信頼」を押してください。

@@ -350,7 +350,7 @@ fn visuals() -> egui::Visuals {
     v.window_stroke = Stroke::new(1.0, BORDER());
     let sh = if is_light() { 40 } else { 140 };
     v.window_shadow = egui::epaint::Shadow { offset: [0, 8], blur: 28, spread: 0, color: Color32::from_black_alpha(sh) };
-    v.popup_shadow = egui::epaint::Shadow { offset: [0, 6], blur: 18, spread: 0, color: Color32::from_black_alpha(sh * 6 / 7) };
+    v.popup_shadow = egui::epaint::Shadow { offset: [0, 6], blur: 18, spread: 0, color: Color32::from_black_alpha((sh as u16 * 6 / 7) as u8) };
     // 浅色：选中的底色用浅靛蓝（字是深色的，深靛蓝底上看不清）
     v.selection.bg_fill = p().selection;
     v.slider_trailing_fill = true; // 滑条左侧用强调色填充，更容易看清

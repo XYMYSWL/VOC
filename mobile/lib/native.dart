@@ -27,12 +27,20 @@ class Member {
         deafened = j['deafened'] as bool,
         sharing = j['sharing'] as bool,
         camera = (j['camera'] as bool?) ?? false,
-        music = j['music'] as String?;
+        music = j['music'] as String?,
+        changed = (j['changed'] as bool?) ?? false,
+        safety = j['safety'] as String?;
   final int id;
   final String name;
   final int? channel;
   final bool muted, deafened, sharing, camera;
   final String? music;
+
+  /// 加密身份变了、暂停了加密通信，要核对安全码后信任（第 103 项）
+  final bool changed;
+
+  /// 对方的安全码
+  final String? safety;
 }
 
 class Channel {
@@ -119,6 +127,9 @@ class Voc extends ChangeNotifier {
 
   /// 我在共享：screen / camera，没在共享为 null
   String? get myShare => _s['my_share'] as String?;
+
+  /// 我的安全码（第 103 项）
+  String get mySafety => (_s['my_safety'] as String?) ?? '';
 
   /// 看的画面的尺寸（解码器报上来的）
   final Map<int, Size> videoSizes = {};

@@ -133,11 +133,12 @@ class _HomePageState extends State<HomePage> {
   Widget _memberRow(Member u, Channel c) {
     final isMe = u.id == voc.me;
     final speaking = isMe ? voc.meTalking : voc.speaking.contains(u.id);
-    final sub = u.sharing ? (u.camera ? t('camera_on') : t('sharing')) : (u.music != null ? t('music', {'x': u.music!}) : null);
+    final changed = !isMe && u.changed;
+    final sub = changed ? t('id_changed') : u.sharing ? (u.camera ? t('camera_on') : t('sharing')) : (u.music != null ? t('music', {'x': u.music!}) : null);
     final canWatch = !isMe && u.sharing && voc.myChannel == c.id && voc.canVideo;
     return InkWell(
       borderRadius: BorderRadius.circular(10),
-      onTap: isMe ? null : () => _openDm(u),
+      onTap: isMe ? null : () => changed ? _verify(u) : _openDm(u),
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: 4),
         child: Row(children: [
@@ -150,9 +151,16 @@ class _HomePageState extends State<HomePage> {
                 if (isMe) TextSpan(text: ' ${t('me')}', style: const TextStyle(color: VocColors.dim)),
                 if (c.commander == u.id) const WidgetSpan(child: Padding(padding: EdgeInsets.only(left: 6), child: Icon(Icons.campaign_rounded, size: 16, color: VocColors.violet))),
               ])),
-              if (sub != null) Text(sub, style: const TextStyle(color: VocColors.dim, fontSize: 12)),
+              if (sub != null) Text(sub, style: TextStyle(color: changed ? VocColors.danger : VocColors.dim, fontSize: 12)),
             ]),
           ),
+          if (changed)
+            IconButton(
+              tooltip: t('verify_title'),
+              visualDensity: VisualDensity.compact,
+              onPressed: () => _verify(u),
+              icon: const Icon(Icons.gpp_maybe_rounded, color: VocColors.danger),
+            ),
           if (canWatch)
             TextButton.icon(
               style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
@@ -165,6 +173,49 @@ class _HomePageState extends State<HomePage> {
         ]),
       ),
     );
+  }
+
+  /// 核对安全码（第 103 项）：对方的、我的，一致就信任
+  Future<void> _verify(Member u) async {
+    const mono = TextStyle(fontFamily: 'monospace', fontSize: 17, letterSpacing: 1);
+    Widget code(String label, String value) => Padding(
+          padding: const EdgeInsets.only(top: 10),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(label, style: const TextStyle(color: VocColors.dim, fontSize: 12)),
+            const SizedBox(height: 4),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+              decoration: BoxDecoration(color: VocColors.bg, borderRadius: BorderRadius.circular(8)),
+              child: SelectableText(value, style: mono),
+            ),
+          ]),
+        );
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: Text(t('verify_title')),
+        content: SingleChildScrollView(
+          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(t('verify_body', {'x': u.name})),
+            const SizedBox(height: 6),
+            Text(t('verify_how', {'x': u.name}), style: const TextStyle(color: VocColors.dim, fontSize: 13)),
+            code(t('their_code', {'x': u.name}), u.safety ?? ''),
+            code(t('my_code'), voc.mySafety),
+            const SizedBox(height: 10),
+            Text(t('verify_where', {'x': u.name}), style: const TextStyle(color: VocColors.dim, fontSize: 12)),
+          ]),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c, false), child: Text(t('later'))),
+          FilledButton(onPressed: () => Navigator.pop(c, true), child: Text(t('trust_ok'))),
+        ],
+      ),
+    );
+    if (ok == true) {
+      final e = voc.cmd('trust', {'user': u.id});
+      if (e != null) _snack(e);
+    }
   }
 
   void _settings() {
@@ -207,6 +258,14 @@ class _HomePageState extends State<HomePage> {
                   setState(() {});
                 },
               ),
+            ),
+            ListTile(
+              leading: const Icon(Icons.shield_outlined),
+              title: Text(t('my_code')),
+              subtitle: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                SelectableText(voc.mySafety, style: const TextStyle(fontFamily: 'monospace', fontSize: 15, color: VocColors.text)),
+                Text(t('my_code_desc'), style: const TextStyle(fontSize: 12)),
+              ]),
             ),
             ListTile(leading: const Icon(Icons.logout_rounded), title: Text(t('sign_out')), onTap: () {
               Navigator.pop(c);

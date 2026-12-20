@@ -105,7 +105,9 @@ pub fn add_package(path: &Path, progress: impl Fn(u32) + Send + 'static) -> Resu
         let url = format!("file:///{}", path.to_string_lossy().replace('\\', "/"));
         let uri = Uri::CreateUri(&HSTRING::from(url))?;
         let pm = PackageManager::new()?;
-        let op = pm.AddPackageAsync(&uri, None, DeploymentOptions::ForceApplicationShutdown)?;
+        // ForceUpdateFromAnyVersion：版本号从 7.x 改回 0.7.x（第 102 项）后，装过 7.0.0 / 7.1.0 的也能直接覆盖安装（设置和数据保留）
+        let opts = DeploymentOptions::ForceApplicationShutdown | DeploymentOptions::ForceUpdateFromAnyVersion;
+        let op = pm.AddPackageAsync(&uri, None, opts)?;
         op.SetProgress(&AsyncOperationProgressHandler::<_, DeploymentProgress>::new(move |_, p| {
             progress(p.percentage);
             Ok(())

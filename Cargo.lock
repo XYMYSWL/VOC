@@ -6222,7 +6222,7 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
 name = "voc-client"
-version = "7.1.0"
+version = "0.7.1"
 dependencies = [
  "arboard",
  "eframe",
@@ -6246,7 +6246,7 @@ dependencies = [
 
 [[package]]
 name = "voc-core"
-version = "7.1.0"
+version = "0.7.1"
 dependencies = [
  "cc",
  "cpal",
@@ -6275,15 +6275,15 @@ dependencies = [
 
 [[package]]
 name = "voc-denoise-example"
-version = "7.1.0"
+version = "0.7.1"
 
 [[package]]
 name = "voc-i18n"
-version = "7.1.0"
+version = "0.7.1"
 
 [[package]]
 name = "voc-mobile"
-version = "7.1.0"
+version = "0.7.1"
 dependencies = [
  "jni-sys 0.3.1",
  "ndk-context",
@@ -6297,7 +6297,7 @@ dependencies = [
 
 [[package]]
 name = "voc-proto"
-version = "7.1.0"
+version = "0.7.1"
 dependencies = [
  "base64 0.23.1",
  "chacha20poly1305",
@@ -6315,7 +6315,7 @@ dependencies = [
 
 [[package]]
 name = "voc-server"
-version = "7.1.0"
+version = "0.7.1"
 dependencies = [
  "qrcode",
  "serde",
@@ -6327,7 +6327,7 @@ dependencies = [
 
 [[package]]
 name = "voc-setup"
-version = "7.1.0"
+version = "0.7.1"
 dependencies = [
  "eframe",
  "png 0.18.1",
