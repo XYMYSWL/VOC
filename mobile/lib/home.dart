@@ -149,11 +149,22 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     final isMe = u.id == voc.me;
     final speaking = isMe ? voc.meTalking : voc.speaking.contains(u.id);
     final changed = !isMe && u.changed;
-    final sub = changed ? t('id_changed') : u.sharing ? (u.camera ? t('camera_on') : t('sharing')) : (u.music != null ? t('music', {'x': u.music!}) : null);
+    final r = u.route;
+    final routeText = r == null
+        ? null
+        : switch (r.now) {
+            'direct' => t('route_now_direct', {'ms': r.ms}),
+            'via' => t('route_now_via', {'x': r.via ?? '?', 'ms': r.ms}),
+            'punching' => t('route_now_punching'),
+            _ => t('route_now_server'),
+          };
+    final what = u.sharing ? (u.camera ? t('camera_on') : t('sharing')) : (u.music != null ? t('music', {'x': u.music!}) : null);
+    final sub = changed ? t('id_changed') : [what, routeText].whereType<String>().join(' · ');
     final canWatch = !isMe && u.sharing && voc.myChannel == c.id && voc.canVideo;
     return InkWell(
       borderRadius: BorderRadius.circular(10),
       onTap: isMe ? null : () => changed ? _verify(u) : _openDm(u),
+      onLongPress: r == null ? null : () => _routeSheet(u),
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: 4),
         child: Row(children: [
@@ -166,7 +177,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                 if (isMe) TextSpan(text: ' ${t('me')}', style: const TextStyle(color: VocColors.dim)),
                 if (c.commander == u.id) const WidgetSpan(child: Padding(padding: EdgeInsets.only(left: 6), child: Icon(Icons.campaign_rounded, size: 16, color: VocColors.violet))),
               ])),
-              if (sub != null) Text(sub, style: TextStyle(color: changed ? VocColors.danger : VocColors.dim, fontSize: 12)),
+              if (sub.isNotEmpty) Text(sub, style: TextStyle(color: changed ? VocColors.danger : VocColors.dim, fontSize: 12)),
             ]),
           ),
           if (changed)
@@ -187,6 +198,60 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           if (u.deafened) const Padding(padding: EdgeInsets.only(left: 4), child: Icon(Icons.headset_off_rounded, size: 18, color: VocColors.danger)),
         ]),
       ),
+    );
+  }
+
+  /// 长按成员：和他的线路（第 104 项，和电脑版右键菜单一样的选项）
+  void _routeSheet(Member u) {
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: VocColors.panel,
+      showDragHandle: true,
+      builder: (c) => StatefulBuilder(builder: (c, set) {
+        final r = voc.users.where((x) => x.id == u.id).firstOrNull?.route ?? u.route;
+        if (r == null) return const SizedBox.shrink();
+        void apply({String? voice, String? video, bool? hide}) {
+          final e = voc.cmd('set_route', {'user': u.id, 'voice': voice ?? r.voice, 'video': video ?? r.video, 'hide_ip': hide ?? r.hideIp});
+          if (e != null) _snack(e);
+          set(() {});
+        }
+
+        Widget seg(String value, void Function(String) on) => SegmentedButton<String>(
+              showSelectedIcon: false,
+              segments: [
+                ButtonSegment(value: 'auto', label: Text(t('route_auto'))),
+                ButtonSegment(value: 'direct', label: Text(t('route_direct'))),
+                ButtonSegment(value: 'server', label: Text(t('route_server'))),
+              ],
+              selected: {value},
+              onSelectionChanged: (s) => on(s.first),
+            );
+        return SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(t('route_title', {'x': u.name}), style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600)),
+              const SizedBox(height: 12),
+              Text(t('voice_route'), style: const TextStyle(color: VocColors.dim, fontSize: 13)),
+              const SizedBox(height: 6),
+              seg(r.voice, (v) => apply(voice: v)),
+              const SizedBox(height: 12),
+              Text(t('video_route'), style: const TextStyle(color: VocColors.dim, fontSize: 13)),
+              const SizedBox(height: 6),
+              seg(r.video, (v) => apply(video: v)),
+              const SizedBox(height: 6),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: Text(t('hide_ip')),
+                subtitle: Text(t('hide_ip_desc'), style: const TextStyle(fontSize: 12)),
+                value: r.hideIp,
+                onChanged: (v) => apply(hide: v),
+              ),
+              Text(t('route_help'), style: const TextStyle(color: VocColors.dim, fontSize: 12)),
+            ]),
+          ),
+        );
+      }),
     );
   }
 
@@ -273,6 +338,33 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                   setState(() {});
                 },
               ),
+            ),
+            SwitchListTile(
+              title: Text(t('p2p')),
+              subtitle: Text(t('p2p_desc')),
+              value: voc.p2p,
+              onChanged: (v) {
+                voc.cmd('set_p2p', {'on': v});
+                set(() {});
+              },
+            ),
+            SwitchListTile(
+              title: Text(t('relay')),
+              subtitle: Text(t('relay_desc')),
+              value: voc.relay,
+              onChanged: (v) {
+                voc.cmd('set_relay', {'on': v});
+                set(() {});
+              },
+            ),
+            SwitchListTile(
+              title: Text(t('share_p2p_only')),
+              subtitle: Text(t('share_p2p_only_desc')),
+              value: voc.shareP2pOnly,
+              onChanged: (v) {
+                voc.cmd('set_share_p2p_only', {'on': v});
+                set(() {});
+              },
             ),
             ListTile(
               leading: const Icon(Icons.shield_outlined),

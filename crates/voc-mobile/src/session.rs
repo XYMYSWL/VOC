@@ -87,6 +87,18 @@ pub enum Cmd {
         fps: u32,
         bps: u32,
     },
+    /// 第 104 项：P2P 直连开关、帮队友中转开关、共享画面只走 P2P
+    SetP2p { on: bool },
+    SetRelay { on: bool },
+    SetShareP2pOnly { on: bool },
+    /// 给某个人选线路：语音 auto / direct / server，画面 auto / direct / server，不透露 IP
+    SetRoute {
+        user: u32,
+        voice: String,
+        video: String,
+        #[serde(default)]
+        hide_ip: bool,
+    },
     ShareStop,
     /// 手机的硬件解码器能解哪些格式（h264 / hevc / av1），登录前设
     Decoders { list: Vec<String> },
@@ -134,6 +146,12 @@ struct Saved {
     ptt: bool,
     /// 每个服务器上记住的成员身份（防冒充）
     pins: HashMap<String, HashMap<String, String>>,
+    /// 第 104 项（照电脑版）：关掉 P2P 直连（默认开）、帮队友中转语音（手机默认关，省电省流量）、共享画面只走 P2P
+    no_p2p: bool,
+    relay: bool,
+    share_p2p_only: bool,
+    /// 每个服务器上、按昵称记的手动线路（和电脑版一样的选项）
+    routes: HashMap<String, HashMap<String, voice::PeerRoute>>,
 }
 
 impl Saved {
@@ -220,6 +238,10 @@ struct Snapshot<'a> {
     my_share: Option<&'static str>,
     /// 我的安全码（别人核对我的身份时念给对方，第 103 项）
     my_safety: String,
+    /// 第 104 项：P2P 直连、帮队友中转、共享只走 P2P
+    p2p: bool,
+    relay: bool,
+    share_p2p_only: bool,
 }
 
 struct Engine {
@@ -234,6 +256,8 @@ struct Engine {
     audio_error: Option<String>,
     /// 麦克风没打开：什么时候再试、已经试了几次（第 101 项）
     audio_retry: Option<(std::time::Instant, u8)>,
+    /// 上次为了线路状态刷新快照的时间
+    route_refresh: std::time::Instant,
     screen: Screen,
     error: Option<String>,
     already_online: Option<(String, u64)>,
@@ -323,6 +347,7 @@ pub fn start(dir: PathBuf, lang: &str) -> Handle {
         streams: None,
         audio_error: None,
         audio_retry: None,
+        route_refresh: std::time::Instant::now(),
         screen: Screen::Login,
         error: None,
         already_online: None,
@@ -494,9 +519,61 @@ impl Engine {
                 if camera {
                     desc += video::CAMERA_TAG;
                 }
-                self.with_live(|s| s.send(ClientMsg::ShareStart { desc, audio: false, simulcast: false, rtx: true, bps, p2p_only: false }))?;
+                // 只走 P2P（第 104 项）：画面、补发只发给直连打通的观看者（和电脑版同一个开关）
+                let p2p_only = self.saved.share_p2p_only;
+                voice::SHARE_P2P_ONLY.store(p2p_only, Ordering::Relaxed);
+                self.with_live(|s| s.send(ClientMsg::ShareStart { desc, audio: false, simulcast: false, rtx: true, bps, p2p_only }))?;
                 *SHARER.lock().unwrap() = Some(ExtSharer::new(self.voice.clone(), bps));
                 applog::log(format!("手机：开始共享{}（{height}p{fps}，{} kbps）", if camera { "摄像头" } else { "屏幕" }, bps / 1000));
+            }
+            Cmd::SetP2p { on } => {
+                self.saved.no_p2p = !on;
+                self.saved.store(&self.dir);
+                if let Some(l) = self.voice.current_link() {
+                    l.set_p2p(on);
+                }
+                self.dirty = true;
+            }
+            Cmd::SetRelay { on } => {
+                self.saved.relay = on;
+                self.saved.store(&self.dir);
+                if let Some(l) = self.voice.current_link() {
+                    l.set_relay_enabled(on);
+                }
+                self.dirty = true;
+            }
+            Cmd::SetShareP2pOnly { on } => {
+                self.saved.share_p2p_only = on;
+                self.saved.store(&self.dir);
+                self.dirty = true;
+            }
+            Cmd::SetRoute { user, voice: v, video: vd, hide_ip } => {
+                let Screen::Main(s) = &self.screen else { return Err(tr("还没连上服务器").into()) };
+                let Some(name) = s.users.iter().find(|u| u.id == user && u.id != s.user_id).map(|u| u.name.clone()) else {
+                    return Err(tr("找不到这个人").into());
+                };
+                let r = voice::PeerRoute {
+                    voice: match v.as_str() {
+                        "direct" => voice::VoiceRoute::Direct,
+                        "server" => voice::VoiceRoute::Server,
+                        _ => voice::VoiceRoute::Auto,
+                    },
+                    video: match vd.as_str() {
+                        "direct" => voice::RoutePref::Direct,
+                        "server" => voice::RoutePref::Server,
+                        _ => voice::RoutePref::Auto,
+                    },
+                    hide_ip,
+                };
+                let m = self.saved.routes.entry(s.server_key.clone()).or_default();
+                if r.is_default() {
+                    m.remove(&name);
+                } else {
+                    m.insert(name, r);
+                }
+                self.saved.store(&self.dir);
+                sync_routes(s, &self.saved, &self.voice);
+                self.dirty = true;
             }
             Cmd::ShareStop => {
                 if SHARER.lock().unwrap().take().is_some() {
@@ -630,6 +707,11 @@ impl Engine {
 
     fn tick(&mut self) {
         self.retry_audio_if_due();
+        // 线路状态（直连 / 中转 / 服务器）没有单独的事件：在频道里时每 2 秒刷新一次快照（第 104 项）
+        if self.audio_retry.is_none() && self.streams.is_some() && self.route_refresh.elapsed() >= std::time::Duration::from_secs(2) {
+            self.route_refresh = std::time::Instant::now();
+            self.dirty = true;
+        }
         match &mut self.screen {
             Screen::Connecting(rx) => match rx.try_recv() {
                 Ok(Ok((conn, events))) => {
@@ -728,9 +810,13 @@ impl Engine {
                         let e2e = Arc::new(Mutex::new(E2e::new(user_id, &my_name, Identity::from_seed(&self.seed), pins)));
                         e2e.lock().unwrap().set_real_name(&my_name);
                         s.e2e = Some(e2e.clone());
-                        if let Err(e) = voice::connect(udp_addr, probe_port, probe2.parse().ok(), &s.conn.keys, user_id, true, e2e, s.conn.sender(), self.voice.clone(), self.mixer.clone()) {
+                        if let Err(e) = voice::connect(udp_addr, probe_port, probe2.parse().ok(), &s.conn.keys, user_id, !self.saved.no_p2p, e2e, s.conn.sender(), self.voice.clone(), self.mixer.clone()) {
                             push(&mut self.chat, Line::system(voc_i18n::tr!("语音通道建立失败：{e}", "e" => e)));
                         }
+                        if let Some(l) = self.voice.current_link() {
+                            l.set_relay_enabled(self.saved.relay);
+                        }
+                        sync_routes(s, &self.saved, &self.voice);
                         s.send(ClientMsg::Caps { decoders: voc_core::video::local_decoders().iter().map(|c| c.key().to_string()).collect() });
                         s.send(ClientMsg::SetState { muted: self.settings.muted.load(Ordering::Relaxed), deafened: self.settings.deafened.load(Ordering::Relaxed) });
                     }
@@ -742,6 +828,7 @@ impl Engine {
                         s.channels = channels;
                         s.users = users;
                         s.server_names = s.users.iter().map(|u| (u.id, u.name.clone())).collect();
+                        sync_routes(s, &self.saved, &self.voice);
                         if let Some(e) = &s.e2e {
                             e.lock().unwrap().tags = s.users.iter().map(|u| (u.id, u.tag.clone())).collect();
                         }
@@ -915,13 +1002,40 @@ impl Engine {
             .map(|s| {
                 // 加密身份：changed = 变了、暂停加密通信，要核对安全码（第 103 项）
                 let e2e = s.e2e.as_ref().map(|e| e.lock().unwrap());
+                // 线路（第 104 项）：和同频道的人现在走直连 / 队友中转 / 服务器，以及我手动选的
+                let link = self.voice.current_link();
+                let direct = link.as_ref().map(|l| l.direct_peers()).unwrap_or_default();
+                let punch = link.as_ref().map(|l| l.punch_states()).unwrap_or_default();
+                let relays = link.as_ref().map(|l| l.relays()).unwrap_or_default();
+                let my_ch = s.me().and_then(|u| u.channel_id);
+                let prefs = self.saved.routes.get(&s.server_key);
                 s.users
                     .iter()
                     .map(|u| {
                         let m = e2e.as_ref().and_then(|e| e.members.get(&u.id));
                         let changed = m.is_some_and(|m| m.trust == Trust::Changed);
                         let safety = m.map(|m| m.safety.clone());
-                        json!({ "id": u.id, "name": u.name, "channel": u.channel_id, "muted": u.muted, "deafened": u.deafened, "sharing": u.sharing.is_some(), "camera": u.sharing.as_deref().is_some_and(video::is_camera), "music": u.music, "admin": u.admin, "changed": changed, "safety": safety })
+                        let route = (u.id != s.user_id && my_ch.is_some() && u.channel_id == my_ch).then(|| {
+                            let me = s.user_id;
+                            let (now, ms, via) = if let Some(q) = direct.get(&u.id) {
+                                ("direct", q.rtt_ms, None)
+                            } else if let Some(r) = relays.iter().find(|r| (r.from == me && r.to == u.id) || (r.from == u.id && r.to == me)) {
+                                ("via", r.ms, Some(s.name_of(r.via)))
+                            } else if matches!(punch.get(&u.id), Some(voice::PunchState::Punching(_)) | Some(voice::PunchState::WaitingKeys)) {
+                                ("punching", 0, None)
+                            } else {
+                                ("server", 0, None)
+                            };
+                            let p = prefs.and_then(|m| m.get(&u.name)).cloned().unwrap_or_default();
+                            let key = |d: bool, sv: bool| if d { "direct" } else if sv { "server" } else { "auto" };
+                            json!({
+                                "now": now, "ms": ms, "via": via,
+                                "voice": key(p.voice == voice::VoiceRoute::Direct, p.voice == voice::VoiceRoute::Server),
+                                "video": key(p.video == voice::RoutePref::Direct, p.video == voice::RoutePref::Server),
+                                "hide_ip": p.hide_ip,
+                            })
+                        });
+                        json!({ "id": u.id, "name": u.name, "channel": u.channel_id, "muted": u.muted, "deafened": u.deafened, "sharing": u.sharing.is_some(), "camera": u.sharing.as_deref().is_some_and(video::is_camera), "music": u.music, "admin": u.admin, "changed": changed, "safety": safety, "route": route })
                     })
                     .collect()
             })
@@ -951,9 +1065,28 @@ impl Engine {
                 if cam { "camera" } else { "screen" }
             }),
             my_safety: voc_proto::e2e::safety_code(&Identity::from_seed(&self.seed).public),
+            p2p: !self.saved.no_p2p,
+            relay: self.saved.relay,
+            share_p2p_only: self.saved.share_p2p_only,
         };
         serde_json::to_string(&snap).unwrap_or_default()
     }
+}
+
+/// 把手动线路（按昵称记）换成当前的编号交给链路（第 104 项，和电脑版 sync_routes 一样）
+fn sync_routes(s: &Live, saved: &Saved, voice: &voice::VoiceState) {
+    let Some(l) = voice.current_link() else { return };
+    let id_of = |n: &str| s.users.iter().find(|u| u.name == n && u.id != s.user_id).map(|u| u.id);
+    let map: HashMap<u32, voice::PeerPref> = match saved.routes.get(&s.server_key) {
+        Some(m) => s
+            .users
+            .iter()
+            .filter(|u| u.id != s.user_id)
+            .filter_map(|u| m.get(&u.name).filter(|r| !r.is_default()).map(|r| (u.id, voice::PeerPref::from_route(r, id_of))))
+            .collect(),
+        None => HashMap::new(),
+    };
+    l.set_route_prefs(map);
 }
 
 /// 开始 / 停止看某人：交给 voc-core 收帧、重组，手机端的解码线程从 VIEWS 里取

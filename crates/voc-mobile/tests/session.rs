@@ -123,6 +123,21 @@ fn two_phones_login_join_and_chat() {
     // 名字：对方看到的是端到端收到的昵称
     wait("names", || snap(&b)["users"].as_array().unwrap().iter().any(|u| u["name"] == "手机甲"));
 
+    // 线路（第 104 项）：同频道的人有线路信息；手动选的会记住；P2P / 中转 / 共享只走 P2P 开关
+    let route_of = |h: &Handle, id: u64| snap(h)["users"].as_array().unwrap().iter().find(|u| u["id"].as_u64() == Some(id)).map(|u| u["route"].clone()).unwrap();
+    wait("route info", || route_of(&b, ida).is_object());
+    assert!(["direct", "via", "punching", "server"].contains(&route_of(&b, ida)["now"].as_str().unwrap()));
+    b.cmd(Cmd::SetRoute { user: ida as u32, voice: "server".into(), video: "direct".into(), hide_ip: false }).unwrap();
+    assert_eq!(route_of(&b, ida)["voice"], "server");
+    assert_eq!(route_of(&b, ida)["video"], "direct");
+    b.cmd(Cmd::SetRoute { user: ida as u32, voice: "auto".into(), video: "auto".into(), hide_ip: false }).unwrap();
+    assert_eq!(route_of(&b, ida)["voice"], "auto");
+    assert_eq!(snap(&b)["p2p"], true);
+    assert_eq!(snap(&b)["relay"], false, "phones don't relay by default");
+    b.cmd(Cmd::SetShareP2pOnly { on: true }).unwrap();
+    assert_eq!(snap(&b)["share_p2p_only"], true);
+    b.cmd(Cmd::SetShareP2pOnly { on: false }).unwrap();
+
     // 频道消息：加密通道建立前会报「还没准备好」，重试到能发
     wait("channel chat sent", || a.cmd(Cmd::Chat { text: "你好，乙".into() }).is_ok());
     wait("channel chat received", || snap(&b)["chat"].as_array().unwrap().iter().any(|l| l["text"] == "你好，乙" && l["from"] == "手机甲" && l["mine"] == false));

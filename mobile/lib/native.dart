@@ -29,7 +29,8 @@ class Member {
         camera = (j['camera'] as bool?) ?? false,
         music = j['music'] as String?,
         changed = (j['changed'] as bool?) ?? false,
-        safety = j['safety'] as String?;
+        safety = j['safety'] as String?,
+        route = j['route'] == null ? null : Route(j['route'] as Map<String, dynamic>);
   final int id;
   final String name;
   final int? channel;
@@ -41,6 +42,24 @@ class Member {
 
   /// 对方的安全码
   final String? safety;
+
+  /// 和他的线路（同频道才有，第 104 项）
+  final Route? route;
+}
+
+/// 线路：现在走的（direct / via / punching / server）和我手动选的（auto / direct / server）
+class Route {
+  Route(Map<String, dynamic> j)
+      : now = j['now'] as String,
+        ms = (j['ms'] as num?)?.toInt() ?? 0,
+        via = j['via'] as String?,
+        voice = j['voice'] as String,
+        video = j['video'] as String,
+        hideIp = (j['hide_ip'] as bool?) ?? false;
+  final String now, voice, video;
+  final int ms;
+  final String? via;
+  final bool hideIp;
 }
 
 class Channel {
@@ -130,6 +149,11 @@ class Voc extends ChangeNotifier {
 
   /// 我的安全码（第 103 项）
   String get mySafety => (_s['my_safety'] as String?) ?? '';
+
+  /// P2P 直连、帮队友中转、共享只走 P2P（第 104 项）
+  bool get p2p => (_s['p2p'] as bool?) ?? true;
+  bool get relay => (_s['relay'] as bool?) ?? false;
+  bool get shareP2pOnly => (_s['share_p2p_only'] as bool?) ?? false;
 
   /// 看的画面的尺寸（解码器报上来的）
   final Map<int, Size> videoSizes = {};
