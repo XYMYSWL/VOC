@@ -153,6 +153,9 @@ struct Persisted {
     keyclick: bool,
     /// 立体声麦克风（第 98-17 项），默认关
     stereo_mic: bool,
+    /// 立体声麦克风时也消回声 / 也降噪（第 104 项），默认关
+    stereo_aec: bool,
+    stereo_denoise: bool,
     /// 按流量计费的网络自动开低带宽模式（第 98-95 项），默认开
     auto_low_metered: bool,
     /// 语音房间用列表显示（第 98-101 项）
@@ -333,6 +336,8 @@ impl Default for Persisted {
             vad_auto: None,
             keyclick: false,
             stereo_mic: false,
+            stereo_aec: false,
+            stereo_denoise: false,
             auto_low_metered: true,
             room_list: false,
             game_mode_auto: true,
@@ -1231,6 +1236,8 @@ impl App {
         settings.vad_auto.store(cfg.vad_auto == Some(true), Ordering::Relaxed);
         settings.keyclick.store(cfg.keyclick, Ordering::Relaxed);
         crate::audio::STEREO_MIC.store(cfg.stereo_mic, Ordering::Relaxed);
+        settings.stereo_aec.store(cfg.stereo_aec, Ordering::Relaxed);
+        settings.stereo_denoise.store(cfg.stereo_denoise, Ordering::Relaxed);
         // 0.6.3：按键说话的键从一个虚拟键码改成可带修饰键的组合，模式单独存（第 58 项）
         if cfg.ptt_vk != 0 {
             cfg.ptt_key = crate::hotkey::Hotkey::key(cfg.ptt_vk);

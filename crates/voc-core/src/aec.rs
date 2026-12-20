@@ -31,8 +31,11 @@ pub fn push_render(frame: Vec<f32>) {
 
 pub struct EchoCanceller {
     apm: AudioProcessing,
+    /// 立体声麦克风用的（两个采集声道，第 104 项）：要用时才建，参考信号两边都喂
+    apm2: Option<AudioProcessing>,
     render_rx: Receiver<Vec<f32>>,
     out: Vec<f32>,
+    out2: Vec<f32>,
 }
 
 impl EchoCanceller {
@@ -44,14 +47,18 @@ impl EchoCanceller {
     }
 
     fn with_receiver(render_rx: Receiver<Vec<f32>>) -> Self {
+        Self { apm: Self::build(1), apm2: None, render_rx, out: vec![0.0; AEC_FRAME], out2: vec![0.0; AEC_FRAME] }
+    }
+
+    fn build(capture_channels: u16) -> AudioProcessing {
         let config = Config { echo_canceller: Some(EcConfig::default()), ..Default::default() };
         let mut apm = AudioProcessing::builder()
             .config(config)
-            .capture_config(StreamConfig::new(AEC_RATE as u32, 1))
+            .capture_config(StreamConfig::new(AEC_RATE as u32, capture_channels))
             .render_config(StreamConfig::new(AEC_RATE as u32, 1))
             .build();
         let _ = apm.set_stream_delay_ms(DELAY_HINT_MS);
-        Self { apm, render_rx, out: vec![0.0; AEC_FRAME] }
+        apm
     }
 
     /// 把积压的远端参考都喂进去
@@ -67,6 +74,25 @@ impl EchoCanceller {
         }
         let mut sink = [0.0f32; AEC_FRAME];
         let _ = self.apm.process_render_f32(&[frame], &mut [&mut sink[..]]);
+        if let Some(a) = self.apm2.as_mut() {
+            let _ = a.process_render_f32(&[frame], &mut [&mut sink[..]]);
+        }
+    }
+
+    /// 立体声麦克风的一帧（左右各 480 个样本），原地去掉回声（第 104 项）
+    pub fn process_stereo(&mut self, l: &mut [f32], r: &mut [f32]) {
+        if self.apm2.is_none() {
+            self.apm2 = Some(Self::build(2));
+        }
+        self.feed_render();
+        if l.len() != AEC_FRAME || r.len() != AEC_FRAME {
+            return;
+        }
+        let Some(a) = self.apm2.as_mut() else { return };
+        if a.process_capture_f32(&[&*l, &*r], &mut [&mut self.out[..], &mut self.out2[..]]).is_ok() {
+            l.copy_from_slice(&self.out);
+            r.copy_from_slice(&self.out2);
+        }
     }
 
     /// 处理一帧麦克风（480 个样本），原地去掉回声
@@ -93,6 +119,47 @@ mod tests {
     fn energy_db(x: &[f32]) -> f32 {
         let e: f32 = x.iter().map(|v| v * v).sum::<f32>() / x.len() as f32;
         10.0 * (e + 1e-12).log10()
+    }
+
+    /// 第 104 项：立体声麦克风两个声道（回声大小不一样）一起消，都要压低 15 dB 以上
+    #[test]
+    fn cancels_echo_on_both_stereo_channels() {
+        let (_tx, rx) = sync_channel(1);
+        let mut ec = EchoCanceller::with_receiver(rx);
+        let delay = 30 * AEC_RATE / 1000;
+        let mut seed = 777u32;
+        let mut noise = || {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            (seed >> 8) as f32 / (1u32 << 24) as f32 * 2.0 - 1.0
+        };
+        let secs = 8;
+        let n = secs * AEC_RATE;
+        let far: Vec<f32> = (0..n)
+            .map(|i| {
+                let t = i as f32 / AEC_RATE as f32;
+                noise() * 0.3 * (0.5 + 0.5 * (std::f32::consts::TAU * 3.0 * t).sin())
+            })
+            .collect();
+        let echo = |i: usize, g: f32| if i >= delay { far[i - delay] * g } else { 0.0 };
+        let (mut bl, mut br, mut al, mut ar) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+        for f in 0..n / AEC_FRAME {
+            ec.render(&far[f * AEC_FRAME..(f + 1) * AEC_FRAME]);
+            let mut l: Vec<f32> = (0..AEC_FRAME).map(|k| echo(f * AEC_FRAME + k, 0.5)).collect();
+            let mut r: Vec<f32> = (0..AEC_FRAME).map(|k| echo(f * AEC_FRAME + k, 0.3)).collect();
+            let late = f * AEC_FRAME > (secs - 2) * AEC_RATE;
+            if late {
+                bl.extend_from_slice(&l);
+                br.extend_from_slice(&r);
+            }
+            ec.process_stereo(&mut l, &mut r);
+            if late {
+                al.extend_from_slice(&l);
+                ar.extend_from_slice(&r);
+            }
+        }
+        let (el, er) = (energy_db(&bl) - energy_db(&al), energy_db(&br) - energy_db(&ar));
+        println!("左声道压低 {el:.1} dB，右声道 {er:.1} dB");
+        assert!(el > 15.0 && er > 15.0, "stereo echo only reduced by {el:.1} / {er:.1} dB");
     }
 
     /// 模拟外放：麦克风收到的是扬声器声音延迟 30 ms、衰减一半、再加一点房间混响。

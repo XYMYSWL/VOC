@@ -2434,13 +2434,32 @@ impl App {
                     // 立体声麦克风（第 98-17 项）
                     if ui
                         .checkbox(&mut self.cfg.stereo_mic, tr("立体声输入（唱歌 / 乐器 / 外置声卡）"))
-                        .on_hover_text(tr("麦克风是立体声（外置声卡、双麦克风）时，左右分开按 128 kbps 立体声发，适合唱歌、弹琴、直播。\n开着时不做降噪和回声消除（这两样会把乐器和立体声当噪音处理），建议戴耳机。\n麦克风只有一个声道时照常按单声道发；旧版本的人听到的是混成一路的声音。"))
+                        .on_hover_text(tr("麦克风是立体声（外置声卡、双麦克风）时，左右分开按 128 kbps 立体声发，适合唱歌、弹琴、直播。\n默认不做降噪和回声消除（这两样容易把乐器和立体声当噪音处理），需要时可以在下面分别打开。\n麦克风只有一个声道时照常按单声道发；旧版本的人听到的是混成一路的声音。"))
                         .changed()
                     {
                         crate::audio::STEREO_MIC.store(self.cfg.stereo_mic, Ordering::Relaxed);
                     }
                     if self.cfg.stereo_mic {
-                        ui.label(RichText::new(tr("立体声输入开着：降噪和回声消除暂停。")).size(12.0).color(th::YELLOW()));
+                        // 第 104 项：立体声时也可以分别开回声消除、降噪
+                        ui.indent("stereo-opts", |ui| {
+                            if ui
+                                .checkbox(&mut self.cfg.stereo_aec, tr("立体声时也消回声"))
+                                .on_hover_text(tr("左右两个声道一起消掉扬声器的回声（用外放时打开）。要同时开着上面的「回声消除」。"))
+                                .changed()
+                            {
+                                self.settings.stereo_aec.store(self.cfg.stereo_aec, Ordering::Relaxed);
+                            }
+                            if ui
+                                .checkbox(&mut self.cfg.stereo_denoise, tr("立体声时也降噪"))
+                                .on_hover_text(tr("左右声道各用一个 RNNoise 降噪（不管上面选的是哪种降噪）。唱歌、弹琴时可能把乐器也压掉一些。"))
+                                .changed()
+                            {
+                                self.settings.stereo_denoise.store(self.cfg.stereo_denoise, Ordering::Relaxed);
+                            }
+                            if !self.cfg.stereo_aec && !self.cfg.stereo_denoise {
+                                ui.label(RichText::new(tr("立体声输入开着：降噪和回声消除暂停。")).size(12.0).color(th::YELLOW()));
+                            }
+                        });
                     }
                     if ui
                         .checkbox(&mut self.cfg.low_latency_device, tr("声卡低延迟模式（实验）"))

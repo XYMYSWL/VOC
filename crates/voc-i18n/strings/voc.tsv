@@ -982,7 +982,6 @@ GitHub 和国内镜像都没连上，可以稍后再试	Couldn't reach GitHub or
 立体声输入（唱歌 / 乐器 / 外置声卡）	Stereo input (singing / instruments / audio interface)	ステレオ入力（歌 / 楽器 / オーディオインターフェース）
 自动灵敏度	Auto sensitivity	自動感度
 键盘声	Keyboard noise	キーボード音
-麦克风是立体声（外置声卡、双麦克风）时，左右分开按 128 kbps 立体声发，适合唱歌、弹琴、直播。\n开着时不做降噪和回声消除（这两样会把乐器和立体声当噪音处理），建议戴耳机。\n麦克风只有一个声道时照常按单声道发；旧版本的人听到的是混成一路的声音。	When your mic is stereo (audio interface, dual mics), left and right are sent separately as 128 kbps stereo, good for singing, playing an instrument or streaming.\nNoise suppression and echo cancellation are skipped while this is on (they would treat instruments and stereo as noise); headphones recommended.\nA single-channel mic is still sent as mono; people on old versions hear it mixed down to one channel.	マイクがステレオ（オーディオインターフェース、デュアルマイク）の場合、左右を分けて 128 kbps のステレオで送ります。歌、楽器演奏、配信向けです。\nオンの間はノイズ抑制とエコーキャンセルを行いません（楽器やステレオをノイズとして処理してしまうため）。ヘッドホンの使用をおすすめします。\nマイクが 1 チャンネルの場合は通常どおりモノラルで送ります。古いバージョンの人には 1 チャンネルにまとめた音が届きます。
 10 分钟前	10 min ago	10 分前
 Windows 把网络标成「按流量计费」时（手机热点通常会被标上）自动打开低带宽模式，离开后自动关回。	When Windows marks the network as "metered" (phone hotspots usually are), low bandwidth mode turns on automatically and back off when you leave it.	Windows がネットワークを「従量制課金」と判定したとき（スマホのテザリングは通常そう判定されます）、低帯域モードを自動でオンにし、離れると自動でオフに戻します。
 {0} 秒前：往返 {1} ms · 丢包 {2}%	{0} s ago: RTT {1} ms · loss {2}%	{0} 秒前：往復 {1} ms · ロス {2}%
@@ -1198,3 +1197,8 @@ UDP 不通	UDP blocked	UDP 不通
 图片太大了（最大 20 MB）	The image is too large (20 MB max)	画像が大きすぎます（最大 20 MB）
 图片还没收好	The image hasn't finished arriving	画像の受信がまだ終わっていません
 投票要有问题和 2～10 个选项	A poll needs a question and 2 to 10 options	投票には質問と 2～10 個の選択肢が必要です
+立体声时也消回声	Echo cancellation in stereo too	ステレオでもエコー除去
+左右两个声道一起消掉扬声器的回声（用外放时打开）。要同时开着上面的「回声消除」。	Removes speaker echo from both channels (turn on when using speakers). Echo cancellation above must also be on.	左右両方のチャンネルからスピーカーのエコーを除去します（スピーカー使用時に）。上の「エコー除去」もオンにしてください。
+立体声时也降噪	Noise suppression in stereo too	ステレオでもノイズ抑制
+左右声道各用一个 RNNoise 降噪（不管上面选的是哪种降噪）。唱歌、弹琴时可能把乐器也压掉一些。	Uses one RNNoise per channel (whatever noise suppression is selected above). It may also turn down instruments when singing or playing.	左右それぞれ RNNoise でノイズを抑えます（上で選んだ方式に関係なく）。歌や演奏では楽器の音も少し抑えられることがあります。
+麦克风是立体声（外置声卡、双麦克风）时，左右分开按 128 kbps 立体声发，适合唱歌、弹琴、直播。\n默认不做降噪和回声消除（这两样容易把乐器和立体声当噪音处理），需要时可以在下面分别打开。\n麦克风只有一个声道时照常按单声道发；旧版本的人听到的是混成一路的声音。	When the microphone is stereo (external audio interface, dual mics), left and right are sent separately as 128 kbps stereo, good for singing, instruments and streaming.\nNoise suppression and echo cancellation are off by default (they tend to treat instruments and stereo as noise); you can turn each on below.\nA one-channel microphone is sent as mono as usual; people on older versions hear a mono mix.	マイクがステレオ（外付けオーディオインターフェース、デュアルマイク）のとき、左右を分けて 128 kbps ステレオで送ります。歌、楽器、配信向けです。\nノイズ抑制とエコー除去は既定でオフです（楽器やステレオをノイズとして扱いがちなため）。必要なら下でそれぞれオンにできます。\n1 チャンネルのマイクは通常どおりモノラルで送ります。旧バージョンの人にはモノラルにまとめた音が聞こえます。

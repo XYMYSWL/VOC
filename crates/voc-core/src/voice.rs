@@ -4846,6 +4846,8 @@ pub fn spawn_encoder(
             // 自动灵敏度用的人声概率（第 98-8 项）、压键盘声（第 98-11 项）
             let mut probe = crate::denoise::VadProbe::new();
             let mut kc = crate::denoise::KeyClick::default();
+            // 立体声麦克风降噪用的两个 RNNoise（左、右），要用时才建（第 104 项）
+            let mut stereo_dn: Option<(crate::denoise::Rnnoise2, crate::denoise::Rnnoise2)> = None;
             // 立体声麦克风攒帧（第 98-17 项）
             let mut acc_st: Vec<f32> = Vec::with_capacity(FRAME_SAMPLES * 4);
             // 测试：VOC_TEST_TONE=1 → 不用麦克风，每 20 ms 送一帧有起伏的声音（一直在说话），测语音线路用
@@ -4885,9 +4887,35 @@ pub fn spawn_encoder(
                 for x in frame.iter_mut() {
                     *x = (*x * gain).clamp(-1.0, 1.0);
                 }
-                // 立体声麦克风（第 98-17 项）：左右交错的一帧；不消回声、不降噪（这两样都是单声道的），原样按立体声编码
+                // 立体声麦克风（第 98-17 项）：左右交错的一帧，按立体声编码。
+                // 默认不消回声、不降噪（乐器、立体声效果容易被当成噪音）；第 104 项起可以分别打开
                 if frame.len() == crate::audio::CAPTURE_FRAME * 2 && down.is_none() {
-                    ec.discard_render();
+                    let st_aec = settings.aec.load(Ordering::Relaxed) && settings.stereo_aec.load(Ordering::Relaxed);
+                    let st_dn = settings.stereo_denoise.load(Ordering::Relaxed);
+                    if st_aec || st_dn {
+                        let (mut l, mut r): (Vec<f32>, Vec<f32>) = frame.chunks_exact(2).map(|c| (c[0], c[1])).unzip();
+                        if st_aec {
+                            ec.process_stereo(&mut l, &mut r);
+                        } else {
+                            ec.discard_render();
+                        }
+                        if st_dn {
+                            if stereo_dn.is_none() {
+                                stereo_dn = crate::denoise::Rnnoise2::new().ok().zip(crate::denoise::Rnnoise2::new().ok());
+                            }
+                            if let Some((dl, dr)) = stereo_dn.as_mut() {
+                                use crate::denoise::Denoiser;
+                                dl.process(&mut l);
+                                dr.process(&mut r);
+                            }
+                        }
+                        for (i, (a, b)) in l.iter().zip(&r).enumerate() {
+                            frame[2 * i] = *a;
+                            frame[2 * i + 1] = *b;
+                        }
+                    } else {
+                        ec.discard_render();
+                    }
                     let mono: Vec<f32> = frame.chunks_exact(2).map(|c| (c[0] + c[1]) * 0.5).collect();
                     if let Some(p) = probe.as_mut() {
                         settings.voice_prob.set(p.prob(&mono));

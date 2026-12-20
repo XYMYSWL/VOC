@@ -131,6 +131,9 @@ pub struct Settings {
     pub voice_prob: AtomicF32,
     /// 压键盘 / 鼠标声（第 98-11 项）
     pub keyclick: AtomicBool,
+    /// 立体声麦克风时也消回声（两个声道一起，第 104 项）/ 也降噪（左右各一个 RNNoise）。默认都关：乐器、立体声效果容易被当成噪音
+    pub stereo_aec: AtomicBool,
+    pub stereo_denoise: AtomicBool,
 }
 
 impl Default for Settings {
@@ -153,6 +156,8 @@ impl Default for Settings {
             keyclick: AtomicBool::new(false),
             keys_paused: AtomicBool::new(false),
             mic_silent: AtomicBool::new(false),
+            stereo_aec: AtomicBool::new(false),
+            stereo_denoise: AtomicBool::new(false),
         }
     }
 }
