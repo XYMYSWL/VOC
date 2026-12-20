@@ -1191,3 +1191,10 @@ UDP 不通	UDP blocked	UDP 不通
 系统报告麦克风还没有可用的声道（可能还没准备好，或被通话、别的 App 占着）	The system reports no microphone channels yet (it may not be ready, or a call or another app is using it)	システムがマイクの使えるチャンネルがないと報告しています（まだ準備できていないか、通話や他のアプリが使用中の可能性があります）
 （请确认已允许 VOC 使用麦克风：iPhone 在 设置 → 隐私与安全性 → 麦克风，安卓在 设置 → 应用 → VOC → 权限。正在打电话或别的 App 在录音时也会打不开。可以点「重试」）	 (Make sure VOC is allowed to use the microphone: on iPhone, Settings → Privacy & Security → Microphone; on Android, Settings → Apps → VOC → Permissions. It also fails during a phone call or while another app is recording. Tap "Retry" to try again.)	（VOC にマイクの使用を許可しているか確認してください：iPhone は 設定 → プライバシーとセキュリティ → マイク、Android は 設定 → アプリ → VOC → 権限。通話中や他のアプリが録音中のときも開けません。「再試行」を押してください）
 找不到这个人	Couldn't find that person	その人が見つかりません
+不支持这个表情	That reaction isn't supported	このリアクションは使えません
+只有发起人能结束投票	Only the person who started the poll can close it	投票を終了できるのは作成者だけです
+只能撤回自己发的消息	You can only unsend your own messages	取り消せるのは自分のメッセージだけです
+只能编辑自己发的消息	You can only edit your own messages	編集できるのは自分のメッセージだけです
+图片太大了（最大 20 MB）	The image is too large (20 MB max)	画像が大きすぎます（最大 20 MB）
+图片还没收好	The image hasn't finished arriving	画像の受信がまだ終わっていません
+投票要有问题和 2～10 个选项	A poll needs a question and 2 to 10 options	投票には質問と 2～10 個の選択肢が必要です

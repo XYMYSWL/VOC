@@ -81,7 +81,7 @@ fn main() {
             let key = format!("c{}{}{}", l["from_id"], l["ts"], l["text"]);
             if l["kind"] == "user" && l["mine"] == false && seen.insert(key) {
                 println!("BOT chat from {}: {}", l["from"], l["text"]);
-                let _ = h.cmd(Cmd::Chat { text: format!("bot got: {}", l["text"].as_str().unwrap_or("")) });
+                let _ = h.cmd(Cmd::Chat { text: format!("bot got: {}", l["text"].as_str().unwrap_or("")), reply: None });
             }
         }
         for d in s["dms"].as_array().unwrap() {
@@ -89,7 +89,7 @@ fn main() {
                 let key = format!("d{}{}{}", l["from_id"], l["ts"], l["text"]);
                 if l["mine"] == false && seen.insert(key) {
                     println!("BOT dm from {}: {}", l["from"], l["text"]);
-                    let _ = h.cmd(Cmd::Dm { to: d["peer"].as_u64().unwrap() as u32, text: format!("bot dm got: {}", l["text"].as_str().unwrap_or("")) });
+                    let _ = h.cmd(Cmd::Dm { to: d["peer"].as_u64().unwrap() as u32, text: format!("bot dm got: {}", l["text"].as_str().unwrap_or("")), reply: None });
                 }
             }
         }

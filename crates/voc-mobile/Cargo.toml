@@ -17,6 +17,8 @@ voc-proto = { path = "../voc-proto" }
 voc-i18n = { path = "../voc-i18n" }
 serde.workspace = true
 serde_json.workspace = true
+# 发图片前读尺寸、认格式（和 voc-core 用的同一个）
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp"] }
 
 [target.'cfg(target_os = "android")'.dependencies]
 # cpal 在 Android 上要用 JavaVM 和应用的 Context（列声卡设备）：启动时由 Kotlin 传进来

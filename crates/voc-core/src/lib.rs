@@ -9,6 +9,7 @@ use std::sync::{Arc, OnceLock};
 
 pub mod aec;
 pub mod codec;
+pub mod chatcmd;
 pub mod applog;
 pub mod audio;
 pub mod denoise;

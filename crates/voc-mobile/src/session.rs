@@ -57,8 +57,66 @@ pub enum Cmd {
     /// 按键说话模式开关；按下 / 松开
     PttMode { on: bool },
     Ptt { down: bool },
-    Chat { text: String },
-    Dm { to: u32, text: String },
+    /// reply = 回复哪条：[发送者, 编号]；文字以 / 开头是小命令（/roll /coin /pick）
+    Chat {
+        text: String,
+        #[serde(default)]
+        reply: Option<(u32, u64)>,
+    },
+    Dm {
+        to: u32,
+        text: String,
+        #[serde(default)]
+        reply: Option<(u32, u64)>,
+    },
+    /// 第 104 项（手机聊天补齐）。to = 私聊对象，没有 = 频道
+    Poll {
+        question: String,
+        options: Vec<String>,
+        #[serde(default)]
+        multi: bool,
+        #[serde(default)]
+        to: Option<u32>,
+    },
+    Edit {
+        key: (u32, u64),
+        text: String,
+        #[serde(default)]
+        to: Option<u32>,
+    },
+    Recall {
+        key: (u32, u64),
+        #[serde(default)]
+        to: Option<u32>,
+    },
+    React {
+        key: (u32, u64),
+        emoji: String,
+        on: bool,
+        #[serde(default)]
+        to: Option<u32>,
+    },
+    Vote {
+        key: (u32, u64),
+        choices: Vec<u8>,
+        #[serde(default)]
+        to: Option<u32>,
+    },
+    ClosePoll {
+        key: (u32, u64),
+        #[serde(default)]
+        to: Option<u32>,
+    },
+    /// 发图片：path 是原生那边选好、转成 JPEG 放在缓存目录里的临时文件（读完就删）
+    SendImage {
+        path: String,
+        #[serde(default)]
+        to: Option<u32>,
+    },
+    /// 取一张图片的数据（base64），界面显示用
+    Image { from: u32, id: u64 },
+    /// 取某人的头像（base64 + 指纹）
+    Avatar { user: u32 },
     /// 调某人的音量（0～2）
     Volume { user: u32, vol: f32 },
     /// 拆开邀请码，给登录页填（不登录）
@@ -105,25 +163,74 @@ pub enum Cmd {
 }
 
 /// 聊天的一行
-#[derive(Serialize, Clone, Debug)]
+#[derive(Serialize, Clone, Debug, Default)]
 struct Line {
-    /// user / system
+    /// user / system / image
     kind: &'static str,
     from: String,
     from_id: u32,
     text: String,
     ts: u64,
     mine: bool,
-    /// (发送者, 消息编号)：编辑 / 撤回用
-    #[serde(skip)]
+    /// (发送者, 消息编号)：回复 / 编辑 / 撤回 / 回应 / 投票 / 图片用（第 104 项起界面也要）
     key: Option<(u32, u64)>,
     edited: bool,
+    /// 回复的是哪条（第 104 项，手机聊天补齐）
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reply: Option<voc_proto::e2e::ReplyRef>,
+    /// 表情回应：(表情, 谁)
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    reactions: Vec<(String, Vec<u32>)>,
+    /// 投票
+    #[serde(skip_serializing_if = "Option::is_none")]
+    poll: Option<PollView>,
+    /// 图片：接收 / 发送进度和结果（图片本身用 image 命令按 key 取）
+    #[serde(skip_serializing_if = "Option::is_none")]
+    image: Option<ImageView>,
+}
+
+/// 一个投票：每个人投了哪几项（后投的覆盖先投的）
+#[derive(Serialize, Clone, Debug)]
+struct PollView {
+    question: String,
+    options: Vec<String>,
+    multi: bool,
+    votes: std::collections::BTreeMap<u32, Vec<u8>>,
+    closed: bool,
+}
+
+#[derive(Serialize, Clone, Debug)]
+struct ImageView {
+    /// receiving / sending / ready / failed
+    state: &'static str,
+    got: u32,
+    total: u32,
+    width: u32,
+    height: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    error: Option<String>,
 }
 
 impl Line {
     fn system(text: impl Into<String>) -> Self {
-        Line { kind: "system", from: String::new(), from_id: 0, text: text.into(), ts: voc_proto::now_millis(), mine: false, key: None, edited: false }
+        Line { kind: "system", text: text.into(), ts: voc_proto::now_millis(), ..Default::default() }
     }
+}
+
+/// 收到 / 发出的消息：投票变成投票卡片，小命令的结果按看的人自己的语言显示（第 104 项，和电脑版一样）
+fn user_line(from: String, from_id: u32, text: String, ts: u64, mine: bool, key: Option<(u32, u64)>, reply: Option<voc_proto::e2e::ReplyRef>, special: Option<voc_proto::e2e::Special>) -> Line {
+    let mut l = Line { kind: "user", from, from_id, text, ts, mine, key, reply, ..Default::default() };
+    match special.and_then(|s| s.sanitized()) {
+        Some(voc_proto::e2e::Special::Poll { question, options, multi }) => {
+            l.text = question.clone();
+            l.poll = Some(PollView { question, options, multi, votes: Default::default(), closed: false });
+        }
+        Some(voc_proto::e2e::Special::Cmd { cmd, spec, result }) => {
+            l.text = voc_core::chatcmd::cmd_text(&l.from, &(cmd, spec, result));
+        }
+        None => {}
+    }
+    l
 }
 
 #[derive(Serialize, Clone, Debug, Default)]
@@ -195,6 +302,8 @@ struct Live {
     users: Vec<UserInfo>,
     server_names: HashMap<u32, String>,
     e2e: Option<Arc<Mutex<E2e>>>,
+    /// 服务器支持的功能（私聊发图要 FEATURE_DM_FILE）
+    features: Vec<String>,
 }
 
 impl Live {
@@ -258,6 +367,10 @@ struct Engine {
     audio_retry: Option<(std::time::Instant, u8)>,
     /// 上次为了线路状态刷新快照的时间
     route_refresh: std::time::Instant,
+    /// 聊天图片（第 104 项）：接收拼块解密；收好的、自己发的图片只在内存里（退出登录清零）
+    images: voc_core::images::ImageStore<Vec<u8>>,
+    image_data: HashMap<(u32, u64), Vec<u8>>,
+    uploads: Vec<((u32, u64), Arc<std::sync::atomic::AtomicU32>)>,
     screen: Screen,
     error: Option<String>,
     already_online: Option<(String, u64)>,
@@ -348,6 +461,9 @@ pub fn start(dir: PathBuf, lang: &str) -> Handle {
         audio_error: None,
         audio_retry: None,
         route_refresh: std::time::Instant::now(),
+        images: voc_core::images::ImageStore::new(Arc::new(image_bytes)),
+        image_data: HashMap::new(),
+        uploads: Vec::new(),
         screen: Screen::Login,
         error: None,
         already_online: None,
@@ -427,6 +543,7 @@ impl Engine {
                     s.send(ClientMsg::Bye);
                 }
                 self.leave_main();
+                self.wipe_images();
                 self.screen = Screen::Login;
                 self.chat.clear();
                 self.dms.clear();
@@ -448,27 +565,85 @@ impl Engine {
                 PTT_DOWN.store(false, Ordering::Relaxed);
             }
             Cmd::Ptt { down } => PTT_DOWN.store(down, Ordering::Relaxed),
-            Cmd::Chat { text } => {
-                let text = clean(&text);
-                let Screen::Main(s) = &self.screen else { return Err(tr("还没连上服务器").into()) };
-                let Some(e2e) = &s.e2e else { return Err(tr("端到端加密还没准备好，请稍等").into()) };
-                if s.me().and_then(|u| u.channel_id).is_none() {
-                    return Err(tr("先进一个频道才能在频道里发消息").into());
-                }
-                let (id, _, _) = e2e.lock().unwrap().send_chat(&text, None, None);
-                let me = s.user_id;
-                let from = s.name_of(me);
-                push(&mut self.chat, Line { kind: "user", from, from_id: me, text, ts: voc_proto::now_millis(), mine: true, key: Some((me, id)), edited: false });
+            Cmd::Chat { text, reply } => self.send_text(None, &text, reply, None)?,
+            Cmd::Dm { to, text, reply } => self.send_text(Some(to), &text, reply, None)?,
+            Cmd::Poll { question, options, multi, to } => {
+                let sp = voc_proto::e2e::Special::Poll { question: question.clone(), options, multi }
+                    .sanitized()
+                    .ok_or_else(|| tr("投票要有问题和 2～10 个选项").to_string())?;
+                self.send_text(to, &format!("📊 {}", question.trim()), None, Some(sp))?;
             }
-            Cmd::Dm { to, text } => {
+            Cmd::Edit { key, text, to } => {
                 let text = clean(&text);
                 let Screen::Main(s) = &self.screen else { return Err(tr("还没连上服务器").into()) };
+                if key.0 != s.user_id || text.is_empty() {
+                    return Err(tr("只能编辑自己发的消息").into());
+                }
                 let Some(e2e) = &s.e2e else { return Err(tr("端到端加密还没准备好，请稍等").into()) };
-                let id = e2e.lock().unwrap().send_dm(to, &text, None, None).ok_or_else(|| tr("和对方的加密通道还没建立好，请稍等再发").to_string())?;
+                e2e.lock().unwrap().send_msg_ctl(&ctl_targets(s, to), &MsgCtl::Edit { id: key.1, text: text.clone(), dm: to.is_some() });
+                if let Some(l) = lines_mut(&mut self.chat, &mut self.dms, to).and_then(|ls| ls.iter_mut().find(|l| l.key == Some(key))) {
+                    l.text = text;
+                    l.edited = true;
+                }
+            }
+            Cmd::Recall { key, to } => {
+                let Screen::Main(s) = &self.screen else { return Err(tr("还没连上服务器").into()) };
+                if key.0 != s.user_id {
+                    return Err(tr("只能撤回自己发的消息").into());
+                }
+                let Some(e2e) = &s.e2e else { return Err(tr("端到端加密还没准备好，请稍等").into()) };
+                e2e.lock().unwrap().send_msg_ctl(&ctl_targets(s, to), &MsgCtl::Recall { id: key.1, dm: to.is_some() });
+                if let Some(l) = lines_mut(&mut self.chat, &mut self.dms, to).and_then(|ls| ls.iter_mut().find(|l| l.key == Some(key))) {
+                    *l = Line::system(tr("你撤回了一条消息"));
+                }
+                if let Some(mut b) = self.image_data.remove(&key) {
+                    voc_core::images::wipe(&mut b);
+                }
+            }
+            Cmd::React { key, emoji, on, to } => {
+                if !voc_proto::e2e::REACTIONS.contains(&emoji.as_str()) {
+                    return Err(tr("不支持这个表情").into());
+                }
+                let Screen::Main(s) = &self.screen else { return Err(tr("还没连上服务器").into()) };
+                let Some(e2e) = &s.e2e else { return Err(tr("端到端加密还没准备好，请稍等").into()) };
                 let me = s.user_id;
-                let (from, peer_name) = (s.name_of(me), s.name_of(to));
-                let t = dm_thread(&mut self.dms, to, &peer_name);
-                push(&mut t.lines, Line { kind: "user", from, from_id: me, text, ts: voc_proto::now_millis(), mine: true, key: Some((me, id)), edited: false });
+                e2e.lock().unwrap().send_react(&ctl_targets(s, to), &voc_proto::e2e::React { from: key.0, id: key.1, emoji: emoji.clone(), on, dm: to.is_some() });
+                if let Some(ls) = lines_mut(&mut self.chat, &mut self.dms, to) {
+                    apply_reaction(ls, key, &emoji, me, on);
+                }
+            }
+            Cmd::Vote { key, choices, to } => {
+                let Screen::Main(s) = &self.screen else { return Err(tr("还没连上服务器").into()) };
+                let Some(e2e) = &s.e2e else { return Err(tr("端到端加密还没准备好，请稍等").into()) };
+                let me = s.user_id;
+                e2e.lock().unwrap().send_msg_ctl(&ctl_targets(s, to), &MsgCtl::Vote { from: key.0, id: key.1, choices: choices.clone(), dm: to.is_some() });
+                if let Some(ls) = lines_mut(&mut self.chat, &mut self.dms, to) {
+                    apply_vote(ls, key, me, choices);
+                }
+            }
+            Cmd::ClosePoll { key, to } => {
+                let Screen::Main(s) = &self.screen else { return Err(tr("还没连上服务器").into()) };
+                if key.0 != s.user_id {
+                    return Err(tr("只有发起人能结束投票").into());
+                }
+                let Some(e2e) = &s.e2e else { return Err(tr("端到端加密还没准备好，请稍等").into()) };
+                e2e.lock().unwrap().send_msg_ctl(&ctl_targets(s, to), &MsgCtl::PollClose { id: key.1, dm: to.is_some() });
+                if let Some(ls) = lines_mut(&mut self.chat, &mut self.dms, to) {
+                    close_poll(ls, key);
+                }
+            }
+            Cmd::SendImage { path, to } => self.send_image(&path, to)?,
+            Cmd::Image { from, id } => {
+                let b = self.image_data.get(&(from, id)).ok_or_else(|| tr("图片还没收好").to_string())?;
+                return Ok(json!({ "ok": true, "b64": voc_proto::e2e::b64(b) }));
+            }
+            Cmd::Avatar { user } => {
+                let Screen::Main(s) = &self.screen else { return Err(tr("还没连上服务器").into()) };
+                let got = s.e2e.as_ref().and_then(|e| e.lock().unwrap().avatars.get(&user).map(|(fp, b)| (fp.clone(), voc_proto::e2e::b64(b))));
+                return Ok(match got {
+                    Some((fp, b64)) => json!({ "ok": true, "fp": fp, "b64": b64 }),
+                    None => json!({ "ok": true }),
+                });
             }
             Cmd::Volume { user, vol } => self.mixer.lock().unwrap().set_volume(user, vol.clamp(0.0, 2.0)),
             Cmd::ParseInvite { text } => {
@@ -638,6 +813,173 @@ impl Engine {
             users: Vec::new(),
             server_names: HashMap::new(),
             e2e: None,
+            features: Vec::new(),
+        }
+    }
+
+    /// 发一条文字（频道 / 私聊）：回复、小命令、投票（第 104 项）
+    fn send_text(&mut self, to: Option<u32>, text: &str, reply: Option<(u32, u64)>, special: Option<voc_proto::e2e::Special>) -> Result<(), String> {
+        let mut text = clean(text);
+        let Screen::Main(s) = &self.screen else { return Err(tr("还没连上服务器").into()) };
+        let Some(e2e) = s.e2e.clone() else { return Err(tr("端到端加密还没准备好，请稍等").into()) };
+        if to.is_none() && s.me().and_then(|u| u.channel_id).is_none() {
+            return Err(tr("先进一个频道才能在频道里发消息").into());
+        }
+        let me = s.user_id;
+        let my_name = s.name_of(me);
+        let mut special = special;
+        if special.is_none() && text.starts_with('/') {
+            let people: Vec<String> = match to {
+                Some(p) => vec![my_name.clone(), s.name_of(p)],
+                None => {
+                    let ch = s.me().and_then(|u| u.channel_id);
+                    s.users.iter().filter(|u| u.channel_id == ch).map(|u| u.name.clone()).collect()
+                }
+            };
+            let (sp, fallback) = voc_core::chatcmd::run_command(&text, &my_name, &people)?;
+            special = Some(sp);
+            text = fallback;
+        }
+        if text.is_empty() {
+            return Ok(());
+        }
+        let reply_ref = reply.and_then(|k| {
+            let lines = match to {
+                Some(p) => &self.dms.iter().find(|t| t.peer == p)?.lines,
+                None => &self.chat,
+            };
+            let l = lines.iter().find(|l| l.key == Some(k))?;
+            Some(voc_proto::e2e::ReplyRef { from: k.0, id: k.1, name: l.from.clone(), text: l.text.chars().take(voc_proto::e2e::REPLY_SNIPPET).collect() })
+        });
+        let id = match to {
+            Some(p) => e2e.lock().unwrap().send_dm(p, &text, reply_ref.clone(), special.clone()).ok_or_else(|| tr("和对方的加密通道还没建立好，请稍等再发").to_string())?,
+            None => e2e.lock().unwrap().send_chat(&text, reply_ref.clone(), special.clone()).0,
+        };
+        let peer_name = to.map(|p| s.name_of(p)).unwrap_or_default();
+        let line = user_line(my_name, me, text, voc_proto::now_millis(), true, Some((me, id)), reply_ref, special);
+        match to {
+            Some(p) => push(&mut dm_thread(&mut self.dms, p, &peer_name).lines, line),
+            None => push(&mut self.chat, line),
+        }
+        Ok(())
+    }
+
+    /// 发图片（第 104 项）：读原生那边准备好的 JPEG 临时文件（读完就删），端到端加密分块上传
+    fn send_image(&mut self, path: &str, to: Option<u32>) -> Result<(), String> {
+        let path = PathBuf::from(path);
+        let bytes = std::fs::read(&path).map_err(|e| e.to_string());
+        // 只删我们自己放的临时文件（原生那边起名 voc-pick-*）
+        if path.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("voc-pick-")) {
+            let _ = std::fs::remove_file(&path);
+        }
+        let mut bytes = bytes?;
+        if bytes.len() > voc_proto::file::MAX_IMAGE_BYTES {
+            voc_core::images::wipe(&mut bytes);
+            return Err(tr("图片太大了（最大 20 MB）").into());
+        }
+        let reader = image::ImageReader::new(std::io::Cursor::new(&bytes)).with_guessed_format().map_err(|e| e.to_string())?;
+        let mime = match reader.format() {
+            Some(image::ImageFormat::Jpeg) => "image/jpeg",
+            Some(image::ImageFormat::Png) => "image/png",
+            Some(image::ImageFormat::Gif) => "image/gif",
+            Some(image::ImageFormat::WebP) => "image/webp",
+            Some(image::ImageFormat::Bmp) => "image/bmp",
+            _ => return Err(tr("不是支持的图片格式（支持 PNG、JPEG、GIF、WebP、BMP）").into()),
+        };
+        let (width, height) = reader.into_dimensions().map_err(|e| tr!("图片解码失败：{e}", "e" => e))?;
+        let Screen::Main(s) = &self.screen else { return Err(tr("还没连上服务器").into()) };
+        let Some(e2e) = s.e2e.clone() else { return Err(tr("端到端加密还没准备好，请稍等").into()) };
+        let targets: Vec<u32> = match to {
+            Some(p) => {
+                if !s.features.iter().any(|f| f == voc_proto::FEATURE_DM_FILE) {
+                    return Err(tr("服务器版本较旧，私聊发图需要先升级服务器（发文字不受影响）").into());
+                }
+                vec![p]
+            }
+            None => {
+                let Some(ch) = s.me().and_then(|u| u.channel_id) else { return Err(tr("先进一个频道才能在频道里发消息").into()) };
+                s.users.iter().filter(|u| u.id != s.user_id && u.channel_id == Some(ch)).map(|u| u.id).collect()
+            }
+        };
+        if targets.is_empty() {
+            return Err(tr("频道里没有其他人").into());
+        }
+        let (id, key) = voc_core::images::new_id_and_key();
+        let total = voc_proto::file::chunk_count(bytes.len());
+        let meta = voc_proto::file::ImageMeta { id, key: voc_proto::e2e::b64(&key), size: bytes.len() as u32, chunks: total, mime: mime.into(), width, height };
+        if let Some(p) = to {
+            s.send(ClientMsg::FileTarget { id, to: p });
+        }
+        let missing = e2e.lock().unwrap().send_image_meta(&targets, &meta, to.is_some());
+        if missing.len() == targets.len() {
+            voc_core::images::wipe(&mut bytes);
+            return Err(tr("和对方的加密通道还没建立好，请稍等再发").into());
+        }
+        let me = s.user_id;
+        let my_name = s.name_of(me);
+        let peer_name = to.map(|p| s.name_of(p)).unwrap_or_default();
+        let progress = Arc::new(std::sync::atomic::AtomicU32::new(0));
+        voc_core::images::spawn_upload(s.conn.tx.clone(), id, key, bytes.clone(), progress.clone());
+        // 自己这边显示用：留一份在内存里
+        self.image_data.insert((me, id), bytes);
+        self.uploads.push(((me, id), progress));
+        let line = Line {
+            kind: "image",
+            from: my_name,
+            from_id: me,
+            ts: voc_proto::now_millis(),
+            mine: true,
+            key: Some((me, id)),
+            image: Some(ImageView { state: "sending", got: 0, total, width, height, error: None }),
+            ..Default::default()
+        };
+        match to {
+            Some(p) => push(&mut dm_thread(&mut self.dms, p, &peer_name).lines, line),
+            None => push(&mut self.chat, line),
+        }
+        Ok(())
+    }
+
+    /// 退出登录：图片只在内存里，清零（阅后即焚；断线重连不清，聊天记录还在）
+    fn wipe_images(&mut self) {
+        for b in self.image_data.values_mut() {
+            voc_core::images::wipe(b);
+        }
+        self.image_data.clear();
+        self.images.wipe_all();
+        self.uploads.clear();
+    }
+
+    /// 图片收发进度 / 结果写回聊天里那一行
+    fn apply_image_events(&mut self, ev: Vec<voc_core::images::ImageEvent<Vec<u8>>>) {
+        use voc_core::images::ImageEvent as E;
+        for e in ev {
+            let key = match &e {
+                E::Progress { key, .. } | E::Ready { key, .. } | E::Failed { key, .. } => *key,
+            };
+            let line = self.chat.iter_mut().chain(self.dms.iter_mut().flat_map(|t| t.lines.iter_mut())).find(|l| l.key == Some(key));
+            match e {
+                E::Progress { got, total, .. } => {
+                    if let Some(v) = line.and_then(|l| l.image.as_mut()) {
+                        v.got = got;
+                        v.total = total;
+                    }
+                }
+                E::Ready { image, .. } => {
+                    if let Some(v) = line.and_then(|l| l.image.as_mut()) {
+                        v.state = "ready";
+                        v.got = v.total;
+                        self.image_data.insert(key, image);
+                    }
+                }
+                E::Failed { reason, .. } => {
+                    if let Some(v) = line.and_then(|l| l.image.as_mut()) {
+                        v.state = "failed";
+                        v.error = Some(reason);
+                    }
+                }
+            }
+            self.dirty = true;
         }
     }
 
@@ -707,6 +1049,31 @@ impl Engine {
 
     fn tick(&mut self) {
         self.retry_audio_if_due();
+        // 图片：后台解密好的、超时的；自己发的上传进度
+        let ev = self.images.poll();
+        if !ev.is_empty() {
+            self.apply_image_events(ev);
+        }
+        if !self.uploads.is_empty() {
+            let mut done = Vec::new();
+            for (key, prog) in &self.uploads {
+                let sent = prog.load(Ordering::Relaxed);
+                if let Some(v) = self.chat.iter_mut().chain(self.dms.iter_mut().flat_map(|t| t.lines.iter_mut())).find(|l| l.key == Some(*key)).and_then(|l| l.image.as_mut()) {
+                    if v.got != sent {
+                        v.got = sent;
+                        self.dirty = true;
+                    }
+                    if sent >= v.total {
+                        v.state = "ready";
+                        done.push(*key);
+                        self.dirty = true;
+                    }
+                } else {
+                    done.push(*key);
+                }
+            }
+            self.uploads.retain(|(k, _)| !done.contains(k));
+        }
         // 线路状态（直连 / 中转 / 服务器）没有单独的事件：在频道里时每 2 秒刷新一次快照（第 104 项）
         if self.audio_retry.is_none() && self.streams.is_some() && self.route_refresh.elapsed() >= std::time::Duration::from_secs(2) {
             self.route_refresh = std::time::Instant::now();
@@ -789,11 +1156,12 @@ impl Engine {
     fn poll_network(&mut self) -> Option<String> {
         let Screen::Main(s) = &mut self.screen else { return None };
         let mut in_channel_now = None;
+        let mut image_events = Vec::new();
         while let Ok(ev) = s.events.try_recv() {
             self.dirty = true;
             match ev {
                 NetEvent::Closed(reason) => return Some(reason),
-                NetEvent::File(_) => {} // 聊天图片：手机版以后做
+                NetEvent::File(data) => image_events.extend(self.images.on_chunk(&data)),
                 NetEvent::Msg(msg) => match msg {
                     ServerMsg::Welcome { user_id, udp_port, server_name, features, probe_port, probe2, .. } => {
                         s.user_id = user_id;
@@ -802,6 +1170,7 @@ impl Engine {
                         voice::SERVER_AUDIO_NACK.store(features.iter().any(|f| f == voc_proto::FEATURE_AUDIO_NACK), Ordering::Relaxed);
                         voice::SERVER_PUNCH.store(features.iter().any(|f| f == voc_proto::FEATURE_PUNCH), Ordering::Relaxed);
                         applog::log(format!("手机：登录成功，服务器「{server_name}」，功能 {features:?}"));
+                        s.features = features.clone();
                         s.server_name = server_name;
                         let mut udp_addr = s.conn.server_addr;
                         udp_addr.set_port(udp_port);
@@ -929,7 +1298,7 @@ impl Engine {
                         match got {
                             Some(BlobIn::Chat(c)) => {
                                 let name = s.name_of(c.from);
-                                let line = Line { kind: "user", from: name.clone(), from_id: c.from, text: c.text, ts, mine: false, key: c.id.map(|i| (c.from, i)), edited: false };
+                                let line = user_line(name.clone(), c.from, c.text, ts, false, c.id.map(|i| (c.from, i)), c.reply, c.special);
                                 if c.dm {
                                     let t = dm_thread(&mut self.dms, c.from, &name);
                                     t.unread += 1;
@@ -954,11 +1323,40 @@ impl Engine {
                                                 l.edited = true;
                                             }
                                         }
+                                        // 投票（第 104 项，手机聊天补齐）
+                                        MsgCtl::Vote { from: pf, id, choices, .. } => apply_vote(lines, (pf, id), from, choices),
+                                        MsgCtl::PollClose { id, .. } => close_poll(lines, (from, id)),
                                         _ => {}
                                     }
                                 }
                             }
-                            // 图片、文件、表情回应、标注、远程控制：手机版以后做
+                            Some(BlobIn::React { by, r }) => {
+                                if let Some(ls) = lines_mut(&mut self.chat, &mut self.dms, r.dm.then_some(by)) {
+                                    apply_reaction(ls, (r.from, r.id), &r.emoji, by, r.on);
+                                }
+                            }
+                            // 图片（第 104 项）：先加一行「接收中」，块到齐、解密后再显示
+                            Some(BlobIn::Image { from, meta, dm }) => {
+                                let name = s.name_of(from);
+                                let line = Line {
+                                    kind: "image",
+                                    from: name.clone(),
+                                    from_id: from,
+                                    ts,
+                                    key: Some((from, meta.id)),
+                                    image: Some(ImageView { state: "receiving", got: 0, total: meta.chunks, width: meta.width, height: meta.height, error: None }),
+                                    ..Default::default()
+                                };
+                                if dm {
+                                    let t = dm_thread(&mut self.dms, from, &name);
+                                    t.unread += 1;
+                                    push(&mut t.lines, line);
+                                } else {
+                                    push(&mut self.chat, line);
+                                }
+                                image_events.extend(self.images.on_meta(from, meta));
+                            }
+                            // 文件、标注、远程控制：手机版还没有
                             _ => {}
                         }
                     }
@@ -981,6 +1379,9 @@ impl Engine {
                 apply_names(s, self.saved.name.trim());
                 self.dirty = true;
             }
+        }
+        if !image_events.is_empty() {
+            self.apply_image_events(image_events);
         }
         if let Some(on) = in_channel_now {
             self.sync_audio(on);
@@ -1015,6 +1416,9 @@ impl Engine {
                         let m = e2e.as_ref().and_then(|e| e.members.get(&u.id));
                         let changed = m.is_some_and(|m| m.trust == Trust::Changed);
                         let safety = m.map(|m| m.safety.clone());
+                        // 资料（第 104 项，手机聊天补齐）：在线状态、名字颜色、称号、头像指纹（头像用 avatar 命令取）
+                        let prof = e2e.as_ref().and_then(|e| e.profiles.get(&u.id));
+                        let avatar = e2e.as_ref().and_then(|e| e.avatars.get(&u.id)).map(|(fp, _)| fp.clone());
                         let route = (u.id != s.user_id && my_ch.is_some() && u.channel_id == my_ch).then(|| {
                             let me = s.user_id;
                             let (now, ms, via) = if let Some(q) = direct.get(&u.id) {
@@ -1035,7 +1439,9 @@ impl Engine {
                                 "hide_ip": p.hide_ip,
                             })
                         });
-                        json!({ "id": u.id, "name": u.name, "channel": u.channel_id, "muted": u.muted, "deafened": u.deafened, "sharing": u.sharing.is_some(), "camera": u.sharing.as_deref().is_some_and(video::is_camera), "music": u.music, "admin": u.admin, "changed": changed, "safety": safety, "route": route })
+                        json!({ "id": u.id, "name": u.name, "channel": u.channel_id, "muted": u.muted, "deafened": u.deafened, "sharing": u.sharing.is_some(), "camera": u.sharing.as_deref().is_some_and(video::is_camera), "music": u.music, "admin": u.admin, "changed": changed, "safety": safety, "route": route,
+                            "status": prof.map(|p| p.status).unwrap_or(0), "status_text": prof.and_then(|p| p.status_text.clone()),
+                            "color": prof.and_then(|p| p.color), "title": prof.and_then(|p| p.title.clone()), "avatar": avatar })
                     })
                     .collect()
             })
@@ -1111,6 +1517,75 @@ fn push(lines: &mut Vec<Line>, l: Line) {
     lines.push(l);
     if lines.len() > MAX_LINES {
         lines.drain(..lines.len() - MAX_LINES);
+    }
+}
+
+/// 收到的图片：认得出的格式原样交给界面（Flutter 解码），认不出的丢掉
+fn image_bytes(mut plain: Vec<u8>) -> Result<Vec<u8>, String> {
+    match image::guess_format(&plain) {
+        Ok(image::ImageFormat::Jpeg | image::ImageFormat::Png | image::ImageFormat::Gif | image::ImageFormat::WebP | image::ImageFormat::Bmp) => Ok(plain),
+        _ => {
+            voc_core::images::wipe(&mut plain);
+            Err(tr("不是支持的图片格式（支持 PNG、JPEG、GIF、WebP、BMP）").into())
+        }
+    }
+}
+
+/// 编辑 / 撤回 / 回应 / 投票要通知的人：私聊 = 对方，频道 = 服务器上其他人（和电脑版一样）
+fn ctl_targets(s: &Live, to: Option<u32>) -> Vec<u32> {
+    match to {
+        Some(p) => vec![p],
+        None => s.users.iter().map(|u| u.id).filter(|i| *i != s.user_id).collect(),
+    }
+}
+
+/// 频道（to = None）或和某人的私聊
+fn lines_mut<'a>(chat: &'a mut Vec<Line>, dms: &'a mut [Dm], to: Option<u32>) -> Option<&'a mut Vec<Line>> {
+    match to {
+        Some(p) => dms.iter_mut().find(|t| t.peer == p).map(|t| &mut t.lines),
+        None => Some(chat),
+    }
+}
+
+fn apply_reaction(lines: &mut [Line], msg: (u32, u64), emoji: &str, by: u32, on: bool) {
+    let Some(l) = lines.iter_mut().rev().find(|l| l.key == Some(msg)) else { return };
+    match l.reactions.iter().position(|(e, _)| e == emoji) {
+        Some(k) => {
+            let who = &mut l.reactions[k].1;
+            who.retain(|w| *w != by);
+            if on {
+                who.push(by);
+            }
+            if who.is_empty() {
+                l.reactions.remove(k);
+            }
+        }
+        None if on => l.reactions.push((emoji.to_string(), vec![by])),
+        None => {}
+    }
+}
+
+fn apply_vote(lines: &mut [Line], poll: (u32, u64), by: u32, mut choices: Vec<u8>) {
+    let Some(p) = lines.iter_mut().rev().find(|l| l.key == Some(poll)).and_then(|l| l.poll.as_mut()) else { return };
+    if p.closed {
+        return;
+    }
+    choices.retain(|c| (*c as usize) < p.options.len());
+    choices.sort_unstable();
+    choices.dedup();
+    if !p.multi {
+        choices.truncate(1);
+    }
+    if choices.is_empty() {
+        p.votes.remove(&by);
+    } else {
+        p.votes.insert(by, choices);
+    }
+}
+
+fn close_poll(lines: &mut [Line], poll: (u32, u64)) {
+    if let Some(p) = lines.iter_mut().rev().find(|l| l.key == Some(poll)).and_then(|l| l.poll.as_mut()) {
+        p.closed = true;
     }
 }
 

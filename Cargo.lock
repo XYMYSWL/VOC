@@ -6285,6 +6285,7 @@ version = "0.7.1"
 name = "voc-mobile"
 version = "0.7.1"
 dependencies = [
+ "image",
  "jni-sys 0.3.1",
  "ndk-context",
  "openh264",

@@ -139,11 +139,11 @@ fn two_phones_login_join_and_chat() {
     b.cmd(Cmd::SetShareP2pOnly { on: false }).unwrap();
 
     // 频道消息：加密通道建立前会报「还没准备好」，重试到能发
-    wait("channel chat sent", || a.cmd(Cmd::Chat { text: "你好，乙".into() }).is_ok());
+    wait("channel chat sent", || a.cmd(Cmd::Chat { text: "你好，乙".into(), reply: None }).is_ok());
     wait("channel chat received", || snap(&b)["chat"].as_array().unwrap().iter().any(|l| l["text"] == "你好，乙" && l["from"] == "手机甲" && l["mine"] == false));
 
     // 私聊
-    wait("dm sent", || b.cmd(Cmd::Dm { to: ida as u32, text: "收到".into() }).is_ok());
+    wait("dm sent", || b.cmd(Cmd::Dm { to: ida as u32, text: "收到".into(), reply: None }).is_ok());
     wait("dm received", || {
         snap(&a)["dms"].as_array().unwrap().iter().any(|d| d["peer"].as_u64() == Some(idb) && d["unread"] == 1 && d["lines"][0]["text"] == "收到")
     });
@@ -226,7 +226,7 @@ fn switching_devices_needs_trust_once() {
         while !got() {
             assert!(t.elapsed() < Duration::from_secs(15), "timed out waiting for chat {text}");
             tries += 1;
-            let _ = a.cmd(Cmd::Chat { text: text.into() });
+            let _ = a.cmd(Cmd::Chat { text: text.into(), reply: None });
             let sent = Instant::now();
             while !got() && sent.elapsed() < Duration::from_secs(1) {
                 std::thread::sleep(Duration::from_millis(50));
@@ -252,7 +252,7 @@ fn switching_devices_needs_trust_once() {
     let u = snap(&b)["users"].as_array().unwrap().iter().find(|u| u["id"].as_u64() == Some(id)).cloned().unwrap();
     assert_eq!(u["safety"].as_str().unwrap().len(), 30 + 5, "safety code shown");
     assert!(!snap(&b)["my_safety"].as_str().unwrap().is_empty());
-    let _ = phone.cmd(Cmd::Chat { text: "暂停时发的".into() });
+    let _ = phone.cmd(Cmd::Chat { text: "暂停时发的".into(), reply: None });
     b.cmd(Cmd::Trust { user: id as u32 }).unwrap();
     assert!(!changed(id));
     chat_arrives(&phone, "从手机发的");
@@ -264,5 +264,97 @@ fn switching_devices_needs_trust_once() {
     assert!(!changed(id), "a device trusted before is still trusted");
     assert!(!snap(&b)["chat"].as_array().unwrap().iter().any(|l| l["text"] == "暂停时发的"), "nothing decrypted while paused");
     sign_out(pc);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// 第 104 项（手机聊天补齐）：回复、编辑、表情回应、投票、/roll、撤回、发图片，两个手机会话之间端到端走一遍
+#[test]
+fn chat_features_between_phones() {
+    let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    std::env::set_var("VOC_TEST_NO_AUDIO", "1");
+    std::env::set_var("VOC_NO_LOG", "1");
+    let Some(srv) = start_server("chatx") else {
+        eprintln!("skip: voc-server not built");
+        return;
+    };
+    let codes = srv.gen_codes(2);
+    let addr = format!("127.0.0.1:{}", srv.port);
+    let base = std::env::temp_dir().join(format!("voc-mobile-chatx-dirs-{}", std::process::id()));
+    let a = session::start(base.join("a"), "zh");
+    let b = session::start(base.join("b"), "zh");
+    for (h, name, code) in [(&a, "甲", &codes[0]), (&b, "乙", &codes[1])] {
+        h.cmd(Cmd::Login { server: addr.clone(), name: name.into(), code: code.clone(), takeover: false }).unwrap();
+    }
+    wait("signed in", || [&a, &b].iter().all(|h| snap(h)["screen"] == "main" && !snap(h)["channels"].as_array().unwrap().is_empty()));
+    let ch = snap(&a)["channels"][0]["id"].as_u64().unwrap() as u32;
+    let idb = snap(&b)["me"].as_u64().unwrap();
+    a.cmd(Cmd::Join { channel: ch }).unwrap();
+    b.cmd(Cmd::Join { channel: ch }).unwrap();
+    wait("names", || snap(&b)["users"].as_array().unwrap().iter().any(|u| u["name"] == "甲") && snap(&a)["users"].as_array().unwrap().iter().any(|u| u["name"] == "乙"));
+
+    let line = |h: &Handle, pred: &dyn Fn(&Value) -> bool| snap(h)["chat"].as_array().unwrap().iter().find(|l| pred(l)).cloned();
+    let key = |l: &Value| (l["key"][0].as_u64().unwrap() as u32, l["key"][1].as_u64().unwrap());
+
+    // 第一条：加密通道刚建立时可能还没到，重发到乙收到
+    let t = std::time::Instant::now();
+    // 能力公告交换完之前发的是旧格式（没有编号，不能回复 / 回应）：等到收到带编号的
+    while line(&b, &|l| l["text"] == "第一条" && l["key"].is_array()).is_none() {
+        assert!(t.elapsed() < Duration::from_secs(15), "first message never arrived");
+        let _ = a.cmd(Cmd::Chat { text: "第一条".into(), reply: None });
+        std::thread::sleep(Duration::from_millis(700));
+    }
+    let first = key(&line(&b, &|l| l["text"] == "第一条" && l["key"].is_array()).unwrap());
+
+    // 回复
+    b.cmd(Cmd::Chat { text: "收到".into(), reply: Some(first) }).unwrap();
+    wait("reply", || line(&a, &|l| l["text"] == "收到").is_some_and(|l| l["reply"]["name"] == "甲" && l["reply"]["text"] == "第一条"));
+
+    // 编辑
+    a.cmd(Cmd::Edit { key: first, text: "第一条（改）".into(), to: None }).unwrap();
+    wait("edit", || line(&b, &|l| l["text"] == "第一条（改）").is_some_and(|l| l["edited"] == true));
+
+    // 表情回应
+    b.cmd(Cmd::React { key: first, emoji: "👍".into(), on: true, to: None }).unwrap();
+    wait("reaction", || line(&a, &|l| l["text"] == "第一条（改）").is_some_and(|l| l["reactions"][0][0] == "👍" && l["reactions"][0][1][0].as_u64() == Some(idb)));
+
+    // 投票：乙投第 2 项，甲结束
+    a.cmd(Cmd::Poll { question: "今晚打哪个".into(), options: vec!["甲图".into(), "乙图".into()], multi: false, to: None }).unwrap();
+    wait("poll", || line(&b, &|l| l["poll"]["question"] == "今晚打哪个").is_some());
+    let poll = key(&line(&b, &|l| l["poll"]["question"] == "今晚打哪个").unwrap());
+    b.cmd(Cmd::Vote { key: poll, choices: vec![1], to: None }).unwrap();
+    wait("vote", || line(&a, &|l| l["key"][1].as_u64() == Some(poll.1)).is_some_and(|l| l["poll"]["votes"][idb.to_string()][0] == 1));
+    a.cmd(Cmd::ClosePoll { key: poll, to: None }).unwrap();
+    wait("poll closed", || line(&b, &|l| l["key"][1].as_u64() == Some(poll.1)).is_some_and(|l| l["poll"]["closed"] == true));
+
+    // 小命令
+    a.cmd(Cmd::Chat { text: "/roll 2d6".into(), reply: None }).unwrap();
+    wait("roll", || line(&b, &|l| l["text"].as_str().is_some_and(|t| t.contains("🎲") && t.contains("2d6"))).is_some());
+    assert!(a.cmd(Cmd::Chat { text: "/nope".into(), reply: None }).is_err(), "unknown command is not sent");
+
+    // 撤回
+    a.cmd(Cmd::Recall { key: first, to: None }).unwrap();
+    wait("recall", || line(&b, &|l| l["kind"] == "system" && l["text"].as_str().is_some_and(|t| t.contains("撤回"))).is_some());
+    assert!(line(&b, &|l| l["text"] == "第一条（改）").is_none());
+
+    // 图片：原生那边放好的临时文件，发完就删
+    let png = {
+        let img = image::RgbImage::from_fn(64, 48, |x, y| image::Rgb([x as u8 * 3, y as u8 * 5, 120]));
+        let mut out = std::io::Cursor::new(Vec::new());
+        img.write_to(&mut out, image::ImageFormat::Png).unwrap();
+        out.into_inner()
+    };
+    std::fs::create_dir_all(&base).unwrap();
+    let pick = base.join("voc-pick-test.png");
+    std::fs::write(&pick, &png).unwrap();
+    a.cmd(Cmd::SendImage { path: pick.to_string_lossy().into(), to: None }).unwrap();
+    assert!(!pick.exists(), "temporary file removed after reading");
+    wait("image received", || line(&b, &|l| l["kind"] == "image").is_some_and(|l| l["image"]["state"] == "ready" && l["image"]["width"] == 64));
+    let img = key(&line(&b, &|l| l["kind"] == "image").unwrap());
+    let got = b.cmd(Cmd::Image { from: img.0, id: img.1 }).unwrap();
+    assert_eq!(voc_proto::e2e::unb64(got["b64"].as_str().unwrap()).unwrap(), png, "image bytes match end to end");
+    wait("sender sees sent", || line(&a, &|l| l["kind"] == "image").is_some_and(|l| l["image"]["state"] == "ready"));
+
+    a.cmd(Cmd::Logout).unwrap();
+    b.cmd(Cmd::Logout).unwrap();
     let _ = std::fs::remove_dir_all(&base);
 }

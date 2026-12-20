@@ -4,8 +4,7 @@
 use voc_i18n::tr;
 use eframe::egui;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
-use voc_proto::file::{self, ImageMeta, CHUNK_PLAIN, MAX_IMAGE_BYTES};
+use voc_proto::file::MAX_IMAGE_BYTES;
 
 /// 聊天里显示用的图片最长边（原图更大时缩小，省显存）
 const DISPLAY_MAX: u32 = 2048;
@@ -138,6 +137,8 @@ pub fn new_store() -> ImageStore {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::{Duration, Instant};
+    use voc_proto::file::{self, ImageMeta, CHUNK_PLAIN};
 
     fn test_png(w: u32, h: u32) -> Vec<u8> {
         let img = image::DynamicImage::ImageRgba8(image::RgbaImage::from_fn(w, h, |x, y| image::Rgba([x as u8, y as u8, 128, 255])));
