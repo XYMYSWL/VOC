@@ -246,6 +246,7 @@ class Voc extends ChangeNotifier {
         notifyListeners();
       case 'shareStopped':
         cmd('share_stop');
+        preview = null;
       case 'screenShareStarted':
         // iOS：系统的屏幕录制扩展连上来了，开始共享
         final a = call.arguments as Map;
@@ -275,6 +276,9 @@ class Voc extends ChangeNotifier {
           : await _ch.invokeMapMethod<String, dynamic>('shareCamera', {'front': cameraFront});
       if (r == null) return '';
       final w = r['width'] as int, h = r['height'] as int;
+      // 摄像头：自己的小画面（第 104 项）
+      final pv = (r['preview'] as num?)?.toInt() ?? -1;
+      preview = pv >= 0 ? SelfPreview(pv, w, h, (r['sensor'] as num?)?.toInt() ?? 0, (r['front'] as bool?) ?? false) : null;
       final e = cmd('share_start', {'camera': r['camera'] as bool, 'height': w < h ? w : h, 'fps': r['fps'] as int, 'bps': r['bps'] as int});
       if (e != null) {
         await _ch.invokeMethod('shareStop');
@@ -288,8 +292,12 @@ class Voc extends ChangeNotifier {
 
   Future<void> shareStop() async {
     cmd('share_stop');
+    preview = null;
     await _ch.invokeMethod('shareStop');
   }
+
+  /// 开着摄像头时自己的小画面（第 104 项）
+  SelfPreview? preview;
 
   /// 进频道前先打开通话音频（iOS 的音频会话 / Android 的前台服务和通话模式），Rust 开麦克风时已经就绪
   Future<void> prepareVoice() async {
@@ -316,4 +324,11 @@ class Voc extends ChangeNotifier {
     _voiceOn = on;
     _ch.invokeMethod('voice', {'on': on, 'title': voiceTitle, 'text': voiceText});
   }
+}
+
+/// 自己的摄像头小画面：纹理编号、摄像头出的尺寸、传感器方向（顺时针转多少度才正）、是不是前置（前置要镜像）
+class SelfPreview {
+  SelfPreview(this.texture, this.width, this.height, this.sensor, this.front);
+  final int texture, width, height, sensor;
+  final bool front;
 }

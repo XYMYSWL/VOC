@@ -119,11 +119,16 @@ class VocNativePlugin: NSObject, FlutterPlugin {
           }
           self.camera?.stop()
           let c = CameraSharer()
+          // 自己的小画面（第 104 项）：采集到的每一帧也交给一个 Flutter 纹理
+          let preview = CameraPreview(registry: self.textures)
+          c.preview = preview
           do {
             try c.start(front: front)
             self.camera = c
-            result(["width": 720, "height": 1280, "fps": CameraSharer.fps, "bps": CameraSharer.bps, "camera": true])
+            result(["width": 720, "height": 1280, "fps": CameraSharer.fps, "bps": CameraSharer.bps, "camera": true,
+                    "preview": preview.textureId, "sensor": 0, "front": front])
           } catch {
+            preview.stop()
             result(FlutterError(code: "camera", message: "\(error)", details: nil))
           }
         }
@@ -334,8 +339,42 @@ final class VideoPlayer: NSObject, FlutterTexture {
 
 /// 共享摄像头：AVCaptureSession 采集（竖着、720×1280、30 帧）→ VideoToolbox 硬件编码 H.264 → Rust 层发送。
 /// 关键帧前补 SPS / PPS（Annex B），Rust 层要关键帧时马上编一个，每秒按 Rust 层给的码率调
+/// 开摄像头时自己的小画面（第 104 项）：最新一帧给 Flutter 画
+final class CameraPreview: NSObject, FlutterTexture {
+  private let registry: FlutterTextureRegistry
+  private(set) var textureId: Int64 = 0
+  private let lock = NSLock()
+  private var latest: CVPixelBuffer?
+
+  init(registry: FlutterTextureRegistry) {
+    self.registry = registry
+    super.init()
+    textureId = registry.register(self)
+  }
+
+  func push(_ px: CVPixelBuffer) {
+    lock.lock()
+    latest = px
+    lock.unlock()
+    let id = textureId
+    DispatchQueue.main.async { self.registry.textureFrameAvailable(id) }
+  }
+
+  func copyPixelBuffer() -> Unmanaged<CVPixelBuffer>? {
+    lock.lock()
+    defer { lock.unlock() }
+    guard let b = latest else { return nil }
+    return Unmanaged.passRetained(b)
+  }
+
+  func stop() {
+    registry.unregisterTexture(textureId)
+  }
+}
+
 final class CameraSharer: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
   static let fps = 30
+  var preview: CameraPreview?
   static let bps = 2_500_000
   private let session = AVCaptureSession()
   private let queue = DispatchQueue(label: "voc.camera")
@@ -357,7 +396,8 @@ final class CameraSharer: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
     guard session.canAddInput(input) else { throw NSError(domain: "voc", code: 2, userInfo: [NSLocalizedDescriptionKey: "camera busy"]) }
     session.addInput(input)
     let out = AVCaptureVideoDataOutput()
-    out.videoSettings = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange]
+    // BGRA：Flutter 纹理（自己的小画面）直接能画，硬件编码器也收（第 104 项）
+    out.videoSettings = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA]
     out.alwaysDiscardsLateVideoFrames = true
     out.setSampleBufferDelegate(self, queue: queue)
     guard session.canAddOutput(out) else { throw NSError(domain: "voc", code: 3, userInfo: [NSLocalizedDescriptionKey: "camera output"]) }
@@ -375,6 +415,8 @@ final class CameraSharer: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
   }
 
   func stop() {
+    preview?.stop()
+    preview = nil
     queue.sync {
       session.stopRunning()
       if let e = enc {
@@ -406,6 +448,7 @@ final class CameraSharer: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
 
   func captureOutput(_ output: AVCaptureOutput, didOutput sb: CMSampleBuffer, from connection: AVCaptureConnection) {
     guard let px = CMSampleBufferGetImageBuffer(sb) else { return }
+    preview?.push(px)
     let pw = Int32(CVPixelBufferGetWidth(px)), ph = Int32(CVPixelBufferGetHeight(px))
     if enc == nil || pw != w || ph != h { makeEncoder(pw, ph) }
     guard let e = enc else { return }

@@ -79,7 +79,10 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         ]),
         actions: [IconButton(icon: const Icon(Icons.settings_rounded), tooltip: t('settings'), onPressed: _settings)],
       ),
-      body: IndexedStack(index: _tab, children: [_channels(), MessagesTab()]),
+      body: Stack(children: [
+        IndexedStack(index: _tab, children: [_channels(), MessagesTab()]),
+        if (voc.myShare == 'camera' && voc.preview != null) SelfPreviewView(p: voc.preview!),
+      ]),
       bottomNavigationBar: Column(mainAxisSize: MainAxisSize.min, children: [
         if (voc.myChannel != null) VoiceBar(),
         NavigationBar(
@@ -503,5 +506,57 @@ class MessagesTab extends StatelessWidget {
           onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => ChatPage(peer: d.peer, title: d.name))),
         ),
     ]);
+  }
+}
+
+/// 开着摄像头时右上角的自己的小画面（第 104 项）：拖动换位置，点一下放大 / 缩小
+class SelfPreviewView extends StatefulWidget {
+  const SelfPreviewView({super.key, required this.p});
+  final SelfPreview p;
+  @override
+  State<SelfPreviewView> createState() => _SelfPreviewViewState();
+}
+
+class _SelfPreviewViewState extends State<SelfPreviewView> {
+  Offset? _pos;
+  bool _big = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.p;
+    final turns = (p.sensor ~/ 90) % 4;
+    // 转过之后的宽高比
+    final aspect = turns.isOdd ? p.height / p.width : p.width / p.height;
+    final w = _big ? 180.0 : 104.0;
+    final h = w / aspect;
+    return LayoutBuilder(builder: (context, box) {
+      final maxX = (box.maxWidth - w - 8).clamp(8.0, double.infinity);
+      final maxY = (box.maxHeight - h - 8).clamp(8.0, double.infinity);
+      final pos = _pos ?? Offset(maxX, 8);
+      final at = Offset(pos.dx.clamp(8.0, maxX), pos.dy.clamp(8.0, maxY));
+      Widget view = Texture(textureId: p.texture);
+      if (turns != 0) view = RotatedBox(quarterTurns: turns, child: view);
+      if (p.front) view = Transform.flip(flipX: true, child: view);
+      return Stack(children: [
+        Positioned(
+          left: at.dx,
+          top: at.dy,
+          width: w,
+          height: h,
+          child: GestureDetector(
+            onTap: () => setState(() => _big = !_big),
+            onPanUpdate: (d) => setState(() => _pos = at + d.delta),
+            child: Container(
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: VocColors.line, width: 1.5),
+                boxShadow: const [BoxShadow(color: Color(0x66000000), blurRadius: 12, offset: Offset(0, 4))],
+              ),
+              child: ClipRRect(borderRadius: BorderRadius.circular(11), child: Semantics(label: t('self_preview'), child: view)),
+            ),
+          ),
+        ),
+      ]);
+    });
   }
 }

@@ -37,6 +37,8 @@ object VocNative {
 class MainActivity : FlutterActivity() {
     private var pendingMic: MethodChannel.Result? = null
     private var pendingShare: MethodChannel.Result? = null
+    /** 开摄像头时自己的小画面（第 104 项） */
+    private var cameraPreview: io.flutter.view.TextureRegistry.SurfaceProducer? = null
     private var pendingCamera: Boolean? = null
     private var channel: MethodChannel? = null
     private var engine: FlutterEngine? = null
@@ -119,6 +121,14 @@ class MainActivity : FlutterActivity() {
                     } else {
                         pendingShare = result
                         val front = call.argument<Boolean>("front") ?: true
+                        // 自己的小画面（第 104 项）：建一个 Flutter 纹理，摄像头同时往上画
+                        cameraPreview?.release()
+                        val producer = flutterEngine.renderer.createSurfaceProducer()
+                        cameraPreview = producer
+                        ShareController.previewSurface = { size ->
+                            producer.setSize(size.width, size.height)
+                            producer.surface
+                        }
                         if (has(Manifest.permission.CAMERA)) {
                             startShareService("camera", front = front)
                         } else {
@@ -129,6 +139,8 @@ class MainActivity : FlutterActivity() {
                 }
                 "shareStop" -> {
                     ShareController.stop()
+                    cameraPreview?.release()
+                    cameraPreview = null
                     if (isVoiceOn) startShareService(null)
                     result.success(null)
                 }
@@ -170,7 +182,8 @@ class MainActivity : FlutterActivity() {
         if (info == null) {
             r.error("share", err ?: "failed", null)
         } else {
-            r.success(mapOf("width" to info.width, "height" to info.height, "fps" to info.fps, "bps" to info.bps, "camera" to info.camera))
+            r.success(mapOf("width" to info.width, "height" to info.height, "fps" to info.fps, "bps" to info.bps, "camera" to info.camera,
+                "preview" to (cameraPreview?.id() ?: -1L), "sensor" to info.sensor, "front" to info.front))
         }
     }
 

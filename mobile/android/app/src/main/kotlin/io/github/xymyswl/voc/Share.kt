@@ -24,7 +24,7 @@ import kotlin.math.max
 import kotlin.math.min
 
 /** 开始共享的结果：给 Dart 的画面参数，或者出错原因 */
-data class ShareInfo(val width: Int, val height: Int, val fps: Int, val bps: Int, val camera: Boolean)
+data class ShareInfo(val width: Int, val height: Int, val fps: Int, val bps: Int, val camera: Boolean, val sensor: Int = 0, val front: Boolean = false)
 
 /**
  * 手机上的屏幕共享 / 摄像头（第 100 项）：系统采集（MediaProjection / Camera2）→ 硬件编码（VideoEncoder）→ Rust 层发送。
@@ -42,6 +42,8 @@ object ShareController {
     var onStarted: ((ShareInfo?, String?) -> Unit)? = null
     /** 用户从系统通知 / 下拉菜单停止了录屏 */
     var onStopped: (() -> Unit)? = null
+    /** 摄像头自己的小画面（第 104 项）：Activity 给一个 Flutter 纹理的 Surface（按摄像头出的尺寸），没有就不预览 */
+    var previewSurface: ((Size) -> android.view.Surface?)? = null
 
     val active get() = encoder != null
 
@@ -95,13 +97,14 @@ object ShareController {
             val src = CameraSource(ctx, front)
             val bps = bitrate(src.size.width, src.size.height)
             val enc = VideoEncoder(src.size.width, src.size.height, FPS, bps)
-            src.open(enc.inputSurface) { err ->
+            val preview = previewSurface?.invoke(src.size)
+            src.open(enc.inputSurface, preview) { err ->
                 main.post {
                     if (err != null) {
                         stop()
                         onStarted?.invoke(null, err)
                     } else {
-                        onStarted?.invoke(ShareInfo(src.size.width, src.size.height, FPS, bps, true), null)
+                        onStarted?.invoke(ShareInfo(src.size.width, src.size.height, FPS, bps, true, src.sensor, front), null)
                     }
                 }
             }
@@ -132,6 +135,8 @@ class CameraSource(ctx: Context, front: Boolean) {
     private val cm = ctx.getSystemService(CameraManager::class.java)
     private val id: String
     val size: Size
+    /** 传感器方向（画面顺时针转多少度才是正的），预览要用 */
+    val sensor: Int
     private val fps: Range<Int>?
     private val thread = HandlerThread("voc-camera").apply { start() }
     private val handler = Handler(thread.looper)
@@ -143,6 +148,7 @@ class CameraSource(ctx: Context, front: Boolean) {
         id = cm.cameraIdList.firstOrNull { cm.getCameraCharacteristics(it).get(CameraCharacteristics.LENS_FACING) == want }
             ?: cm.cameraIdList.firstOrNull() ?: throw IllegalStateException("no camera")
         val ch = cm.getCameraCharacteristics(id)
+        sensor = ch.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 0
         val map = ch.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)!!
         // 不超过 1280×720 里最大的
         size = map.getOutputSizes(MediaCodec::class.java)
@@ -153,16 +159,17 @@ class CameraSource(ctx: Context, front: Boolean) {
     }
 
     @SuppressLint("MissingPermission")
-    fun open(target: android.view.Surface, done: (String?) -> Unit) {
+    fun open(target: android.view.Surface, preview: android.view.Surface?, done: (String?) -> Unit) {
         cm.openCamera(id, object : CameraDevice.StateCallback() {
             override fun onOpened(d: CameraDevice) {
                 device = d
+                val outputs = listOfNotNull(target, preview)
                 @Suppress("DEPRECATION")
-                d.createCaptureSession(listOf(target), object : CameraCaptureSession.StateCallback() {
+                d.createCaptureSession(outputs, object : CameraCaptureSession.StateCallback() {
                     override fun onConfigured(s: CameraCaptureSession) {
                         session = s
                         val req = d.createCaptureRequest(CameraDevice.TEMPLATE_RECORD).apply {
-                            addTarget(target)
+                            outputs.forEach { addTarget(it) }
                             fps?.let { set(android.hardware.camera2.CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, it) }
                         }
                         s.setRepeatingRequest(req.build(), null, handler)

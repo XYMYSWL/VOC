@@ -102,6 +102,7 @@ const Map<String, List<String>> _t = {
   'relay_desc': ['两个队友互相打不通时，经你的手机转语音（费电和流量，默认关）', 'When two teammates can’t connect directly, their voice goes through your phone (uses battery and data; off by default)', '仲間同士が直接つながらないとき、あなたのスマホで音声を中継します（電池と通信量を使うため既定でオフ）'],
   'share_p2p_only': ['共享画面只走 P2P', 'Share video over P2P only', '共有映像は P2P のみ'],
   'share_p2p_only_desc': ['画面不经服务器，只发给和你打通直连的人；打不通的人看不到', 'Video never goes through the server, only to people with a direct connection to you. Others can’t watch', '映像をサーバーに通さず、直接つながっている人にだけ送ります。つながっていない人は見られません'],
+  'self_preview': ['我的摄像头画面（拖动移开，点一下放大）', 'My camera (drag to move, tap to enlarge)', '自分のカメラ映像（ドラッグで移動、タップで拡大）'],
   'retry': ['重试', 'Retry', '再試行'],
   'copy_log': ['复制诊断日志', 'Copy diagnostic log', '診断ログをコピー'],
   'copy_log_desc': ['出问题时复制下来发给开发者（不含聊天内容和授权码）', 'Copy it and send it to the developer when something goes wrong (no chat messages or access codes)', '問題があるときにコピーして開発者に送ってください（チャット内容やコードは含みません）'],
