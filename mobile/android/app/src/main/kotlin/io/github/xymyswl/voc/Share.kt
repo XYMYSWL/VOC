@@ -24,7 +24,18 @@ import kotlin.math.max
 import kotlin.math.min
 
 /** 开始共享的结果：给 Dart 的画面参数，或者出错原因 */
-data class ShareInfo(val width: Int, val height: Int, val fps: Int, val bps: Int, val camera: Boolean, val sensor: Int = 0, val front: Boolean = false)
+data class ShareInfo(
+    val width: Int,
+    val height: Int,
+    val fps: Int,
+    val bps: Int,
+    val camera: Boolean,
+    val sensor: Int = 0,
+    val front: Boolean = false,
+    /** 摄像头出的原始尺寸（自己的小画面按它和传感器方向转） */
+    val camWidth: Int = 0,
+    val camHeight: Int = 0,
+)
 
 /**
  * 手机上的屏幕共享 / 摄像头（第 100 项）：系统采集（MediaProjection / Camera2）→ 硬件编码（VideoEncoder）→ Rust 层发送。
@@ -35,7 +46,7 @@ object ShareController {
     private var encoder: VideoEncoder? = null
     private var projection: MediaProjection? = null
     private var display: VirtualDisplay? = null
-    private var camera: CameraSource? = null
+    private var camera: CameraShare? = null
     private val main = Handler(Looper.getMainLooper())
 
     /** 开始了（或失败了：null + 原因） */
@@ -45,7 +56,7 @@ object ShareController {
     /** 摄像头自己的小画面（第 104 项）：Activity 给一个 Flutter 纹理的 Surface（按摄像头出的尺寸），没有就不预览 */
     var previewSurface: ((Size) -> android.view.Surface?)? = null
 
-    val active get() = encoder != null
+    val active get() = encoder != null || camera != null
 
     /** 码率：按像素数和帧率估，和电脑版「标准」画质差不多 */
     private fun bitrate(w: Int, h: Int) = (w.toLong() * h * FPS / 10).coerceIn(800_000, 6_000_000).toInt()
@@ -91,36 +102,33 @@ object ShareController {
         }
     }
 
+    /** 摄像头（第 105 项起经过 OpenGL 转正，见 CameraShare）；在主线程调用 */
     fun startCamera(ctx: Context, front: Boolean) {
         stop()
-        try {
-            val src = CameraSource(ctx, front)
-            val bps = bitrate(src.size.width, src.size.height)
-            val enc = VideoEncoder(src.size.width, src.size.height, FPS, bps)
-            val preview = previewSurface?.invoke(src.size)
-            src.open(enc.inputSurface, preview) { err ->
-                main.post {
-                    if (err != null) {
-                        stop()
-                        onStarted?.invoke(null, err)
-                    } else {
-                        onStarted?.invoke(ShareInfo(src.size.width, src.size.height, FPS, bps, true, src.sensor, front), null)
-                    }
-                }
+        val cs = CameraShare(ctx.applicationContext, front, FPS, ::bitrate, previewSurface)
+        camera = cs
+        cs.start { info, err ->
+            if (camera !== cs) return@start
+            if (err != null) {
+                Log.w("VOC", "camera: $err")
+                stop()
+                onStarted?.invoke(null, err)
+            } else {
+                onStarted?.invoke(info, null)
             }
-            camera = src
-            encoder = enc
-        } catch (e: Exception) {
-            Log.w("VOC", "camera: $e")
-            stop()
-            onStarted?.invoke(null, e.toString())
         }
+    }
+
+    /** 共享不停，翻转前后摄像头（第 105 项）；结果在主线程回调 */
+    fun flipCamera(done: (ShareInfo?, String?) -> Unit) {
+        val cs = camera ?: return done(null, "not sharing camera")
+        cs.flip(done)
     }
 
     fun stop() {
         display?.release()
         display = null
-        camera?.close()
+        camera?.stop()
         camera = null
         encoder?.stop()
         encoder = null

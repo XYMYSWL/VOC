@@ -7,6 +7,7 @@ import android.content.pm.PackageManager
 import android.media.AudioManager
 import android.media.projection.MediaProjectionManager
 import android.os.Build
+import android.view.WindowManager
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import io.flutter.embedding.android.FlutterActivity
@@ -66,6 +67,12 @@ class MainActivity : FlutterActivity() {
                 }
                 // 这台手机能硬解的画面格式
                 "decoders" -> result.success(Codecs.hardwareDecoders())
+                // 看画面时屏幕不自动熄灭（第 105 项）
+                "keepAwake" -> {
+                    if (call.argument<Boolean>("on") == true) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    result.success(null)
+                }
                 // 麦克风权限：已有就直接 true，否则弹系统的授权框
                 "requestMic" -> {
                     if (has(Manifest.permission.RECORD_AUDIO)) {
@@ -152,6 +159,11 @@ class MainActivity : FlutterActivity() {
                         startActivityForResult(i, REQ_PICK)
                     }
                 }
+                // 翻转前后摄像头（第 105 项），共享不停
+                "flipCamera" -> ShareController.flipCamera { info, err ->
+                    if (info != null) result.success(shareMap(info).let { if (err != null) it + ("error" to err) else it })
+                    else result.error("camera", err ?: "failed", null)
+                }
                 "shareStop" -> {
                     ShareController.stop()
                     cameraPreview?.release()
@@ -191,14 +203,19 @@ class MainActivity : FlutterActivity() {
         ContextCompat.startForegroundService(this, intent)
     }
 
+    private fun shareMap(info: ShareInfo) = mapOf(
+        "width" to info.width, "height" to info.height, "fps" to info.fps, "bps" to info.bps, "camera" to info.camera,
+        "preview" to (cameraPreview?.id() ?: -1L), "sensor" to info.sensor, "front" to info.front,
+        "cam_width" to info.camWidth, "cam_height" to info.camHeight,
+    )
+
     private fun finishShare(info: ShareInfo?, err: String?) {
         val r = pendingShare ?: return
         pendingShare = null
         if (info == null) {
             r.error("share", err ?: "failed", null)
         } else {
-            r.success(mapOf("width" to info.width, "height" to info.height, "fps" to info.fps, "bps" to info.bps, "camera" to info.camera,
-                "preview" to (cameraPreview?.id() ?: -1L), "sensor" to info.sensor, "front" to info.front))
+            r.success(shareMap(info))
         }
     }
 

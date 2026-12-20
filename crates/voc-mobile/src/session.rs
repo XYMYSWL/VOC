@@ -1411,6 +1411,22 @@ impl Engine {
     }
 
     fn snapshot(&self, v: u64) -> String {
+        // 在看的人和看画面的诊断（第 105 项）。先算好：放进下面的 json 里会在同一个语句里锁两次 VIEWS，卡死
+        let watching: Vec<u32> = VIEWS.lock().unwrap().as_ref().map(|m| m.keys().copied().collect()).unwrap_or_default();
+        let watch_diag = {
+            let diag = WATCH_DIAG.lock().unwrap().clone().unwrap_or_default();
+            let mut o = serde_json::Map::new();
+            for &id in &watching {
+                let d = diag.get(&id).copied().unwrap_or_default();
+                let (rx, keys) = self.voice.video.rx_stats(id).map(|(st, k, _)| ((st.data_total, st.data_lost), k)).unwrap_or(((0, 0), 0));
+                o.insert(
+                    id.to_string(),
+                    json!({ "rx_frags": rx.0, "rx_lost": rx.1, "key_requests": keys, "pulled": d.pulled, "decoded": d.decoded,
+                            "errors": d.errors, "err": d.err, "codec": voc_core::codec::Codec::from_id(d.codec).label() }),
+                );
+            }
+            Value::Object(o)
+        };
         let (screen, live, reason) = match &self.screen {
             Screen::Login => ("login", None, String::new()),
             Screen::Connecting(_) => ("connecting", None, String::new()),
@@ -1486,22 +1502,8 @@ impl Engine {
             deafened: self.settings.deafened.load(Ordering::Relaxed),
             audio_error: &self.audio_error,
             reconnect_reason: reason,
-            watching: VIEWS.lock().unwrap().as_ref().map(|m| m.keys().copied().collect()).unwrap_or_default(),
-            watch_diag: {
-                let ids: Vec<u32> = VIEWS.lock().unwrap().as_ref().map(|m| m.keys().copied().collect()).unwrap_or_default();
-                let diag = WATCH_DIAG.lock().unwrap().clone().unwrap_or_default();
-                let mut o = serde_json::Map::new();
-                for id in ids {
-                    let d = diag.get(&id).copied().unwrap_or_default();
-                    let (rx, keys) = self.voice.video.rx_stats(id).map(|(st, k, _)| ((st.data_total, st.data_lost), k)).unwrap_or(((0, 0), 0));
-                    o.insert(
-                        id.to_string(),
-                        json!({ "rx_frags": rx.0, "rx_lost": rx.1, "key_requests": keys, "pulled": d.pulled, "decoded": d.decoded,
-                                "errors": d.errors, "err": d.err, "codec": voc_core::codec::Codec::from_id(d.codec).label() }),
-                    );
-                }
-                Value::Object(o)
-            },
+            watching,
+            watch_diag,
             my_share: SHARER.lock().unwrap().as_ref().map(|_| {
                 let cam = live.and_then(|s| s.me()).and_then(|u| u.sharing.clone()).is_some_and(|d| video::is_camera(&d));
                 if cam { "camera" } else { "screen" }

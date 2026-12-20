@@ -14,16 +14,29 @@ class WatchPage extends StatefulWidget {
   State<WatchPage> createState() => _WatchPageState();
 }
 
-class _WatchPageState extends State<WatchPage> {
+class _WatchPageState extends State<WatchPage> with SingleTickerProviderStateMixin {
   int? _texture;
   String? _error;
   bool _chrome = true;
+
+  /// 双指缩放 / 拖动 / 双击放大（第 105 项「看得清」）
+  final _zoom = TransformationController();
+  late final AnimationController _anim = AnimationController(vsync: this, duration: const Duration(milliseconds: 220));
+  Animation<Matrix4>? _zoomAnim;
+  Offset? _tapAt;
+
+  /// 强制横屏（全屏看）
+  bool _landscape = false;
 
   @override
   void initState() {
     super.initState();
     voc.addListener(_changed);
     SystemChrome.setPreferredOrientations([]); // 看画面时可以横过来
+    voc.keepAwake(true); // 看的时候屏幕不自动熄灭
+    _anim.addListener(() {
+      if (_zoomAnim != null) _zoom.value = _zoomAnim!.value;
+    });
     voc.watchStart(widget.peer).then((tex) {
       if (!mounted) return;
       setState(() => tex == null ? _error = t('watch_failed') : _texture = tex);
@@ -34,7 +47,11 @@ class _WatchPageState extends State<WatchPage> {
   void dispose() {
     voc.removeListener(_changed);
     voc.watchStop(widget.peer);
+    voc.keepAwake(false);
+    SystemChrome.setPreferredOrientations([]); // 回到默认：跟随手机方向
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+    _anim.dispose();
+    _zoom.dispose();
     super.dispose();
   }
 
@@ -64,6 +81,26 @@ class _WatchPageState extends State<WatchPage> {
     return null;
   }
 
+  /// 双击：没放大就在点的地方放大 2.5 倍，放大了就还原
+  void _doubleTap() {
+    final at = _tapAt ?? Offset.zero;
+    final zoomed = _zoom.value.getMaxScaleOnAxis() > 1.01;
+    final target = zoomed
+        ? Matrix4.identity()
+        : (Matrix4.identity()
+          ..translateByDouble(-at.dx * 1.5, -at.dy * 1.5, 0, 1)
+          ..scaleByDouble(2.5, 2.5, 2.5, 1));
+    _zoomAnim = Matrix4Tween(begin: _zoom.value, end: target).animate(CurvedAnimation(parent: _anim, curve: Curves.easeOut));
+    _anim.forward(from: 0);
+  }
+
+  void _toggleLandscape() {
+    setState(() => _landscape = !_landscape);
+    SystemChrome.setPreferredOrientations(_landscape ? [DeviceOrientation.landscapeLeft, DeviceOrientation.landscapeRight] : []);
+    SystemChrome.setEnabledSystemUIMode(_landscape ? SystemUiMode.immersiveSticky : SystemUiMode.edgeToEdge);
+    if (_landscape) setState(() => _chrome = false);
+  }
+
   @override
   Widget build(BuildContext context) {
     final size = voc.videoSizes[widget.peer];
@@ -76,11 +113,18 @@ class _WatchPageState extends State<WatchPage> {
           setState(() => _chrome = !_chrome);
           SystemChrome.setEnabledSystemUIMode(_chrome ? SystemUiMode.edgeToEdge : SystemUiMode.immersiveSticky);
         },
+        onDoubleTapDown: (d) => _tapAt = d.localPosition,
+        onDoubleTap: _texture == null ? null : _doubleTap,
         child: Stack(children: [
-          Center(
+          Positioned.fill(
             child: _texture == null
-                ? (_error != null ? Text(_error!, style: const TextStyle(color: VocColors.danger)) : const CircularProgressIndicator())
-                : AspectRatio(aspectRatio: ratio, child: Texture(textureId: _texture!)),
+                ? Center(child: _error != null ? Text(_error!, style: const TextStyle(color: VocColors.danger)) : const CircularProgressIndicator())
+                : InteractiveViewer(
+                    transformationController: _zoom,
+                    minScale: 1,
+                    maxScale: 6,
+                    child: Center(child: AspectRatio(aspectRatio: ratio, child: Texture(textureId: _texture!))),
+                  ),
           ),
           if (_texture != null && size == null)
             Positioned(
@@ -104,7 +148,12 @@ class _WatchPageState extends State<WatchPage> {
                 child: Row(children: [
                   IconButton(icon: const Icon(Icons.arrow_back_rounded, color: Colors.white), onPressed: () => Navigator.of(context).maybePop()),
                   Expanded(child: Text(t('watching_x', {'x': widget.name}), overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white, fontSize: 16))),
-                  if (size != null) Padding(padding: const EdgeInsets.only(right: 16), child: Text('${size.width.toInt()}×${size.height.toInt()}', style: const TextStyle(color: VocColors.dim, fontSize: 12))),
+                  if (size != null) Padding(padding: const EdgeInsets.only(right: 4), child: Text('${size.width.toInt()}×${size.height.toInt()}', style: const TextStyle(color: VocColors.dim, fontSize: 12))),
+                  IconButton(
+                    tooltip: t(_landscape ? 'exit_landscape' : 'landscape'),
+                    icon: Icon(_landscape ? Icons.stay_current_portrait_rounded : Icons.stay_current_landscape_rounded, color: Colors.white),
+                    onPressed: _toggleLandscape,
+                  ),
                 ]),
               ),
             ),

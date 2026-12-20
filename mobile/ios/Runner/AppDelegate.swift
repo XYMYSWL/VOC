@@ -58,6 +58,10 @@ class VocNativePlugin: NSObject, FlutterPlugin {
       let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
       try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
       result(dir.path)
+    case "keepAwake":
+      // 看画面时屏幕不自动熄灭（第 105 项）
+      UIApplication.shared.isIdleTimerDisabled = args["on"] as? Bool ?? false
+      result(nil)
     case "decoders":
       var list = ["h264"]
       if VTIsHardwareDecodeSupported(kCMVideoCodecType_HEVC) { list.append("hevc") }
@@ -137,6 +141,21 @@ class VocNativePlugin: NSObject, FlutterPlugin {
     // 选一张图片（第 104 项，聊天发图）：转成 JPEG 放进临时目录，返回路径；取消返回 nil
     case "pickImage":
       ImagePicker.shared.pick { r in DispatchQueue.main.async { result(r) } }
+    case "flipCamera":
+      // 翻转前后摄像头（第 105 项），共享不停
+      guard let c = camera else {
+        result(FlutterError(code: "camera", message: "not sharing camera", details: nil))
+        return
+      }
+      var info: [String: Any] = ["width": 720, "height": 1280, "fps": CameraSharer.fps, "bps": CameraSharer.bps, "camera": true,
+                                 "preview": c.preview?.textureId ?? -1, "sensor": 0]
+      do {
+        try c.flip()
+      } catch {
+        info["error"] = "\(error)"
+      }
+      info["front"] = c.front
+      result(info)
     case "shareStop":
       camera?.stop()
       camera = nil
@@ -395,8 +414,42 @@ final class CameraSharer: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
   private var h: Int32 = 0
   private var lastRate = Date.distantPast
   private var rate: UInt32 = 0
+  private var output: AVCaptureVideoDataOutput?
+  private(set) var front = true
+
+  /// 竖着出画面（观看的人看到的方向和手机上一样）；换了摄像头后连接是新的，要重新设
+  private static func orient(_ out: AVCaptureVideoDataOutput) {
+    guard let c = out.connection(with: .video) else { return }
+    if #available(iOS 17.0, *) {
+      if c.isVideoRotationAngleSupported(90) { c.videoRotationAngle = 90 }
+    } else if c.isVideoOrientationSupported {
+      c.videoOrientation = .portrait
+    }
+  }
+
+  /// 共享不停，翻转前后摄像头（第 105 项）；换不过去就留在原来的
+  func flip() throws {
+    let want = !front
+    guard let dev = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: want ? .front : .back) else {
+      throw NSError(domain: "voc", code: 4, userInfo: [NSLocalizedDescriptionKey: "no camera"])
+    }
+    let input = try AVCaptureDeviceInput(device: dev)
+    session.beginConfiguration()
+    let old = session.inputs
+    old.forEach { session.removeInput($0) }
+    if session.canAddInput(input) {
+      session.addInput(input)
+      front = want
+    } else {
+      old.forEach { if session.canAddInput($0) { session.addInput($0) } }
+    }
+    if let o = output { CameraSharer.orient(o) }
+    session.commitConfiguration()
+    if front != want { throw NSError(domain: "voc", code: 2, userInfo: [NSLocalizedDescriptionKey: "camera busy"]) }
+  }
 
   func start(front: Bool) throws {
+    self.front = front
     session.beginConfiguration()
     session.automaticallyConfiguresApplicationAudioSession = false
     if session.canSetSessionPreset(.hd1280x720) { session.sessionPreset = .hd1280x720 }
@@ -414,14 +467,8 @@ final class CameraSharer: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
     out.setSampleBufferDelegate(self, queue: queue)
     guard session.canAddOutput(out) else { throw NSError(domain: "voc", code: 3, userInfo: [NSLocalizedDescriptionKey: "camera output"]) }
     session.addOutput(out)
-    // 竖着出画面（观看的人看到的方向和手机上一样）
-    if let c = out.connection(with: .video) {
-      if #available(iOS 17.0, *) {
-        if c.isVideoRotationAngleSupported(90) { c.videoRotationAngle = 90 }
-      } else if c.isVideoOrientationSupported {
-        c.videoOrientation = .portrait
-      }
-    }
+    output = out
+    CameraSharer.orient(out)
     session.commitConfiguration()
     queue.async { self.session.startRunning() }
   }

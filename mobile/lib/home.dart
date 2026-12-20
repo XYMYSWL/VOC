@@ -522,6 +522,15 @@ class SelfPreviewView extends StatefulWidget {
 class _SelfPreviewViewState extends State<SelfPreviewView> {
   Offset? _pos;
   bool _big = false;
+  bool _flipping = false;
+
+  Future<void> _flip() async {
+    setState(() => _flipping = true);
+    final e = await voc.flipCamera();
+    if (!mounted) return;
+    setState(() => _flipping = false);
+    if (e != null) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('${t('flip_failed')}$e')));
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -554,7 +563,34 @@ class _SelfPreviewViewState extends State<SelfPreviewView> {
                 border: Border.all(color: VocColors.line, width: 1.5),
                 boxShadow: const [BoxShadow(color: Color(0x66000000), blurRadius: 12, offset: Offset(0, 4))],
               ),
-              child: ClipRRect(borderRadius: BorderRadius.circular(11), child: Semantics(label: t('self_preview'), child: view)),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(11),
+                child: Stack(fit: StackFit.expand, children: [
+                  Semantics(label: t('self_preview'), child: view),
+                  // 翻转前后摄像头（第 105 项）
+                  Positioned(
+                    right: 4,
+                    bottom: 4,
+                    child: Material(
+                      color: const Color(0x99000000),
+                      shape: const CircleBorder(),
+                      child: InkWell(
+                        customBorder: const CircleBorder(),
+                        onTap: _flipping ? null : _flip,
+                        child: Tooltip(
+                          message: t('flip_camera'),
+                          child: Padding(
+                            padding: const EdgeInsets.all(6),
+                            child: _flipping
+                                ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                                : const Icon(Icons.cameraswitch_rounded, size: 18, color: Colors.white),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ]),
+              ),
             ),
           ),
         ),

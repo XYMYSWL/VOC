@@ -197,6 +197,13 @@ class Voc extends ChangeNotifier {
   /// 我在看的人
   List<int> get watching => ((_s['watching'] as List?) ?? []).map((e) => e as int).toList();
 
+  /// 看画面时屏幕不自动熄灭（第 105 项）
+  Future<void> keepAwake(bool on) async {
+    try {
+      await _ch.invokeMethod('keepAwake', {'on': on});
+    } catch (_) {}
+  }
+
   /// 看某人共享的诊断（第 105 项）：收包、交给解码器、解出、错误
   Map<String, dynamic>? watchDiag(int peer) => (_s['watch_diag'] as Map?)?['$peer'] as Map<String, dynamic>?;
 
@@ -376,14 +383,35 @@ class Voc extends ChangeNotifier {
       if (r == null) return '';
       final w = r['width'] as int, h = r['height'] as int;
       // 摄像头：自己的小画面（第 104 项）
-      final pv = (r['preview'] as num?)?.toInt() ?? -1;
-      preview = pv >= 0 ? SelfPreview(pv, w, h, (r['sensor'] as num?)?.toInt() ?? 0, (r['front'] as bool?) ?? false) : null;
+      preview = _previewOf(r);
       final e = cmd('share_start', {'camera': r['camera'] as bool, 'height': w < h ? w : h, 'fps': r['fps'] as int, 'bps': r['bps'] as int});
       if (e != null) {
         await _ch.invokeMethod('shareStop');
         return e;
       }
       return null;
+    } on PlatformException catch (e) {
+      return e.message ?? e.code;
+    }
+  }
+
+  /// 摄像头出的原始尺寸（安卓：小画面按它和传感器方向转；iPhone 出的已经是竖的）
+  SelfPreview? _previewOf(Map<String, dynamic> r) {
+    final pv = (r['preview'] as num?)?.toInt() ?? -1;
+    if (pv < 0) return null;
+    final cw = (r['cam_width'] as num?)?.toInt() ?? 0, ch = (r['cam_height'] as num?)?.toInt() ?? 0;
+    final w = cw > 0 ? cw : r['width'] as int, h = ch > 0 ? ch : r['height'] as int;
+    return SelfPreview(pv, w, h, (r['sensor'] as num?)?.toInt() ?? 0, (r['front'] as bool?) ?? false);
+  }
+
+  /// 共享不停，翻转前后摄像头（第 105 项）。返回 null = 换好了，否则是错误
+  Future<String?> flipCamera() async {
+    try {
+      final r = await _ch.invokeMapMethod<String, dynamic>('flipCamera');
+      if (r == null) return 'failed';
+      preview = _previewOf(r) ?? preview;
+      notifyListeners();
+      return r['error'] as String?;
     } on PlatformException catch (e) {
       return e.message ?? e.code;
     }
