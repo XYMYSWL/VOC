@@ -63,7 +63,17 @@ const Map<String, List<String>> _t = {
   'music': ['在放 {x}', 'Playing {x}', '{x} を再生中'],
   'sharing': ['在共享屏幕', 'Sharing screen', '画面共有中'],
   'empty_server': ['服务器上还没有频道', 'No channels on this server yet', 'このサーバーにはまだチャンネルがありません'],
-  'about': ['VOC 手机版 · 语音和文字聊天。屏幕共享、摄像头稍后加入。', 'VOC for phones · voice and text chat. Screen sharing and camera are coming later.', 'VOC モバイル版・音声とテキストチャット。画面共有とカメラは今後追加します。'],
+  'watch': ['观看', 'Watch', '見る'],
+  'watching_x': ['正在看 {x}', 'Watching {x}', '{x} を視聴中'],
+  'watch_failed': ['打不开画面', 'Couldn’t open the video', '映像を開けませんでした'],
+  'waiting_video': ['等画面…', 'Waiting for video…', '映像を待っています…'],
+  'camera_on': ['开着摄像头', 'Camera on', 'カメラオン'],
+  'share_screen': ['共享屏幕', 'Share screen', '画面を共有'],
+  'stop_share': ['停止共享', 'Stop sharing', '共有を停止'],
+  'camera': ['打开摄像头', 'Turn on camera', 'カメラをオン'],
+  'stop_camera': ['关掉摄像头', 'Turn off camera', 'カメラをオフ'],
+  'share_failed': ['开不了：{e}', 'Couldn’t start: {e}', '開始できませんでした：{e}'],
+  'about': ['VOC 手机版 · 语音、文字聊天、屏幕共享和摄像头（iOS 的共享和观看稍后加入）。', 'VOC for phones · voice, text chat, screen sharing and camera (sharing and watching on iOS are coming later).', 'VOC モバイル版・音声、テキストチャット、画面共有、カメラ（iOS の共有と視聴は今後追加します）。'],
 };
 
 String t(String key, [Map<String, Object> args = const {}]) {

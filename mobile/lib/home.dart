@@ -5,6 +5,7 @@ import 'chat.dart';
 import 'main.dart';
 import 'native.dart';
 import 'strings.dart';
+import 'watch.dart';
 import 'widgets.dart';
 
 class HomePage extends StatefulWidget {
@@ -115,7 +116,8 @@ class _HomePageState extends State<HomePage> {
   Widget _memberRow(Member u, Channel c) {
     final isMe = u.id == voc.me;
     final speaking = isMe ? voc.meTalking : voc.speaking.contains(u.id);
-    final sub = u.sharing ? t('sharing') : (u.music != null ? t('music', {'x': u.music!}) : null);
+    final sub = u.sharing ? (u.camera ? t('camera_on') : t('sharing')) : (u.music != null ? t('music', {'x': u.music!}) : null);
+    final canWatch = !isMe && u.sharing && voc.myChannel == c.id && voc.canVideo;
     return InkWell(
       borderRadius: BorderRadius.circular(10),
       onTap: isMe ? null : () => _openDm(u),
@@ -134,6 +136,13 @@ class _HomePageState extends State<HomePage> {
               if (sub != null) Text(sub, style: const TextStyle(color: VocColors.dim, fontSize: 12)),
             ]),
           ),
+          if (canWatch)
+            TextButton.icon(
+              style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
+              onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => WatchPage(peer: u.id, name: u.name))),
+              icon: const Icon(Icons.visibility_rounded, size: 18),
+              label: Text(t('watch')),
+            ),
           if (u.muted) const Padding(padding: EdgeInsets.only(left: 4), child: Icon(Icons.mic_off_rounded, size: 18, color: VocColors.danger)),
           if (u.deafened) const Padding(padding: EdgeInsets.only(left: 4), child: Icon(Icons.headset_off_rounded, size: 18, color: VocColors.danger)),
         ]),
@@ -228,6 +237,18 @@ class VoiceBar extends StatelessWidget {
               child: Text(t('hold_to_talk'), style: const TextStyle(fontWeight: FontWeight.w600, color: Colors.white)),
             ),
           ),
+        if (voc.canVideo) ...[
+          IconButton(
+            tooltip: voc.myShare == 'screen' ? t('stop_share') : t('share_screen'),
+            icon: Icon(voc.myShare == 'screen' ? Icons.stop_screen_share_rounded : Icons.screen_share_rounded, color: voc.myShare == 'screen' ? VocColors.teal : null),
+            onPressed: () => _toggleShare(context, null),
+          ),
+          IconButton(
+            tooltip: voc.myShare == 'camera' ? t('stop_camera') : t('camera'),
+            icon: Icon(voc.myShare == 'camera' ? Icons.videocam_off_rounded : Icons.videocam_rounded, color: voc.myShare == 'camera' ? VocColors.teal : null),
+            onPressed: () => _toggleShare(context, true),
+          ),
+        ],
         IconButton(
           tooltip: voc.muted ? t('unmute') : t('mute'),
           icon: Icon(voc.muted ? Icons.mic_off_rounded : Icons.mic_rounded, color: voc.muted ? VocColors.danger : null),
@@ -247,6 +268,19 @@ class VoiceBar extends StatelessWidget {
       ]),
     );
   }
+}
+
+/// 共享屏幕（front == null）/ 摄像头：在共享同一种就停，否则（换一种也行）开始
+Future<void> _toggleShare(BuildContext context, bool? front) async {
+  final kind = front == null ? 'screen' : 'camera';
+  final messenger = ScaffoldMessenger.of(context);
+  if (voc.myShare == kind) {
+    await voc.shareStop();
+    return;
+  }
+  if (voc.myShare != null) await voc.shareStop();
+  final e = await voc.share(cameraFront: front);
+  if (e != null && e.isNotEmpty) messenger.showSnackBar(SnackBar(content: Text(t('share_failed', {'e': e}))));
 }
 
 class MessagesTab extends StatelessWidget {

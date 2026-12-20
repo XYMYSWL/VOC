@@ -67,14 +67,6 @@ pub fn localize_desc(desc: &str) -> String {
     desc.replace(" · 窗口", tr(" · 窗口")).replace(CAMERA_TAG, tr(CAMERA_TAG)).replace(AV1_ONLY_TAG, tr(AV1_ONLY_TAG))
 }
 
-/// 共享说明里的「摄像头」标记（第 98-120 项；协议里传中文，显示时翻译）
-pub const CAMERA_TAG: &str = tn!(" · 摄像头");
-
-/// 这个共享是摄像头
-pub fn is_camera(desc: &str) -> bool {
-    desc.contains(CAMERA_TAG) || desc.contains(tr(CAMERA_TAG))
-}
-
 /// 显示器的刷新率（Hz；拿不到时 60）。index = 共享窗口里的显示器序号
 pub fn monitor_refresh(index: usize) -> u32 {
     windows_capture::monitor::Monitor::from_index(index + 1).ok().and_then(|m| m.refresh_rate().ok()).filter(|r| *r > 1).unwrap_or(60)

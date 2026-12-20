@@ -6,15 +6,17 @@
 //! 接收：按帧重组 → 端到端解密 → 解码（Media Foundation 软解 / 硬解，或 openh264）→ RGBA → 界面贴图。
 //! 丢包不重传（保证低延迟）：发现缺帧就丢弃到下一个关键帧，并向共享者请求关键帧。
 
-use voc_i18n::tr;
+use voc_i18n::{tn, tr};
 pub use crate::codec::Codec;
 #[cfg(windows)]
 use crate::mf::dec::MfDecoder;
 use openh264::formats::YUVSource;
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicU8, Ordering};
 use std::sync::mpsc::{self, Receiver, SyncSender};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
+#[cfg(not(windows))]
+use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 use voc_proto::udp::{self, VIDEO_KEY};
 
@@ -22,11 +24,41 @@ use voc_proto::udp::{self, VIDEO_KEY};
 mod share;
 #[cfg(windows)]
 pub use share::*;
+mod ext;
+pub use ext::ExtSharer;
 
-/// 手机版能解的格式（第 100 项）：先只有内置 openh264 软解的 H.264
+/// 手机版能解的格式（第 100 项）：手机端启动时按系统的硬件解码器设好；没设就只有 H.264
+#[cfg(not(windows))]
+static MOBILE_DECODERS: OnceLock<Vec<Codec>> = OnceLock::new();
+
+#[cfg(not(windows))]
+pub fn set_local_decoders(v: Vec<Codec>) {
+    let _ = MOBILE_DECODERS.set(v);
+}
+
 #[cfg(not(windows))]
 pub fn local_decoders() -> &'static [Codec] {
-    &[Codec::H264]
+    MOBILE_DECODERS.get().map(|v| v.as_slice()).filter(|v| !v.is_empty()).unwrap_or(&[Codec::H264])
+}
+
+/// 共享说明里的「摄像头」标记（第 98-120 项；协议里传中文，显示时翻译）
+pub const CAMERA_TAG: &str = tn!(" · 摄像头");
+
+/// 这个共享是摄像头
+pub fn is_camera(desc: &str) -> bool {
+    desc.contains(CAMERA_TAG) || desc.contains(tr(CAMERA_TAG))
+}
+
+/// 手机版（第 100 项）：收到的画面不在这里解码，拆掉尺寸头原样交给手机系统的硬件解码器
+/// （Android MediaCodec / iOS VideoToolbox），由它直接画到界面上
+pub static EXTERNAL_DECODE: AtomicBool = AtomicBool::new(false);
+
+/// 交给外部解码器的一帧（H.264 不带尺寸，宽高为 0）
+pub struct EncodedIn {
+    pub codec: Codec,
+    pub width: u32,
+    pub height: u32,
+    pub data: Vec<u8>,
 }
 
 /// 观看时用硬件解码（DXVA）；否则 CPU 软解
@@ -220,6 +252,9 @@ pub struct DecodedFrame {
 /// 一路正在观看的视频（界面读取）
 #[derive(Default)]
 pub struct View {
+    /// 外部解码时（EXTERNAL_DECODE）等着交给解码器的帧
+    encoded: Mutex<VecDeque<EncodedIn>>,
+    encoded_cv: Condvar,
     pub frame: Mutex<Option<DecodedFrame>>,
     pub fps: AtomicU32,
     seq: AtomicU64,
@@ -245,6 +280,49 @@ pub struct View {
     pub av_wait_ms: AtomicU32,
     /// 画面停住超过 150 ms 的次数（累计；测试日志 / 对比用）
     pub stalls: AtomicU32,
+}
+
+impl View {
+    /// 外部解码器取下一帧（最多等 timeout）
+    pub fn pull_encoded(&self, timeout: Duration) -> Option<EncodedIn> {
+        let q = self.encoded.lock().unwrap();
+        let (mut q, _) = self.encoded_cv.wait_timeout_while(q, timeout, |q| q.is_empty()).unwrap();
+        q.pop_front()
+    }
+
+    /// 外部解码器解不了、或刚换了解码器：向共享者要关键帧
+    pub fn mark_decode_failed(&self) {
+        self.decode_failed.store(true, Ordering::Relaxed);
+    }
+}
+
+/// 外部解码（手机版）：收到的帧拆掉尺寸头放进队列，解码器线程来取；积压太多（解码器跟不上 / 界面在后台）就清空、要关键帧
+fn forward_loop(rx: Receiver<(u8, Vec<u8>, Option<u32>)>, view: Arc<View>, ctx: Option<crate::Wake>) {
+    const MAX_QUEUE: usize = 30;
+    let (mut sec_start, mut sec_frames) = (Instant::now(), 0u32);
+    while let Ok((cid, bits, _cap)) = rx.recv() {
+        let codec = Codec::from_id(cid);
+        let Some((width, height, data)) = split_dims(codec, &bits) else { continue };
+        {
+            let mut q = view.encoded.lock().unwrap();
+            if q.len() >= MAX_QUEUE {
+                q.clear();
+                view.decode_failed.store(true, Ordering::Relaxed);
+            }
+            q.push_back(EncodedIn { codec, width, height, data: data.to_vec() });
+        }
+        view.encoded_cv.notify_one();
+        sec_frames += 1;
+        if sec_start.elapsed() >= Duration::from_secs(1) {
+            let fps = (sec_frames as f64 / sec_start.elapsed().as_secs_f64()).round() as u32;
+            view.rx_fps.store(fps, Ordering::Relaxed);
+            view.fps.store(fps, Ordering::Relaxed);
+            (sec_start, sec_frames) = (Instant::now(), 0);
+            if let Some(c) = &ctx {
+                c();
+            }
+        }
+    }
 }
 
 /// 观看缓冲（第 78 项）：按共享者的截屏时间排播放。每一帧在「截屏时间 + 基准 + 缓冲」那一刻显示：
@@ -412,7 +490,11 @@ impl VideoRx {
         view.smooth.store(SMOOTH_PLAYBACK.load(Ordering::Relaxed), Ordering::Relaxed);
         let (tx, rx) = mpsc::sync_channel::<(u8, Vec<u8>, Option<u32>)>(64);
         let (v, ctx) = (view.clone(), self.ctx.lock().unwrap().clone());
-        std::thread::Builder::new().name("video-decode".into()).spawn(move || decode_loop(rx, v, ctx)).ok()?;
+        let ext = EXTERNAL_DECODE.load(Ordering::Relaxed);
+        std::thread::Builder::new()
+            .name("video-decode".into())
+            .spawn(move || if ext { forward_loop(rx, v, ctx) } else { decode_loop(rx, v, ctx) })
+            .ok()?;
         s.insert(
             from,
             Stream {

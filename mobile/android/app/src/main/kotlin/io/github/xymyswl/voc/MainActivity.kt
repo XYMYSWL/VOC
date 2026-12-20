@@ -5,18 +5,26 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.AudioManager
+import android.media.projection.MediaProjectionManager
 import android.os.Build
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import java.nio.ByteBuffer
 
-/** Rust 层（libvoc_mobile.so）：加载后把 JavaVM 和 Context 交给它（cpal 列声卡要用） */
+/** Rust 层（libvoc_mobile.so）：加载后把 JavaVM 和 Context 交给它（cpal 列声卡要用）；画面的推 / 取也走这里 */
 object VocNative {
     @Volatile private var loaded = false
 
     @JvmStatic external fun initAndroid(context: Context)
+    @JvmStatic external fun sharePush(buf: ByteBuffer, offset: Int, size: Int, key: Boolean, codec: Int, width: Int, height: Int)
+    @JvmStatic external fun shareKeyRequested(): Boolean
+    @JvmStatic external fun shareTargetBps(): Int
+    @JvmStatic external fun videoPull(peer: Int, buf: ByteBuffer, timeoutMs: Int): Int
+    @JvmStatic external fun videoMeta(peer: Int): Long
+    @JvmStatic external fun videoFailed(peer: Int)
 
     fun load(context: Context) {
         if (loaded) return
@@ -28,19 +36,33 @@ object VocNative {
 
 class MainActivity : FlutterActivity() {
     private var pendingMic: MethodChannel.Result? = null
+    private var pendingShare: MethodChannel.Result? = null
+    private var pendingCamera: Boolean? = null
+    private var channel: MethodChannel? = null
+    private var engine: FlutterEngine? = null
+    private val players = HashMap<Int, VideoPlayer>()
+    private var voiceTitle = "VOC"
+    private var voiceText = ""
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "voc/native").setMethodCallHandler { call, result ->
+        engine = flutterEngine
+        val ch = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "voc/native")
+        channel = ch
+        ShareController.onStarted = { info, err -> runOnUiThread { finishShare(info, err) } }
+        ShareController.onStopped = { runOnUiThread { channel?.invokeMethod("shareStopped", null) } }
+        ch.setMethodCallHandler { call, result ->
             when (call.method) {
                 // 加载 Rust 层，返回放数据的文件夹
                 "init" -> {
                     VocNative.load(this)
                     result.success(filesDir.absolutePath)
                 }
+                // 这台手机能硬解的画面格式
+                "decoders" -> result.success(Codecs.hardwareDecoders())
                 // 麦克风权限：已有就直接 true，否则弹系统的授权框
                 "requestMic" -> {
-                    if (hasMic()) {
+                    if (has(Manifest.permission.RECORD_AUDIO)) {
                         result.success(true)
                     } else {
                         pendingMic = result
@@ -52,9 +74,9 @@ class MainActivity : FlutterActivity() {
                 // 在语音频道里：开前台服务（切到后台、锁屏也不断），通话音频模式
                 "voice" -> {
                     val on = call.argument<Boolean>("on") ?: false
-                    val title = call.argument<String>("title") ?: "VOC"
-                    val text = call.argument<String>("text") ?: ""
-                    setVoice(on, title, text)
+                    voiceTitle = call.argument<String>("title") ?: "VOC"
+                    voiceText = call.argument<String>("text") ?: ""
+                    setVoice(on)
                     result.success(null)
                 }
                 // 外放 / 听筒
@@ -64,40 +86,137 @@ class MainActivity : FlutterActivity() {
                     audioManager().isSpeakerphoneOn = on
                     result.success(null)
                 }
+                // 看某人的画面：建一个 Flutter 纹理，解码线程往上画；返回纹理编号
+                "watchStart" -> {
+                    val peer = call.argument<Int>("peer") ?: 0
+                    players.remove(peer)?.stop()
+                    val producer = flutterEngine.renderer.createSurfaceProducer()
+                    val p = VideoPlayer(peer, producer) { w, h ->
+                        runOnUiThread { channel?.invokeMethod("videoSize", mapOf("peer" to peer, "width" to w, "height" to h)) }
+                    }
+                    players[peer] = p
+                    result.success(p.textureId)
+                }
+                "watchStop" -> {
+                    players.remove(call.argument<Int>("peer") ?: 0)?.stop()
+                    result.success(null)
+                }
+                // 共享屏幕：先弹系统的「开始录屏」确认框
+                "shareScreen" -> {
+                    if (pendingShare != null) {
+                        result.error("busy", "busy", null)
+                    } else {
+                        pendingShare = result
+                        val mpm = getSystemService(MediaProjectionManager::class.java)
+                        @Suppress("DEPRECATION")
+                        startActivityForResult(mpm.createScreenCaptureIntent(), REQ_SCREEN)
+                    }
+                }
+                // 共享摄像头（front = 前置）
+                "shareCamera" -> {
+                    if (pendingShare != null) {
+                        result.error("busy", "busy", null)
+                    } else {
+                        pendingShare = result
+                        val front = call.argument<Boolean>("front") ?: true
+                        if (has(Manifest.permission.CAMERA)) {
+                            startShareService("camera", front = front)
+                        } else {
+                            pendingCamera = front
+                            ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.CAMERA), REQ_CAMERA)
+                        }
+                    }
+                }
+                "shareStop" -> {
+                    ShareController.stop()
+                    if (isVoiceOn) startShareService(null)
+                    result.success(null)
+                }
                 else -> result.notImplemented()
             }
         }
     }
 
-    private fun hasMic() =
-        ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+    private fun has(p: String) = ContextCompat.checkSelfPermission(this, p) == PackageManager.PERMISSION_GRANTED
 
     private fun audioManager() = getSystemService(Context.AUDIO_SERVICE) as AudioManager
 
-    private fun setVoice(on: Boolean, title: String, text: String) {
+    private var isVoiceOn = false
+
+    private fun setVoice(on: Boolean) {
         val am = audioManager()
-        val intent = Intent(this, VoiceService::class.java)
+        isVoiceOn = on
         if (on) {
             am.mode = AudioManager.MODE_IN_COMMUNICATION
             @Suppress("DEPRECATION")
             am.isSpeakerphoneOn = true
-            intent.putExtra("title", title).putExtra("text", text)
-            ContextCompat.startForegroundService(this, intent)
+            startShareService(null)
         } else {
-            stopService(intent)
+            stopService(Intent(this, VoiceService::class.java))
             am.mode = AudioManager.MODE_NORMAL
+        }
+    }
+
+    /** 启动 / 更新前台服务；share = screen / camera 时顺便开始共享 */
+    private fun startShareService(share: String?, code: Int = 0, data: Intent? = null, front: Boolean = true) {
+        val intent = Intent(this, VoiceService::class.java).putExtra("title", voiceTitle).putExtra("text", voiceText)
+        if (share != null) intent.putExtra("share", share).putExtra("code", code).putExtra("data", data).putExtra("front", front)
+        ContextCompat.startForegroundService(this, intent)
+    }
+
+    private fun finishShare(info: ShareInfo?, err: String?) {
+        val r = pendingShare ?: return
+        pendingShare = null
+        if (info == null) {
+            r.error("share", err ?: "failed", null)
+        } else {
+            r.success(mapOf("width" to info.width, "height" to info.height, "fps" to info.fps, "bps" to info.bps, "camera" to info.camera))
+        }
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        @Suppress("DEPRECATION")
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQ_SCREEN) {
+            if (resultCode == RESULT_OK && data != null) {
+                startShareService("screen", resultCode, data)
+            } else {
+                pendingShare?.success(null) // 用户点了取消
+                pendingShare = null
+            }
         }
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode == REQ_MIC) {
-            pendingMic?.success(hasMic())
-            pendingMic = null
+        when (requestCode) {
+            REQ_MIC -> {
+                pendingMic?.success(has(Manifest.permission.RECORD_AUDIO))
+                pendingMic = null
+            }
+            REQ_CAMERA -> {
+                val front = pendingCamera ?: true
+                pendingCamera = null
+                if (has(Manifest.permission.CAMERA)) {
+                    startShareService("camera", front = front)
+                } else {
+                    pendingShare?.error("camera", "permission", null)
+                    pendingShare = null
+                }
+            }
         }
+    }
+
+    override fun onDestroy() {
+        players.values.forEach { it.stop() }
+        players.clear()
+        super.onDestroy()
     }
 
     companion object {
         private const val REQ_MIC = 1001
+        private const val REQ_SCREEN = 1002
+        private const val REQ_CAMERA = 1003
     }
 }

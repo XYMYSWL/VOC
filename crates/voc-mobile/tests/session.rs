@@ -1,5 +1,5 @@
 //! 手机版会话的端到端测试（第 100 项）：两个手机会话登录本机的测试服务器，进同一个频道，
-//! 互相看到对方，发一条端到端加密的频道消息和一条私聊。不开麦克风和扬声器（VOC_TEST_NO_AUDIO）。
+//! 互相看到对方，发一条端到端加密的频道消息和一条私聊，一个共享屏幕（推假的编码帧）、另一个看。不开麦克风和扬声器（VOC_TEST_NO_AUDIO）。
 //! 要用到工作区编出来的 voc-server（target/debug/voc-server.exe）；没有就跳过。
 
 use serde_json::Value;
@@ -130,6 +130,32 @@ fn two_phones_login_join_and_chat() {
     });
     a.cmd(Cmd::ReadDm { peer: idb as u32 }).unwrap();
     assert_eq!(snap(&a)["dms"][0]["unread"], 0);
+
+    // 屏幕共享：甲推编好的帧（假的 H.264），乙看，取出来的应该一字不差（经过端到端加密、切片、冗余、转发）
+    a.cmd(Cmd::ShareStart { camera: false, height: 720, fps: 30, bps: 2_000_000 }).unwrap();
+    wait("sharing visible", || snap(&b)["users"].as_array().unwrap().iter().any(|u| u["id"].as_u64() == Some(ida) && u["sharing"] == true));
+    assert_eq!(snap(&a)["my_share"], "screen");
+    b.cmd(Cmd::Watch { user: ida as u32, on: true }).unwrap();
+    assert!(snap(&b)["watching"].as_array().unwrap().iter().any(|x| x.as_u64() == Some(ida)));
+    let frame: Vec<u8> = [0u8, 0, 0, 1, 0x67].iter().copied().chain((0..3000u32).map(|i| (i * 7 % 251) as u8)).collect();
+    let mut buf = vec![0u8; 64 * 1024];
+    let t = Instant::now();
+    let got = loop {
+        assert!(t.elapsed() < Duration::from_secs(15), "no video frame arrived");
+        let key = voc_mobile::voc_share_key_requested();
+        unsafe { voc_mobile::voc_share_push(frame.as_ptr(), frame.len(), key, voc_proto::udp::CODEC_H264, 1280, 720) };
+        let n = unsafe { voc_mobile::voc_video_pull(ida as u32, buf.as_mut_ptr(), buf.len(), 50) };
+        if n > 0 {
+            break buf[..n as usize].to_vec();
+        }
+    };
+    assert_eq!(got, frame);
+    assert_eq!(voc_mobile::voc_video_meta(ida as u32) >> 48, voc_proto::udp::CODEC_H264 as u64);
+    assert!(voc_mobile::voc_share_target_bps() > 0);
+    b.cmd(Cmd::Watch { user: ida as u32, on: false }).unwrap();
+    assert_eq!(unsafe { voc_mobile::voc_video_pull(ida as u32, buf.as_mut_ptr(), buf.len(), 0) }, -1);
+    a.cmd(Cmd::ShareStop).unwrap();
+    wait("share stopped", || snap(&b)["users"].as_array().unwrap().iter().any(|u| u["id"].as_u64() == Some(ida) && u["sharing"] == false));
 
     // 闭麦会告诉服务器，对方看得到
     a.cmd(Cmd::Mute { on: true }).unwrap();

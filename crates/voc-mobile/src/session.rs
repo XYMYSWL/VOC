@@ -16,7 +16,17 @@ use voc_core::net::{self, Conn, NetEvent};
 use voc_core::{applog, voice};
 use voc_i18n::{tr, tr_dyn, Lang};
 use voc_proto::e2e::{Identity, MsgCtl};
+use voc_core::video::{self, Codec, ExtSharer, View};
 use voc_proto::{ChannelInfo, ClientMsg, ServerMsg, UserInfo};
+
+/// 我在共享的画面（屏幕或摄像头）：手机端的编码线程把编好的帧推进来（lib.rs 的 voc_share_push）
+pub static SHARER: Mutex<Option<ExtSharer>> = Mutex::new(None);
+/// 我在看的人的画面：手机端的解码线程从这里取帧（voc_video_pull）
+pub static VIEWS: Mutex<Option<HashMap<u32, Arc<View>>>> = Mutex::new(None);
+
+pub fn view_of(peer: u32) -> Option<Arc<View>> {
+    VIEWS.lock().unwrap().as_ref().and_then(|m| m.get(&peer).cloned())
+}
 
 /// 按键说话：界面上的按钮按着
 static PTT_DOWN: AtomicBool = AtomicBool::new(false);
@@ -56,6 +66,19 @@ pub enum Cmd {
     Lang { code: String },
     /// 看了和某人的私聊：清未读
     ReadDm { peer: u32 },
+    /// 开始 / 停止看某人的屏幕共享或摄像头
+    Watch { user: u32, on: bool },
+    /// 手机端开始共享屏幕 / 摄像头（系统已经在采集、编码）：告诉服务器，准备接收编好的帧
+    ShareStart {
+        #[serde(default)]
+        camera: bool,
+        height: u32,
+        fps: u32,
+        bps: u32,
+    },
+    ShareStop,
+    /// 手机的硬件解码器能解哪些格式（h264 / hevc / av1），登录前设
+    Decoders { list: Vec<String> },
 }
 
 /// 聊天的一行
@@ -180,6 +203,10 @@ struct Snapshot<'a> {
     deafened: bool,
     audio_error: &'a Option<String>,
     reconnect_reason: String,
+    /// 我在看的人
+    watching: Vec<u32>,
+    /// 我在共享（screen / camera，没在共享为 null）
+    my_share: Option<&'static str>,
 }
 
 struct Engine {
@@ -240,6 +267,8 @@ pub fn start(dir: PathBuf, lang: &str) -> Handle {
     voc_i18n::set(Lang::from_code(lang).unwrap_or(Lang::En));
     applog::init(if cfg!(target_os = "ios") { "iOS" } else { "Android" });
     voice::set_ptt_probe(|_| PTT_DOWN.load(Ordering::Relaxed));
+    // 看别人的共享时由手机的硬件解码器解码、直接画到界面上
+    video::EXTERNAL_DECODE.store(true, Ordering::Relaxed);
 
     let mut saved = Saved::load(&dir);
     if saved.device_name.trim().is_empty() {
@@ -415,6 +444,32 @@ impl Engine {
                     t.unread = 0;
                 }
             }
+            Cmd::Watch { user, on } => {
+                self.with_live(|s| s.send(ClientMsg::Watch { target: user, on, low: false, route: 0, cursor: false }))?;
+                set_watch(&self.voice, user, on);
+            }
+            Cmd::ShareStart { camera, height, fps, bps } => {
+                let mut desc = format!("{height}p{fps}");
+                if camera {
+                    desc += video::CAMERA_TAG;
+                }
+                self.with_live(|s| s.send(ClientMsg::ShareStart { desc, audio: false, simulcast: false, rtx: true, bps, p2p_only: false }))?;
+                *SHARER.lock().unwrap() = Some(ExtSharer::new(self.voice.clone(), bps));
+                applog::log(format!("手机：开始共享{}（{height}p{fps}，{} kbps）", if camera { "摄像头" } else { "屏幕" }, bps / 1000));
+            }
+            Cmd::ShareStop => {
+                if SHARER.lock().unwrap().take().is_some() {
+                    applog::log("手机：停止共享");
+                }
+                let _ = self.with_live(|s| s.send(ClientMsg::ShareStop));
+            }
+            Cmd::Decoders { list } => {
+                let v: Vec<Codec> = [Codec::Av1, Codec::Hevc, Codec::H264].into_iter().filter(|c| *c == Codec::H264 || list.iter().any(|x| x == c.key())).collect();
+                #[cfg(not(windows))]
+                video::set_local_decoders(v);
+                #[cfg(windows)]
+                let _ = v; // 电脑上（测试）用 Windows 自己的解码器列表
+            }
         }
         Ok(json!({ "ok": true }))
     }
@@ -470,6 +525,11 @@ impl Engine {
 
     /// 离开主界面：关语音、关麦克风
     fn leave_main(&mut self) {
+        SHARER.lock().unwrap().take();
+        if let Some(m) = VIEWS.lock().unwrap().as_mut() {
+            m.clear();
+        }
+        self.voice.video.clear();
         self.voice.disconnect();
         self.streams = None;
         self.mixer.lock().unwrap().clear();
@@ -634,6 +694,26 @@ impl Engine {
                             e.set_channel_others(others);
                         }
                         in_channel_now = Some(my_ch.is_some());
+                        // 看的人停了共享或不在同一个频道了：不看了
+                        let still: Vec<u32> = s.users.iter().filter(|u| u.sharing.is_some() && my_ch.is_some() && u.channel_id == my_ch).map(|u| u.id).collect();
+                        let gone: Vec<u32> = VIEWS.lock().unwrap().as_ref().map(|m| m.keys().copied().filter(|id| !still.contains(id)).collect()).unwrap_or_default();
+                        for id in gone {
+                            set_watch(&self.voice, id, false);
+                        }
+                        // 离开频道：共享跟着停（服务器那边也停了）
+                        if my_ch.is_none() {
+                            SHARER.lock().unwrap().take();
+                        }
+                    }
+                    ServerMsg::KeyframeRequest { .. } => {
+                        if let Some(sh) = SHARER.lock().unwrap().as_mut() {
+                            sh.request_keyframe();
+                        }
+                    }
+                    ServerMsg::VideoReport { by, loss, rtt } => {
+                        if let Some(l) = self.voice.current_link() {
+                            l.on_video_report(by, loss, rtt);
+                        }
                     }
                     ServerMsg::System { text } => push(&mut self.chat, Line::system(tr_dyn(&text))),
                     ServerMsg::Watchers { ids, low, direct, server, cursor } => {
@@ -762,7 +842,7 @@ impl Engine {
             .map(|s| {
                 s.users
                     .iter()
-                    .map(|u| json!({ "id": u.id, "name": u.name, "channel": u.channel_id, "muted": u.muted, "deafened": u.deafened, "sharing": u.sharing.is_some(), "music": u.music, "admin": u.admin }))
+                    .map(|u| json!({ "id": u.id, "name": u.name, "channel": u.channel_id, "muted": u.muted, "deafened": u.deafened, "sharing": u.sharing.is_some(), "camera": u.sharing.as_deref().is_some_and(video::is_camera), "music": u.music, "admin": u.admin }))
                     .collect()
             })
             .unwrap_or_default();
@@ -785,8 +865,27 @@ impl Engine {
             deafened: self.settings.deafened.load(Ordering::Relaxed),
             audio_error: &self.audio_error,
             reconnect_reason: reason,
+            watching: VIEWS.lock().unwrap().as_ref().map(|m| m.keys().copied().collect()).unwrap_or_default(),
+            my_share: SHARER.lock().unwrap().as_ref().map(|_| {
+                let cam = live.and_then(|s| s.me()).and_then(|u| u.sharing.clone()).is_some_and(|d| video::is_camera(&d));
+                if cam { "camera" } else { "screen" }
+            }),
         };
         serde_json::to_string(&snap).unwrap_or_default()
+    }
+}
+
+/// 开始 / 停止看某人：交给 voc-core 收帧、重组，手机端的解码线程从 VIEWS 里取
+fn set_watch(voice: &voice::VoiceState, user: u32, on: bool) {
+    let mut g = VIEWS.lock().unwrap();
+    let m = g.get_or_insert_with(HashMap::new);
+    if on {
+        if let Some(v) = voice.video.watch(user, true) {
+            m.insert(user, v);
+        }
+    } else {
+        m.remove(&user);
+        voice.video.watch(user, false);
     }
 }
 

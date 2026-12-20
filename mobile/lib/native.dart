@@ -2,7 +2,7 @@
 // Rust 在自己的线程里跑登录、语音、加密；这里每 100 ms 取一次状态快照，界面据此重画。
 import 'dart:async';
 import 'dart:convert';
-import 'dart:ffi';
+import 'dart:ffi' hide Size;
 import 'dart:io';
 
 import 'package:ffi/ffi.dart';
@@ -26,11 +26,12 @@ class Member {
         muted = j['muted'] as bool,
         deafened = j['deafened'] as bool,
         sharing = j['sharing'] as bool,
+        camera = (j['camera'] as bool?) ?? false,
         music = j['music'] as String?;
   final int id;
   final String name;
   final int? channel;
-  final bool muted, deafened, sharing;
+  final bool muted, deafened, sharing, camera;
   final String? music;
 }
 
@@ -113,9 +114,22 @@ class Voc extends ChangeNotifier {
 
   int? get myChannel => myself?.channel;
 
+  /// 我在看的人
+  List<int> get watching => ((_s['watching'] as List?) ?? []).map((e) => e as int).toList();
+
+  /// 我在共享：screen / camera，没在共享为 null
+  String? get myShare => _s['my_share'] as String?;
+
+  /// 看的画面的尺寸（解码器报上来的）
+  final Map<int, Size> videoSizes = {};
+
+  /// 屏幕共享 / 摄像头 / 看别人的画面：现在只有 Android 版有
+  bool get canVideo => Platform.isAndroid;
+
   /// 启动 Rust 层。lang：zh / en / ja
   Future<void> start(String lang) async {
     final dir = await _ch.invokeMethod<String>('init') ?? '';
+    _ch.setMethodCallHandler(_fromNative);
     final lib = Platform.isAndroid ? DynamicLibrary.open('libvoc_mobile.so') : DynamicLibrary.process();
     _init = lib.lookupFunction<_InitC, _InitD>('voc_init');
     _cmd = lib.lookupFunction<_CmdC, _CmdC>('voc_cmd');
@@ -127,6 +141,10 @@ class Voc extends ChangeNotifier {
     malloc.free(d);
     malloc.free(l);
     ready = true;
+    if (canVideo) {
+      final dec = await _ch.invokeListMethod<String>('decoders') ?? ['h264'];
+      cmd('decoders', {'list': dec});
+    }
     _pollState();
     Timer.periodic(const Duration(milliseconds: 100), (_) => _pollState());
     Timer.periodic(const Duration(milliseconds: 150), (_) => _pollLive());
@@ -180,6 +198,55 @@ class Voc extends ChangeNotifier {
   Future<void> setSpeaker(bool on) => _ch.invokeMethod('speaker', {'on': on});
 
   String voiceTitle = 'VOC', voiceText = '';
+
+  /// 原生那边发来的：画面尺寸、录屏被系统停了
+  Future<dynamic> _fromNative(MethodCall call) async {
+    switch (call.method) {
+      case 'videoSize':
+        final a = call.arguments as Map;
+        videoSizes[a['peer'] as int] = Size((a['width'] as int).toDouble(), (a['height'] as int).toDouble());
+        notifyListeners();
+      case 'shareStopped':
+        cmd('share_stop');
+    }
+  }
+
+  /// 开始看某人：返回 Flutter 纹理编号
+  Future<int?> watchStart(int peer) async {
+    final e = cmd('watch', {'user': peer, 'on': true});
+    if (e != null) return null;
+    return await _ch.invokeMethod<int>('watchStart', {'peer': peer});
+  }
+
+  Future<void> watchStop(int peer) async {
+    await _ch.invokeMethod('watchStop', {'peer': peer});
+    cmd('watch', {'user': peer, 'on': false});
+    videoSizes.remove(peer);
+  }
+
+  /// 共享屏幕（camera = null）或摄像头（front / back）。返回 null = 开始了，'' = 用户取消，否则是错误
+  Future<String?> share({bool? cameraFront}) async {
+    try {
+      final r = cameraFront == null
+          ? await _ch.invokeMapMethod<String, dynamic>('shareScreen')
+          : await _ch.invokeMapMethod<String, dynamic>('shareCamera', {'front': cameraFront});
+      if (r == null) return '';
+      final w = r['width'] as int, h = r['height'] as int;
+      final e = cmd('share_start', {'camera': r['camera'] as bool, 'height': w < h ? w : h, 'fps': r['fps'] as int, 'bps': r['bps'] as int});
+      if (e != null) {
+        await _ch.invokeMethod('shareStop');
+        return e;
+      }
+      return null;
+    } on PlatformException catch (e) {
+      return e.message ?? e.code;
+    }
+  }
+
+  Future<void> shareStop() async {
+    cmd('share_stop');
+    await _ch.invokeMethod('shareStop');
+  }
 
   /// 进频道前先打开通话音频（iOS 的音频会话 / Android 的前台服务和通话模式），Rust 开麦克风时已经就绪
   Future<void> prepareVoice() async {
