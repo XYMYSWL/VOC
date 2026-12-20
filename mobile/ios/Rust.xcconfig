@@ -4,3 +4,5 @@ VOC_RUST_LIB[sdk=iphoneos*] = $(SRCROOT)/rust/iphoneos/libvoc_mobile.a
 VOC_RUST_LIB[sdk=iphonesimulator*] = $(SRCROOT)/rust/iphonesimulator/libvoc_mobile.a
 OTHER_LDFLAGS = $(inherited) -force_load "$(VOC_RUST_LIB)" -lc++ -framework AudioToolbox -framework CoreAudio -framework AVFoundation -framework VideoToolbox -framework CoreMedia -framework CoreVideo -framework Security -framework SystemConfiguration -Wl,-export_dynamic
 STRIP_STYLE = non-global
+// Debug 时 Xcode 默认把 App 的代码编进单独的 Runner.debug.dylib，它看不到链接进主程序的 Rust 函数（Swift 直接调用时链接失败）：关掉
+ENABLE_DEBUG_DYLIB = NO
