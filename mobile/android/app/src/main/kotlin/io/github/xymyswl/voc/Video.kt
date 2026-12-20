@@ -75,6 +75,7 @@ class VideoPlayer(
         var surface: Surface? = null
         val staging = ByteBuffer.allocateDirect(8 shl 20)
         var pending = -1 // 拿到了却还没有输入缓冲放的帧长度（在 staging 里）
+        var builds = 0
         val info = MediaCodec.BufferInfo()
         val start = SystemClock.elapsedRealtimeNanos()
         fun release() {
@@ -104,6 +105,8 @@ class VideoPlayer(
                 val w = ((meta ushr 24) and 0xFFFFFF).toInt()
                 val h = (meta and 0xFFFFFF).toInt()
                 if (codec == null || id != codecId || producer.surface !== surface) {
+                    // 重建解码器（纹理换了尺寸 / 换了格式 / 出过错）：新解码器要从关键帧开始，向共享者要一个
+                    if (builds++ > 0) VocNative.videoFailed(peer)
                     release()
                     surface = producer.surface
                     val fmt = MediaFormat.createVideoFormat(Codecs.mime(id), if (w > 0) w else 1920, if (h > 0) h else 1080)

@@ -19,6 +19,23 @@ class _HomePageState extends State<HomePage> {
   int _tab = 0;
   bool _speaker = true;
 
+  // 状态（成员、频道、聊天）一变就重画：HomePage 是 const，上层重画时不会带着它重画
+  @override
+  void initState() {
+    super.initState();
+    voc.addListener(_changed);
+  }
+
+  @override
+  void dispose() {
+    voc.removeListener(_changed);
+    super.dispose();
+  }
+
+  void _changed() {
+    if (mounted) setState(() {});
+  }
+
   void _snack(String text) => ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
 
   Future<void> _join(int channel) async {
@@ -53,9 +70,9 @@ class _HomePageState extends State<HomePage> {
         ]),
         actions: [IconButton(icon: const Icon(Icons.settings_rounded), tooltip: t('settings'), onPressed: _settings)],
       ),
-      body: IndexedStack(index: _tab, children: [_channels(), const MessagesTab()]),
+      body: IndexedStack(index: _tab, children: [_channels(), MessagesTab()]),
       bottomNavigationBar: Column(mainAxisSize: MainAxisSize.min, children: [
-        if (voc.myChannel != null) const VoiceBar(),
+        if (voc.myChannel != null) VoiceBar(),
         NavigationBar(
           backgroundColor: VocColors.panel,
           selectedIndex: _tab,

@@ -21,8 +21,20 @@ class _LoginPageState extends State<LoginPage> {
   String? _note;
   bool _asked = false;
 
+  // 连接中 / 出错 / 同码在别处在线：状态一变就重画
+  @override
+  void initState() {
+    super.initState();
+    voc.addListener(_changed);
+  }
+
+  void _changed() {
+    if (mounted) setState(() {});
+  }
+
   @override
   void dispose() {
+    voc.removeListener(_changed);
     _server.dispose();
     _name.dispose();
     _code.dispose();

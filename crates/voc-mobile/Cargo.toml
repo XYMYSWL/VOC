@@ -22,3 +22,7 @@ serde_json.workspace = true
 # cpal 在 Android 上要用 JavaVM 和应用的 Context（列声卡设备）：启动时由 Kotlin 传进来
 jni-sys = "0.3"
 ndk-context = "0.1"
+
+[dev-dependencies]
+# 测试机器人（examples/bot.rs）编测试画面用
+openh264 = "0.9"
