@@ -129,7 +129,36 @@ pub unsafe extern "C" fn voc_video_pull(peer: u32, buf: *mut u8, cap: usize, tim
     }
     std::ptr::copy_nonoverlapping(f.data.as_ptr(), buf, f.data.len());
     LAST_META.lock().unwrap().insert(peer, (f.codec.id(), f.width, f.height));
-    f.data.len() as i64
+    let (len, cid) = (f.data.len(), f.codec.id());
+    session::diag_update(peer, |d| {
+        d.pulled += 1;
+        d.codec = cid;
+        d.bytes += len as u64;
+        if d.pulled == 1 {
+            voc_core::applog::log(format!("手机观看 #{peer}：第一帧交给系统解码器（{}，{len} 字节）", f.codec.label()));
+        }
+    });
+    len as i64
+}
+
+/// 系统解码器的结果（第 105 项诊断）：0 = 解出一帧；其他 = 出错（iOS 的 OSStatus / 安卓的错误码；
+/// -2 = 格式不支持，-3 = 参数集建不起格式）。前几次写进诊断日志
+#[no_mangle]
+pub extern "C" fn voc_video_status(peer: u32, code: i32) {
+    session::diag_update(peer, |d| {
+        if code == 0 {
+            d.decoded += 1;
+            if d.decoded == 1 {
+                voc_core::applog::log(format!("手机观看 #{peer}：解出第一帧"));
+            }
+        } else {
+            d.err = code;
+            d.errors += 1;
+            if d.errors <= 5 {
+                voc_core::applog::log(format!("手机观看 #{peer}：解码出错 {code}（已交给解码器 {} 帧，解出 {} 帧）", d.pulled, d.decoded));
+            }
+        }
+    });
 }
 
 static LAST_META: std::sync::Mutex<std::collections::BTreeMap<u32, (u8, u32, u32)>> = std::sync::Mutex::new(std::collections::BTreeMap::new());
@@ -202,6 +231,11 @@ mod android {
     #[no_mangle]
     pub extern "system" fn Java_io_github_xymyswl_voc_VocNative_videoFailed(_e: *mut JNIEnv, _c: jclass, peer: jint) {
         super::voc_video_failed(peer as u32)
+    }
+
+    #[no_mangle]
+    pub extern "system" fn Java_io_github_xymyswl_voc_VocNative_videoStatus(_e: *mut JNIEnv, _c: jclass, peer: jint, code: jint) {
+        super::voc_video_status(peer as u32, code)
     }
 }
 

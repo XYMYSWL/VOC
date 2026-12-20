@@ -25,6 +25,8 @@ object VocNative {
     @JvmStatic external fun videoPull(peer: Int, buf: ByteBuffer, timeoutMs: Int): Int
     @JvmStatic external fun videoMeta(peer: Int): Long
     @JvmStatic external fun videoFailed(peer: Int)
+    /** 系统解码器的结果（第 105 项诊断）：0 = 解出一帧，其他 = 错误码 */
+    @JvmStatic external fun videoStatus(peer: Int, code: Int)
 
     fun load(context: Context) {
         if (loaded) return

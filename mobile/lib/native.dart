@@ -197,6 +197,9 @@ class Voc extends ChangeNotifier {
   /// 我在看的人
   List<int> get watching => ((_s['watching'] as List?) ?? []).map((e) => e as int).toList();
 
+  /// 看某人共享的诊断（第 105 项）：收包、交给解码器、解出、错误
+  Map<String, dynamic>? watchDiag(int peer) => (_s['watch_diag'] as Map?)?['$peer'] as Map<String, dynamic>?;
+
   /// 我在共享：screen / camera，没在共享为 null
   String? get myShare => _s['my_share'] as String?;
 

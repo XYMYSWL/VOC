@@ -188,6 +188,8 @@ final class VideoPlayer: NSObject, FlutterTexture {
   private var params: [Data] = []
   private var codec = -1
   private var size = (0, 0)
+  /// 上次建格式描述的结果（失败时报给 Rust 层，第 105 项诊断）
+  private var formatStatus: Int32 = -3
 
   init(peer: UInt32, registry: FlutterTextureRegistry, onSize: @escaping (Int, Int) -> Void) {
     self.peer = peer
@@ -228,7 +230,7 @@ final class VideoPlayer: NSObject, FlutterTexture {
   }
 
   private func decode(_ d: UnsafeBufferPointer<UInt8>, codec cid: Int) {
-    guard cid == 0 || cid == 1 else { return } // AV1 不支持（共享者不会按 AV1 发给我们）
+    guard cid == 0 || cid == 1 else { voc_video_status(peer, -2); return } // AV1 不支持（共享者不会按 AV1 发给我们）
     let hevc = cid == 1
     var ps: [(Int, Data)] = []
     var avcc = Data()
@@ -250,6 +252,7 @@ final class VideoPlayer: NSObject, FlutterTexture {
       params = sets
       codec = cid
       format = makeFormat(sets, hevc: hevc)
+      if format == nil { voc_video_status(peer, formatStatus) }
       if let s = session { VTDecompressionSessionInvalidate(s) }
       session = nil
     }
@@ -264,9 +267,10 @@ final class VideoPlayer: NSObject, FlutterTexture {
         kCVPixelBufferIOSurfacePropertiesKey: [CFString: Any](),
       ]
       var s: VTDecompressionSession?
-      guard VTDecompressionSessionCreate(allocator: kCFAllocatorDefault, formatDescription: fmt, decoderSpecification: nil,
-                                         imageBufferAttributes: attrs as CFDictionary, outputCallback: nil, decompressionSessionOut: &s) == noErr,
-            let s else {
+      let cst = VTDecompressionSessionCreate(allocator: kCFAllocatorDefault, formatDescription: fmt, decoderSpecification: nil,
+                                             imageBufferAttributes: attrs as CFDictionary, outputCallback: nil, decompressionSessionOut: &s)
+      guard cst == noErr, let s else {
+        voc_video_status(peer, cst == noErr ? -4 : cst)
         voc_video_failed(peer)
         return
       }
@@ -286,13 +290,16 @@ final class VideoPlayer: NSObject, FlutterTexture {
     let st = VTDecompressionSessionDecodeFrame(s, sampleBuffer: sample, flags: [], infoFlagsOut: nil) { [weak self] status, _, image, _, _ in
       guard let self else { return }
       guard status == noErr, let image else {
+        voc_video_status(self.peer, status == noErr ? -5 : status)
         voc_video_failed(self.peer)
         return
       }
+      voc_video_status(self.peer, 0)
       self.publish(image)
     }
     if st != noErr {
       // 会话坏了（例如切到后台后回来）：下一帧重建，要关键帧
+      voc_video_status(peer, st)
       VTDecompressionSessionInvalidate(s)
       session = nil
       voc_video_failed(peer)
@@ -321,6 +328,7 @@ final class VideoPlayer: NSObject, FlutterTexture {
       st = CMVideoFormatDescriptionCreateFromH264ParameterSets(allocator: kCFAllocatorDefault, parameterSetCount: sets.count, parameterSetPointers: ptrs,
                                                                parameterSetSizes: sizes, nalUnitHeaderLength: 4, formatDescriptionOut: &fmt)
     }
+    formatStatus = st == noErr ? -3 : st
     return st == noErr ? fmt : nil
   }
 

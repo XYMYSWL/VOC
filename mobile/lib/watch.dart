@@ -49,6 +49,21 @@ class _WatchPageState extends State<WatchPage> {
     setState(() {});
   }
 
+  /// 一直没画面时说清卡在哪一步（第 105 项诊断）
+  String? _diag() {
+    final d = voc.watchDiag(widget.peer);
+    if (d == null) return null;
+    final rx = (d['rx_frags'] as num?)?.toInt() ?? 0;
+    final pulled = (d['pulled'] as num?)?.toInt() ?? 0;
+    final decoded = (d['decoded'] as num?)?.toInt() ?? 0;
+    final errors = (d['errors'] as num?)?.toInt() ?? 0;
+    if (rx == 0) return t('diag_no_data');
+    if (pulled == 0) return t('diag_wait_key', {'n': rx, 'k': d['key_requests'] ?? 0});
+    if (decoded == 0 && errors > 0) return t('diag_decode_err', {'n': pulled, 'c': d['codec'] ?? '?', 'e': d['err'] ?? 0});
+    if (decoded == 0) return t('diag_decoding', {'n': pulled, 'c': d['codec'] ?? '?'});
+    return null;
+  }
+
   @override
   Widget build(BuildContext context) {
     final size = voc.videoSizes[widget.peer];
@@ -68,7 +83,18 @@ class _WatchPageState extends State<WatchPage> {
                 : AspectRatio(aspectRatio: ratio, child: Texture(textureId: _texture!)),
           ),
           if (_texture != null && size == null)
-            Positioned(left: 0, right: 0, bottom: 40, child: Center(child: Text(t('waiting_video'), style: const TextStyle(color: VocColors.dim)))),
+            Positioned(
+              left: 24,
+              right: 24,
+              bottom: 40,
+              child: Column(mainAxisSize: MainAxisSize.min, children: [
+                Text(t('waiting_video'), style: const TextStyle(color: VocColors.dim)),
+                if (_diag() != null) ...[
+                  const SizedBox(height: 6),
+                  Text(_diag()!, textAlign: TextAlign.center, style: const TextStyle(color: VocColors.dim, fontSize: 12)),
+                ],
+              ]),
+            ),
           if (_chrome)
             Positioned(
               left: 0,

@@ -24,6 +24,25 @@ pub static SHARER: Mutex<Option<ExtSharer>> = Mutex::new(None);
 /// 我在看的人的画面：手机端的解码线程从这里取帧（voc_video_pull）
 pub static VIEWS: Mutex<Option<HashMap<u32, Arc<View>>>> = Mutex::new(None);
 
+/// 看别人共享的诊断（第 105 项：iPhone 看电脑的共享一直「等画面」）：交给系统解码器的帧数、关键帧数、
+/// 解出来的帧数、最近的错误码（系统解码器给的）、格式。观看页上显示，也写进诊断日志
+#[derive(Default, Clone, Copy)]
+pub struct WatchDiag {
+    pub pulled: u32,
+    pub decoded: u32,
+    pub err: i32,
+    pub errors: u32,
+    pub codec: u8,
+    pub bytes: u64,
+}
+
+pub static WATCH_DIAG: Mutex<Option<HashMap<u32, WatchDiag>>> = Mutex::new(None);
+
+pub fn diag_update(peer: u32, f: impl FnOnce(&mut WatchDiag)) {
+    let mut g = WATCH_DIAG.lock().unwrap();
+    f(g.get_or_insert_with(HashMap::new).entry(peer).or_default());
+}
+
 pub fn view_of(peer: u32) -> Option<Arc<View>> {
     VIEWS.lock().unwrap().as_ref().and_then(|m| m.get(&peer).cloned())
 }
@@ -347,6 +366,8 @@ struct Snapshot<'a> {
     my_share: Option<&'static str>,
     /// 我的安全码（别人核对我的身份时念给对方，第 103 项）
     my_safety: String,
+    /// 看别人共享的诊断（第 105 项）：编号 → 收包、交给解码器、解出、错误
+    watch_diag: Value,
     /// 第 104 项：P2P 直连、帮队友中转、共享只走 P2P
     p2p: bool,
     relay: bool,
@@ -1466,6 +1487,21 @@ impl Engine {
             audio_error: &self.audio_error,
             reconnect_reason: reason,
             watching: VIEWS.lock().unwrap().as_ref().map(|m| m.keys().copied().collect()).unwrap_or_default(),
+            watch_diag: {
+                let ids: Vec<u32> = VIEWS.lock().unwrap().as_ref().map(|m| m.keys().copied().collect()).unwrap_or_default();
+                let diag = WATCH_DIAG.lock().unwrap().clone().unwrap_or_default();
+                let mut o = serde_json::Map::new();
+                for id in ids {
+                    let d = diag.get(&id).copied().unwrap_or_default();
+                    let (rx, keys) = self.voice.video.rx_stats(id).map(|(st, k, _)| ((st.data_total, st.data_lost), k)).unwrap_or(((0, 0), 0));
+                    o.insert(
+                        id.to_string(),
+                        json!({ "rx_frags": rx.0, "rx_lost": rx.1, "key_requests": keys, "pulled": d.pulled, "decoded": d.decoded,
+                                "errors": d.errors, "err": d.err, "codec": voc_core::codec::Codec::from_id(d.codec).label() }),
+                    );
+                }
+                Value::Object(o)
+            },
             my_share: SHARER.lock().unwrap().as_ref().map(|_| {
                 let cam = live.and_then(|s| s.me()).and_then(|u| u.sharing.clone()).is_some_and(|d| video::is_camera(&d));
                 if cam { "camera" } else { "screen" }
@@ -1500,8 +1536,15 @@ fn set_watch(voice: &voice::VoiceState, user: u32, on: bool) {
     let mut g = VIEWS.lock().unwrap();
     let m = g.get_or_insert_with(HashMap::new);
     if on {
-        if let Some(v) = voice.video.watch(user, true) {
-            m.insert(user, v);
+        match voice.video.watch(user, true) {
+            Some(v) => {
+                m.insert(user, v);
+                applog::log(format!("手机观看 #{user}：开始"));
+            }
+            None => applog::log(format!("手机观看 #{user}：开不了（还没连上语音通道？）")),
+        }
+        if let Some(d) = WATCH_DIAG.lock().unwrap().as_mut() {
+            d.remove(&user);
         }
     } else {
         m.remove(&user);

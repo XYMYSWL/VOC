@@ -136,6 +136,7 @@ class VideoPlayer(
                 drain(c, info)
             } catch (e: Exception) {
                 Log.w("VOC", "video decode: $e")
+                VocNative.videoStatus(peer, if (e is MediaCodec.CodecException) e.errorCode.let { if (it == 0) -10 else it } else -11)
                 release()
                 pending = -1
                 VocNative.videoFailed(peer)
@@ -159,7 +160,10 @@ class VideoPlayer(
                     producer.setSize(w, h)
                     onSize(w, h)
                 }
-                o >= 0 -> c.releaseOutputBuffer(o, true)
+                o >= 0 -> {
+                    c.releaseOutputBuffer(o, true)
+                    VocNative.videoStatus(peer, 0)
+                }
                 else -> return
             }
         }
