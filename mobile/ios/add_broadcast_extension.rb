@@ -45,6 +45,10 @@ embed = app.new_copy_files_build_phase('Embed App Extensions')
 embed.symbol_dst_subfolder_spec = :plug_ins
 bf = embed.add_file_reference(ext.product_reference, true)
 bf.settings = { 'ATTRIBUTES' => ['RemoveHeadersOnCopy'] }
+# 放到 Flutter 的「Thin Binary」脚本之前，否则 Xcode 报「Cycle inside Runner」
+app.build_phases.delete(embed)
+thin = app.build_phases.index { |ph| ph.respond_to?(:name) && ph.name == 'Thin Binary' }
+app.build_phases.insert(thin || app.build_phases.size, embed)
 
 proj.save
 puts '已加上 VocBroadcast 扩展'
