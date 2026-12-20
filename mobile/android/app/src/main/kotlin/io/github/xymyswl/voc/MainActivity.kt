@@ -37,6 +37,8 @@ object VocNative {
 class MainActivity : FlutterActivity() {
     private var pendingMic: MethodChannel.Result? = null
     private var pendingShare: MethodChannel.Result? = null
+    /** 选图片（第 104 项，聊天发图） */
+    private var pendingPick: MethodChannel.Result? = null
     /** 开摄像头时自己的小画面（第 104 项） */
     private var cameraPreview: io.flutter.view.TextureRegistry.SurfaceProducer? = null
     private var pendingCamera: Boolean? = null
@@ -137,6 +139,17 @@ class MainActivity : FlutterActivity() {
                         }
                     }
                 }
+                // 选一张图片：转成 JPEG（最长边 4096，按照片方向转正，不带位置等信息）放进缓存目录，返回路径
+                "pickImage" -> {
+                    if (pendingPick != null) {
+                        result.error("busy", "busy", null)
+                    } else {
+                        pendingPick = result
+                        val i = Intent(Intent.ACTION_GET_CONTENT).setType("image/*").addCategory(Intent.CATEGORY_OPENABLE)
+                        @Suppress("DEPRECATION")
+                        startActivityForResult(i, REQ_PICK)
+                    }
+                }
                 "shareStop" -> {
                     ShareController.stop()
                     cameraPreview?.release()
@@ -191,6 +204,24 @@ class MainActivity : FlutterActivity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         @Suppress("DEPRECATION")
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQ_PICK) {
+            val r = pendingPick ?: return
+            pendingPick = null
+            val uri = data?.data
+            if (resultCode != RESULT_OK || uri == null) {
+                r.success(null)
+                return
+            }
+            Thread {
+                try {
+                    val path = ImagePick.toJpeg(this, uri)
+                    runOnUiThread { r.success(path) }
+                } catch (e: Exception) {
+                    runOnUiThread { r.error("image", e.message ?: e.toString(), null) }
+                }
+            }.start()
+            return
+        }
         if (requestCode == REQ_SCREEN) {
             if (resultCode == RESULT_OK && data != null) {
                 startShareService("screen", resultCode, data)
@@ -231,5 +262,6 @@ class MainActivity : FlutterActivity() {
         private const val REQ_MIC = 1001
         private const val REQ_SCREEN = 1002
         private const val REQ_CAMERA = 1003
+        private const val REQ_PICK = 1004
     }
 }

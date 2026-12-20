@@ -171,12 +171,13 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: 4),
         child: Row(children: [
-          Avatar(name: u.name, id: u.id, size: 30, speaking: speaking && !u.muted),
+          Avatar(name: u.name, id: u.id, size: 30, speaking: speaking && !u.muted, image: voc.avatarOf(u), status: u.status),
           const SizedBox(width: 10),
           Expanded(
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Text.rich(TextSpan(children: [
-                TextSpan(text: u.name),
+                TextSpan(text: u.name, style: TextStyle(color: nameColor(u.color))),
+                if (u.title != null && u.title!.isNotEmpty) TextSpan(text: '  ${u.title}', style: const TextStyle(color: VocColors.dim, fontSize: 12)),
                 if (isMe) TextSpan(text: ' ${t('me')}', style: const TextStyle(color: VocColors.dim)),
                 if (c.commander == u.id) const WidgetSpan(child: Padding(padding: EdgeInsets.only(left: 6), child: Icon(Icons.campaign_rounded, size: 16, color: VocColors.violet))),
               ])),
@@ -389,6 +390,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             ),
             ListTile(leading: const Icon(Icons.logout_rounded), title: Text(t('sign_out')), onTap: () {
               Navigator.pop(c);
+              voc.clearMedia();
               voc.cmd('logout');
             }),
             ListTile(leading: const Icon(Icons.key_off_rounded), title: Text(t('forget_code')), onTap: () {

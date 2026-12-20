@@ -1,6 +1,7 @@
 import AVFoundation
 import Darwin
 import Flutter
+import PhotosUI
 import ReplayKit
 import UIKit
 import VideoToolbox
@@ -133,6 +134,9 @@ class VocNativePlugin: NSObject, FlutterPlugin {
           }
         }
       }
+    // 选一张图片（第 104 项，聊天发图）：转成 JPEG 放进临时目录，返回路径；取消返回 nil
+    case "pickImage":
+      ImagePicker.shared.pick { r in DispatchQueue.main.async { result(r) } }
     case "shareStop":
       camera?.stop()
       camera = nil
@@ -509,6 +513,58 @@ final class CameraSharer: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
 }
 
 /// 弹出系统的「屏幕录制 / 直播」选择框，默认选中 VOC 的扩展
+/// 聊天发图片（第 104 项）：系统相册选一张 → 按方向转正、最长边不超过 4096 → JPEG（不带拍摄位置等信息）
+/// 写进临时目录的 voc-pick-*.jpg（Rust 层读完就删）
+final class ImagePicker: NSObject, PHPickerViewControllerDelegate {
+  static let shared = ImagePicker()
+  private var done: ((Any?) -> Void)?
+
+  func pick(_ done: @escaping (Any?) -> Void) {
+    guard self.done == nil else { done(FlutterError(code: "busy", message: "busy", details: nil)); return }
+    var cfg = PHPickerConfiguration()
+    cfg.filter = .images
+    cfg.selectionLimit = 1
+    let p = PHPickerViewController(configuration: cfg)
+    p.delegate = self
+    let root = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first?.rootViewController
+    guard let root else { done(FlutterError(code: "image", message: "no window", details: nil)); return }
+    self.done = done
+    var top = root
+    while let next = top.presentedViewController { top = next }
+    top.present(p, animated: true)
+  }
+
+  func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
+    picker.dismiss(animated: true)
+    let finish = done
+    done = nil
+    guard let item = results.first?.itemProvider, item.canLoadObject(ofClass: UIImage.self) else { finish?(nil); return }
+    item.loadObject(ofClass: UIImage.self) { obj, err in
+      guard let img = obj as? UIImage else {
+        finish?(FlutterError(code: "image", message: err?.localizedDescription ?? "not an image", details: nil))
+        return
+      }
+      let maxSide: CGFloat = 4096
+      let s = min(1, maxSide / max(img.size.width, img.size.height))
+      let size = CGSize(width: floor(img.size.width * s), height: floor(img.size.height * s))
+      let fmt = UIGraphicsImageRendererFormat()
+      fmt.scale = 1
+      let out = UIGraphicsImageRenderer(size: size, format: fmt).image { _ in img.draw(in: CGRect(origin: .zero, size: size)) }
+      guard let jpg = out.jpegData(compressionQuality: 0.85) else {
+        finish?(FlutterError(code: "image", message: "encode failed", details: nil))
+        return
+      }
+      let url = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("voc-pick-\(Int(Date().timeIntervalSince1970 * 1000)).jpg")
+      do {
+        try jpg.write(to: url)
+        finish?(url.path)
+      } catch {
+        finish?(FlutterError(code: "image", message: error.localizedDescription, details: nil))
+      }
+    }
+  }
+}
+
 func showBroadcastPicker() {
   let picker = RPSystemBroadcastPickerView(frame: CGRect(x: 0, y: 0, width: 1, height: 1))
   picker.preferredExtension = "io.github.xymyswl.voc.broadcast"

@@ -20,7 +20,8 @@ typedef _FreeD = void Function(Pointer<Utf8>);
 
 class Member {
   Member(Map<String, dynamic> j)
-      : id = j['id'] as int,
+      : _j = j,
+        id = j['id'] as int,
         name = j['name'] as String,
         channel = j['channel'] as int?,
         muted = j['muted'] as bool,
@@ -31,6 +32,7 @@ class Member {
         changed = (j['changed'] as bool?) ?? false,
         safety = j['safety'] as String?,
         route = j['route'] == null ? null : Route(j['route'] as Map<String, dynamic>);
+  final Map<String, dynamic> _j;
   final int id;
   final String name;
   final int? channel;
@@ -45,6 +47,13 @@ class Member {
 
   /// 和他的线路（同频道才有，第 104 项）
   final Route? route;
+
+  /// 资料（第 104 项）：0 在线 / 1 离开 / 2 勿扰，自定义状态文字，名字颜色编号，称号，头像指纹
+  late final int status = (_j['status'] as int?) ?? 0;
+  late final String? statusText = _j['status_text'] as String?;
+  late final int? color = _j['color'] as int?;
+  late final String? title = _j['title'] as String?;
+  late final String? avatar = _j['avatar'] as String?;
 }
 
 /// 线路：现在走的（direct / via / punching / server）和我手动选的（auto / direct / server）
@@ -75,15 +84,59 @@ class Channel {
 class ChatLine {
   ChatLine(Map<String, dynamic> j)
       : system = j['kind'] == 'system',
+        isImage = j['kind'] == 'image',
         from = j['from'] as String,
         fromId = j['from_id'] as int,
         text = j['text'] as String,
         ts = j['ts'] as int,
         mine = j['mine'] as bool,
-        edited = j['edited'] as bool;
-  final bool system, mine, edited;
+        edited = j['edited'] as bool,
+        key = (j['key'] as List?)?.map((e) => e as int).toList(),
+        replyName = (j['reply'] as Map?)?['name'] as String?,
+        replyText = (j['reply'] as Map?)?['text'] as String?,
+        reactions = ((j['reactions'] as List?) ?? []).map((r) => (r[0] as String, (r[1] as List).map((e) => e as int).toList())).toList(),
+        poll = j['poll'] == null ? null : Poll(j['poll'] as Map<String, dynamic>),
+        image = j['image'] == null ? null : ImageInfo(j['image'] as Map<String, dynamic>);
+  final bool system, isImage, mine, edited;
   final String from, text;
   final int fromId, ts;
+
+  /// [发送者, 编号]：回复 / 编辑 / 撤回 / 回应 / 投票 / 取图片用（旧版本发来的没有）
+  final List<int>? key;
+  final String? replyName, replyText;
+  final List<(String, List<int>)> reactions;
+  final Poll? poll;
+  final ImageInfo? image;
+}
+
+/// 投票：每个人（编号）投了哪几项
+class Poll {
+  Poll(Map<String, dynamic> j)
+      : question = j['question'] as String,
+        options = (j['options'] as List).map((e) => e as String).toList(),
+        multi = j['multi'] as bool,
+        closed = j['closed'] as bool,
+        votes = (j['votes'] as Map).map((k, v) => MapEntry(int.parse(k as String), (v as List).map((e) => e as int).toList()));
+  final String question;
+  final List<String> options;
+  final bool multi, closed;
+  final Map<int, List<int>> votes;
+
+  int count(int option) => votes.values.where((v) => v.contains(option)).length;
+}
+
+/// 图片：receiving / sending / ready / failed
+class ImageInfo {
+  ImageInfo(Map<String, dynamic> j)
+      : state = j['state'] as String,
+        got = j['got'] as int,
+        total = j['total'] as int,
+        width = j['width'] as int,
+        height = j['height'] as int,
+        error = j['error'] as String?;
+  final String state;
+  final int got, total, width, height;
+  final String? error;
 }
 
 class DmThread {
@@ -149,6 +202,49 @@ class Voc extends ChangeNotifier {
 
   /// 我的安全码（第 103 项）
   String get mySafety => (_s['my_safety'] as String?) ?? '';
+
+  // ---- 第 104 项：聊天图片、头像（只在内存里，退出登录就没了） ----
+  final Map<String, Uint8List> _images = {};
+  final Map<int, (String, Uint8List)> _avatars = {};
+
+  /// 收好的（或自己发的）图片
+  Uint8List? imageOf(List<int> key) {
+    final k = '${key[0]}:${key[1]}';
+    final c = _images[k];
+    if (c != null) return c;
+    final r = cmdRaw({'op': 'image', 'from': key[0], 'id': key[1]});
+    final b64 = r['b64'] as String?;
+    if (b64 == null) return null;
+    return _images[k] = base64Decode(b64);
+  }
+
+  /// 某人的头像（指纹变了才重新取）
+  Uint8List? avatarOf(Member u) {
+    final fp = u.avatar;
+    if (fp == null) return null;
+    final c = _avatars[u.id];
+    if (c != null && c.$1 == fp) return c.$2;
+    final r = cmdRaw({'op': 'avatar', 'user': u.id});
+    final b64 = r['b64'] as String?;
+    if (b64 == null) return null;
+    final b = base64Decode(b64);
+    _avatars[u.id] = (fp, b);
+    return b;
+  }
+
+  /// 选一张图：原生那边转成 JPEG（去掉位置等信息）放进缓存目录，返回路径；取消返回 null
+  Future<String?> pickImage() async {
+    try {
+      return await _ch.invokeMethod<String>('pickImage');
+    } on PlatformException catch (e) {
+      throw e.message ?? e.code;
+    }
+  }
+
+  void clearMedia() {
+    _images.clear();
+    _avatars.clear();
+  }
 
   /// P2P 直连、帮队友中转、共享只走 P2P（第 104 项）
   bool get p2p => (_s['p2p'] as bool?) ?? true;
