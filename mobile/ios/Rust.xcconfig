@@ -6,3 +6,5 @@ OTHER_LDFLAGS = $(inherited) -force_load "$(VOC_RUST_LIB)" -lc++ -framework Audi
 STRIP_STYLE = non-global
 // Debug 时 Xcode 默认把 App 的代码编进单独的 Runner.debug.dylib，它看不到链接进主程序的 Rust 函数（Swift 直接调用时链接失败）：关掉
 ENABLE_DEBUG_DYLIB = NO
+// 模拟器只编 arm64（Rust 层只编了 aarch64-apple-ios-sim；Intel 的模拟器切片链接不到 Rust 函数）
+EXCLUDED_ARCHS[sdk=iphonesimulator*] = x86_64
