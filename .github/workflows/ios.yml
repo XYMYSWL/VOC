@@ -30,6 +30,10 @@ jobs:
         run: |
           git clone --depth 1 --branch "$FLUTTER_VERSION" https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
           echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+      - name: 加屏幕共享扩展（ReplayKit 广播上传扩展）
+        run: |
+          ruby -e 'require "xcodeproj"' 2>/dev/null || sudo gem install xcodeproj --no-document
+          ruby mobile/ios/add_broadcast_extension.rb
       - name: 编 .ipa（不签名）
         working-directory: mobile
         run: |
@@ -38,6 +42,8 @@ jobs:
           flutter build ios --release --no-codesign
           # Rust 的函数要留在 App 里（Dart 靠名字找）
           nm -gU build/ios/iphoneos/Runner.app/Runner | grep -E ' _voc_(init|cmd|poll|live|free)$'
+          # 屏幕共享扩展要打进 App
+          ls build/ios/iphoneos/Runner.app/PlugIns/VocBroadcast.appex
           mkdir -p ipa/Payload
           cp -R build/ios/iphoneos/Runner.app ipa/Payload/
           (cd ipa && zip -qry ../VOC-unsigned.ipa Payload)

@@ -126,8 +126,8 @@ class Voc extends ChangeNotifier {
   /// 摄像头、看别人的画面：Android 和 iOS 都有
   bool get canVideo => Platform.isAndroid || Platform.isIOS;
 
-  /// 共享屏幕：iOS 要单独的 ReplayKit 扩展，还没做
-  bool get canShareScreen => Platform.isAndroid;
+  /// 共享屏幕：Android 用系统录屏；iOS 用 ReplayKit 扩展（弹系统的「屏幕录制」框）
+  bool get canShareScreen => Platform.isAndroid || Platform.isIOS;
 
   /// 启动 Rust 层。lang：zh / en / ja
   Future<void> start(String lang) async {
@@ -211,6 +211,11 @@ class Voc extends ChangeNotifier {
         notifyListeners();
       case 'shareStopped':
         cmd('share_stop');
+      case 'screenShareStarted':
+        // iOS：系统的屏幕录制扩展连上来了，开始共享
+        final a = call.arguments as Map;
+        final w = a['width'] as int, h = a['height'] as int;
+        cmd('share_start', {'camera': false, 'height': w < h ? w : h, 'fps': 30, 'bps': 4000000});
     }
   }
 

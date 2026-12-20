@@ -1,5 +1,7 @@
 import AVFoundation
+import Darwin
 import Flutter
+import ReplayKit
 import UIKit
 import VideoToolbox
 
@@ -28,10 +30,19 @@ class VocNativePlugin: NSObject, FlutterPlugin {
   private let channel: FlutterMethodChannel
   private var players: [Int: VideoPlayer] = [:]
   private var camera: CameraSharer?
+  private let broadcast = BroadcastServer()
 
   init(textures: FlutterTextureRegistry, channel: FlutterMethodChannel) {
     self.textures = textures
     self.channel = channel
+    super.init()
+    broadcast.onStart = { [weak self] w, h in
+      self?.channel.invokeMethod("screenShareStarted", arguments: ["width": w, "height": h])
+    }
+    broadcast.onStop = { [weak self] in
+      self?.channel.invokeMethod("shareStopped", arguments: nil)
+    }
+    broadcast.start()
   }
 
   static func register(with registrar: FlutterPluginRegistrar) {
@@ -103,6 +114,12 @@ class VocNativePlugin: NSObject, FlutterPlugin {
     case "shareStop":
       camera?.stop()
       camera = nil
+      broadcast.stopCurrent()
+      result(nil)
+    case "shareScreen":
+      // 系统只允许用户自己点「开始直播」：弹出系统的广播选择框（选好 VOC），扩展连上来后再通知 Dart
+      broadcast.allow()
+      showBroadcastPicker()
       result(nil)
     default:
       result(FlutterMethodNotImplemented)
@@ -428,5 +445,137 @@ final class CameraSharer: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate
     out.withUnsafeBytes { b in
       voc_share_push(b.bindMemory(to: UInt8.self).baseAddress, b.count, key, 0, UInt32(width), UInt32(height))
     }
+  }
+}
+
+/// 弹出系统的「屏幕录制 / 直播」选择框，默认选中 VOC 的扩展
+func showBroadcastPicker() {
+  let picker = RPSystemBroadcastPickerView(frame: CGRect(x: 0, y: 0, width: 1, height: 1))
+  picker.preferredExtension = "io.github.xymyswl.voc.broadcast"
+  picker.showsMicrophoneButton = false
+  picker.isHidden = true
+  let window = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first
+  window?.addSubview(picker)
+  for v in picker.subviews {
+    (v as? UIButton)?.sendActions(for: .allTouchEvents)
+  }
+  DispatchQueue.main.asyncAfter(deadline: .now() + 3) { picker.removeFromSuperview() }
+}
+
+/// 收 iOS 屏幕共享扩展（VocBroadcast）发来的画面：本机回环 127.0.0.1:47878，只在用户刚点过「共享屏幕」后的两分钟内接受连接。
+/// 每帧：长度（4）| 关键帧（1）| 宽（2）| 高（2）| Annex B 码流；交给 Rust 层发送。回给扩展：1 = 要关键帧；2 + 4 字节 = 码率
+final class BroadcastServer {
+  static let port: UInt16 = 47878
+  var onStart: ((Int, Int) -> Void)?
+  var onStop: (() -> Void)?
+  private let lock = NSLock()
+  private var conn: Int32 = -1
+  private var allowUntil = Date.distantPast
+
+  func allow() {
+    lock.lock()
+    allowUntil = Date().addingTimeInterval(120)
+    lock.unlock()
+  }
+
+  func stopCurrent() {
+    lock.lock()
+    let c = conn
+    conn = -1
+    allowUntil = .distantPast
+    lock.unlock()
+    if c >= 0 { shutdown(c, SHUT_RDWR) }
+  }
+
+  func start() {
+    let t = Thread { [weak self] in self?.serve() }
+    t.name = "voc-broadcast"
+    t.start()
+  }
+
+  private func serve() {
+    let s = socket(AF_INET, SOCK_STREAM, 0)
+    guard s >= 0 else { return }
+    var on: Int32 = 1
+    setsockopt(s, SOL_SOCKET, SO_REUSEADDR, &on, socklen_t(MemoryLayout<Int32>.size))
+    var addr = sockaddr_in()
+    addr.sin_family = sa_family_t(AF_INET)
+    addr.sin_port = BroadcastServer.port.bigEndian
+    addr.sin_addr.s_addr = inet_addr("127.0.0.1")
+    let ok = withUnsafePointer(to: &addr) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(s, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) } }
+    guard ok == 0, listen(s, 1) == 0 else {
+      close(s)
+      return
+    }
+    while true {
+      let c = accept(s, nil, nil)
+      if c < 0 {
+        usleep(100_000)
+        continue
+      }
+      setsockopt(c, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
+      lock.lock()
+      let allowed = Date() < allowUntil
+      if allowed { conn = c }
+      lock.unlock()
+      guard allowed else {
+        close(c)
+        continue
+      }
+      handle(c)
+      lock.lock()
+      conn = -1
+      lock.unlock()
+      close(c)
+      DispatchQueue.main.async { self.onStop?() }
+    }
+  }
+
+  private func handle(_ c: Int32) {
+    var hdr = [UInt8](repeating: 0, count: 9)
+    var buf = [UInt8]()
+    var started = false
+    var lastRate = Date.distantPast
+    while true {
+      guard BroadcastServer.readFull(c, &hdr, 9) else { return }
+      let n = Int(hdr[0]) << 24 | Int(hdr[1]) << 16 | Int(hdr[2]) << 8 | Int(hdr[3])
+      let key = hdr[4] != 0
+      let w = Int(hdr[5]) << 8 | Int(hdr[6])
+      let h = Int(hdr[7]) << 8 | Int(hdr[8])
+      guard n > 0, n < 16 << 20 else { return }
+      if buf.count < n { buf = [UInt8](repeating: 0, count: n) }
+      guard BroadcastServer.readFull(c, &buf, n) else { return }
+      if !started {
+        started = true
+        DispatchQueue.main.async { self.onStart?(w, h) }
+      }
+      buf.withUnsafeBufferPointer { voc_share_push($0.baseAddress, n, key, 0, UInt32(w), UInt32(h)) }
+      if voc_share_key_requested() { _ = BroadcastServer.writeFull(c, [1]) }
+      if Date().timeIntervalSince(lastRate) >= 1 {
+        lastRate = Date()
+        let t = voc_share_target_bps()
+        if t > 0 { _ = BroadcastServer.writeFull(c, [2, UInt8(t >> 24), UInt8(t >> 16 & 0xFF), UInt8(t >> 8 & 0xFF), UInt8(t & 0xFF)]) }
+      }
+    }
+  }
+
+  static func readFull(_ fd: Int32, _ buf: inout [UInt8], _ count: Int) -> Bool {
+    var off = 0
+    while off < count {
+      let n = buf.withUnsafeMutableBytes { read(fd, $0.baseAddress! + off, count - off) }
+      if n <= 0 { return false }
+      off += n
+    }
+    return true
+  }
+
+  static func writeFull(_ fd: Int32, _ data: [UInt8]) -> Bool {
+    var off = 0
+    while off < data.count {
+      let n = data.withUnsafeBytes { write(fd, $0.baseAddress! + off, data.count - off) }
+      if n <= 0 { return false }
+      off += n
+    }
+    return true
   }
 }

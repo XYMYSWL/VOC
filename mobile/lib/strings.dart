@@ -73,7 +73,7 @@ const Map<String, List<String>> _t = {
   'camera': ['打开摄像头', 'Turn on camera', 'カメラをオン'],
   'stop_camera': ['关掉摄像头', 'Turn off camera', 'カメラをオフ'],
   'share_failed': ['开不了：{e}', 'Couldn’t start: {e}', '開始できませんでした：{e}'],
-  'about': ['VOC 手机版 · 语音、文字聊天、摄像头、看共享；Android 还能共享屏幕。', 'VOC for phones · voice, text chat, camera and watching shares. Android can also share its screen.', 'VOC モバイル版・音声、テキストチャット、カメラ、共有の視聴。Android は画面共有もできます。'],
+  'about': ['VOC 手机版 · 语音、文字聊天、屏幕共享、摄像头、看别人的共享。', 'VOC for phones · voice, text chat, screen sharing, camera and watching shares.', 'VOC モバイル版・音声、テキストチャット、画面共有、カメラ、共有の視聴。'],
 };
 
 String t(String key, [Map<String, Object> args = const {}]) {
