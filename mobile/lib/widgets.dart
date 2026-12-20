@@ -1,9 +1,11 @@
 // 几个通用的小部件：应用图标、头像
+import 'dart:ui' as ui;
+
 import 'package:material_ui/material_ui.dart';
 
 import 'main.dart';
 
-/// 「声纹 V」：七根竖线，青 → 紫渐变（和电脑版应用图标一样）
+/// 「声纹 V」：深色圆角底板上七根竖线沿 V 字排开，青 → 蓝紫 → 紫（和电脑版应用图标同一套比例，120 网格）
 class VocLogo extends StatelessWidget {
   const VocLogo({super.key, this.size = 64});
   final double size;
@@ -13,26 +15,23 @@ class VocLogo extends StatelessWidget {
 }
 
 class _LogoPainter extends CustomPainter {
+  static const _lens = [40.0, 30.0, 36.0, 28.0, 36.0, 30.0, 40.0];
+
   @override
-  void paint(Canvas canvas, Size s) {
-    final r = RRect.fromRectAndRadius(Offset.zero & s, Radius.circular(s.width * 0.22));
+  void paint(Canvas canvas, Size size) {
+    final s = size.width / 120;
+    final rect = Offset.zero & size;
     canvas.drawRRect(
-      r,
-      Paint()
-        ..shader = const LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [Color(0xFF1D2436), Color(0xFF0F121B)])
-            .createShader(Offset.zero & s),
+      RRect.fromRectAndRadius(rect, Radius.circular(28 * s)),
+      Paint()..shader = const LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [Color(0xFF1D2436), Color(0xFF0F121B)]).createShader(rect),
     );
-    const heights = [0.30, 0.42, 0.56, 0.68, 0.56, 0.42, 0.30];
-    const tops = [0.24, 0.26, 0.28, 0.30, 0.28, 0.26, 0.24];
-    final w = s.width * 0.062, gap = s.width * 0.095, x0 = s.width / 2 - gap * 3;
-    final paint = Paint()
-      ..strokeWidth = w
-      ..strokeCap = StrokeCap.round
-      ..shader = const LinearGradient(colors: [VocColors.teal, VocColors.accent, VocColors.violet]).createShader(Offset.zero & s);
+    final bars = Paint()
+      ..shader = ui.Gradient.linear(Offset(20 * s, 14 * s), Offset(100 * s, 104 * s), const [VocColors.teal, VocColors.accent, VocColors.violet], const [0, 0.55, 1]);
     for (var i = 0; i < 7; i++) {
-      final x = x0 + gap * i;
-      final y0 = s.height * tops[i] + w / 2;
-      canvas.drawLine(Offset(x, y0), Offset(x, y0 + s.height * heights[i] - w), paint);
+      final cy = 43 + (3 - (i - 3).abs()) * 13.5;
+      final x = 21.5 + i * 12.6;
+      final r = Rect.fromLTWH(x * s, (cy - _lens[i] / 2) * s, 7.4 * s, _lens[i] * s);
+      canvas.drawRRect(RRect.fromRectAndRadius(r, Radius.circular(3.7 * s)), bars);
     }
   }
 

@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 自适应图标前景：「声纹 V」七根竖线，青 → 蓝紫 → 紫（和 deploy/windows/make-icons.ps1 同一套比例，第 100 项） -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <path android:pathData="M30.90,34.02 A2.22,2.22 0 0,1 35.34,34.02 V53.58 A2.22,2.22 0 0,1 30.90,53.58 Z M38.46,45.12 A2.22,2.22 0 0,1 42.90,45.12 V58.68 A2.22,2.22 0 0,1 38.46,58.68 Z M46.02,51.42 A2.22,2.22 0 0,1 50.46,51.42 V68.58 A2.22,2.22 0 0,1 46.02,68.58 Z M53.58,61.92 A2.22,2.22 0 0,1 58.02,61.92 V74.28 A2.22,2.22 0 0,1 53.58,74.28 Z M61.14,51.42 A2.22,2.22 0 0,1 65.58,51.42 V68.58 A2.22,2.22 0 0,1 61.14,68.58 Z M68.70,45.12 A2.22,2.22 0 0,1 73.14,45.12 V58.68 A2.22,2.22 0 0,1 68.70,58.68 Z M76.26,34.02 A2.22,2.22 0 0,1 80.70,34.02 V53.58 A2.22,2.22 0 0,1 76.26,53.58 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="linear"
+                android:startX="30.0" android:startY="26.4"
+                android:endX="78.0" android:endY="80.4">
+                <item android:offset="0" android:color="#FF3BE0C8"/>
+                <item android:offset="0.55" android:color="#FF6F7BFF"/>
+                <item android:offset="1" android:color="#FFC06BFF"/>
+            </gradient>
+        </aapt:attr>
+    </path>
+</vector>

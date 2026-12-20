@@ -2,7 +2,8 @@
 # 第 99-5 项：方案 A「声纹 V」——深色圆角底板上，长短不一的声波竖线沿字母 V 的两笔排开，青 → 蓝紫 → 紫渐变。
 # 按尺寸分三版：48 px 以上七根竖线；24～44 px 五根更粗的竖线；16 px 按像素对齐单独画、不带底板。
 # 任务栏 / 托盘用不带底板的版本，渐变深一点，深色、浅色任务栏上都看得清。设计稿：界面重构\应用图标-方案A.html
-param([string]$OutDir = "")
+# -MobileDir <mobile 目录>：改为生成手机版的图标（第 100 项：iOS 的 AppIcon 各尺寸、Android 的 mipmap），不动 Windows 的
+param([string]$OutDir = "", [string]$MobileDir = "")
 Add-Type -AssemblyName System.Drawing
 $ErrorActionPreference = "Stop"
 if (-not $OutDir) { $OutDir = if ($PSScriptRoot) { Join-Path $PSScriptRoot "Assets" } else { Join-Path (Get-Location) "deploy\windows\Assets" } }
@@ -47,7 +48,8 @@ function Save-Bitmap($bmp, [string]$path) {
     Remove-Item $tmp
 }
 
-function New-VocIcon([int]$size, [string]$path, [bool]$plate = $true) {
+# corner：底板圆角（120 网格）；0 = 方形铺满（iOS 自己裁圆角，图标不能透明）
+function New-VocIcon([int]$size, [string]$path, [bool]$plate = $true, [float]$corner = 28) {
     $bmp = New-Object System.Drawing.Bitmap $size, $size
     $g = [System.Drawing.Graphics]::FromImage($bmp)
     $g.SmoothingMode = "AntiAlias"
@@ -69,11 +71,13 @@ function New-VocIcon([int]$size, [string]$path, [bool]$plate = $true) {
     }
     $s = $size / 120.0
     if ($plate) {
-        $gp = RoundRect 0 0 $size $size (28 * $s)
+        $gp = RoundRect 0 0 $size $size ($corner * $s)
         $bg = New-Object System.Drawing.Drawing2D.LinearGradientBrush (New-Object System.Drawing.PointF 0, 0), (New-Object System.Drawing.PointF 0, $size), (C "1D2436"), (C "0F121B")
         $g.FillPath($bg, $gp)
-        $edge = RoundRect (0.75 * $s) (0.75 * $s) ($size - 1.5 * $s) ($size - 1.5 * $s) (27.3 * $s)
-        $g.DrawPath((New-Object System.Drawing.Pen (C "FFFFFF" 23), ([Math]::Max(1.0, 1.5 * $s))), $edge)
+        if ($corner -gt 0) {
+            $edge = RoundRect (0.75 * $s) (0.75 * $s) ($size - 1.5 * $s) ($size - 1.5 * $s) (($corner - 0.7) * $s)
+            $g.DrawPath((New-Object System.Drawing.Pen (C "FFFFFF" 23), ([Math]::Max(1.0, 1.5 * $s))), $edge)
+        }
         $brush = GradBrush $s 20 14 100 104 (C "3BE0C8") (C "6F7BFF") (C "C06BFF")
     } else {
         $brush = GradBrush $s 10 10 110 110 (C "14B8A6") (C "6366F1") (C "A855F7")
@@ -101,6 +105,23 @@ function New-VocIcon([int]$size, [string]$path, [bool]$plate = $true) {
     $g.Dispose()
     Save-Bitmap $bmp $path
     $bmp.Dispose()
+}
+
+if ($MobileDir) {
+    $m = (Resolve-Path $MobileDir).Path
+    # iOS：AppIcon.appiconset 里每个文件按像素尺寸画（方形铺满）
+    $set = Join-Path $m "ios\Runner\Assets.xcassets\AppIcon.appiconset"
+    foreach ($f in Get-ChildItem $set -Filter "Icon-App-*.png") {
+        if ($f.Name -match 'Icon-App-([\d.]+)x[\d.]+@(\d)x\.png') {
+            New-VocIcon ([int][Math]::Round([double]$Matches[1] * [int]$Matches[2])) $f.FullName $true 0
+        }
+    }
+    # Android：旧式方形图标（Android 8 起用 mipmap-anydpi-v26 里的自适应图标，这些只是备用）
+    foreach ($d in @(@("mdpi", 48), @("hdpi", 72), @("xhdpi", 96), @("xxhdpi", 144), @("xxxhdpi", 192))) {
+        New-VocIcon $d[1] (Join-Path $m "android\app\src\main\res\mipmap-$($d[0])\ic_launcher.png")
+    }
+    Write-Host "手机版图标已生成到 $m"
+    return
 }
 
 New-VocIcon 256 (Join-Path $out "icon-256.png")
