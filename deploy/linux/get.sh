@@ -15,9 +15,9 @@
 #
 # 安全：经镜像 / 自定义地址下载时必须能校验 SHA-256，否则停止安装（0.6 起；以前会跳过校验继续装）。
 #
-# 直连 GitHub 下载失败时自动改走国内加速镜像（ghfast.top、gh-proxy.org、gh-proxy.com）。
+# 直连 GitHub 下载失败时自动依次改走国内加速镜像（gh-proxy.org、edgeone.gh-proxy.com、gh.noki.icu 等，见下面的 MIRRORS）。
 # 服务器连不上 GitHub 时，脚本本身也可以经镜像下载：
-#   curl -fsSL https://ghfast.top/https://github.com/XYMYSWL/VOC/releases/latest/download/get.sh | sudo bash
+#   curl -fsSL https://gh-proxy.org/https://github.com/XYMYSWL/VOC/releases/latest/download/get.sh | sudo bash
 #
 # 装好后也可以直接用 `sudo voc upgrade` 升级。
 
@@ -38,9 +38,12 @@ command -v tar >/dev/null 2>&1 || die "需要 tar"
 
 if command -v curl >/dev/null 2>&1; then
     fetch() { curl -fL --retry 3 --connect-timeout 15 -sS -o "$2" "$1"; }
+    # 镜像：连不上就快点换下一个（9 个镜像，每个都等 15 秒 × 4 次太久）
+    fetch_mirror() { curl -fL --retry 1 --connect-timeout 8 -sS -o "$2" "$1"; }
     fetch_text() { curl -fsSL --connect-timeout 15 "$1"; }
 elif command -v wget >/dev/null 2>&1; then
     fetch() { wget -q -O "$2" "$1"; }
+    fetch_mirror() { wget -q -T 15 -t 2 -O "$2" "$1"; }
     fetch_text() { wget -q -O - "$1"; }
 else
     die "需要 curl 或 wget（例如：apt install curl / yum install curl）"
@@ -79,7 +82,8 @@ SHA="${VOC_SHA256:-$SHA}"
 SHA="$(printf '%s' "$SHA" | tr 'A-F' 'a-f')"
 
 info "下载 VOC 服务器 ${TAG:-$VERSION}"
-MIRRORS="https://ghfast.top/ https://gh-proxy.org/ https://gh-proxy.com/"
+# 2026-12-21 在国内实测能下、内容核对得上的（第 107 项）；ghfast.top 有的地方 DNS 拒绝解析，放后面
+MIRRORS="https://gh-proxy.org/ https://edgeone.gh-proxy.com/ https://gh.noki.icu/ https://cdn.gh-proxy.com/ https://ghfile.geekertao.top/ https://hk.gh-proxy.com/ https://gh-proxy.com/ https://ghfast.top/ https://ghproxy.net/"
 # 是不是直接从 GitHub 下的（镜像 / 自己指定的地址都是第三方，必须有校验值）
 TRUSTED=1
 [ -n "${VOC_TARBALL_URL:-}" ] && TRUSTED=0
@@ -90,7 +94,7 @@ if ! fetch "$URL" "$TMP/$ASSET"; then
     if [ -z "${VOC_TARBALL_URL:-}" ]; then
         for m in $MIRRORS; do
             info "直连 GitHub 下载失败，改从镜像下载：$m"
-            if fetch "$m$URL" "$TMP/$ASSET"; then
+            if fetch_mirror "$m$URL" "$TMP/$ASSET"; then
                 ok=1
                 break
             fi
