@@ -31,6 +31,15 @@ class VocNativePlugin: NSObject, FlutterPlugin {
   private let channel: FlutterMethodChannel
   private var players: [Int: VideoPlayer] = [:]
   private var camera: CameraSharer?
+  /// 外放（true）/ 听筒：用户在设置里选的（第 109 项）
+  private var speakerOn = true
+
+  /// 带 defaultToSpeaker 时系统默认从扬声器放，overrideOutputAudioPort(.none) 也回不到听筒：用听筒就不带它
+  private func voiceOptions(bluetooth: Bool) -> AVAudioSession.CategoryOptions {
+    var o: AVAudioSession.CategoryOptions = speakerOn ? [.defaultToSpeaker] : []
+    if bluetooth { o.formUnion([.allowBluetooth, .allowBluetoothA2DP]) }
+    return o
+  }
   private let broadcast = BroadcastServer()
 
   init(textures: FlutterTextureRegistry, channel: FlutterMethodChannel) {
@@ -74,14 +83,15 @@ class VocNativePlugin: NSObject, FlutterPlugin {
     case "voice":
       let on = args["on"] as? Bool ?? false
       let s = AVAudioSession.sharedInstance()
+      speakerOn = args["speaker"] as? Bool ?? true
       if on {
         // 第 101 项：不再吞掉错误；麦克风是 0 声道时选内置麦克风再激活一次；把状态报给 Dart（写进日志）
         var notes: [String] = []
         do {
-          try s.setCategory(.playAndRecord, mode: .voiceChat, options: [.defaultToSpeaker, .allowBluetooth, .allowBluetoothA2DP])
+          try s.setCategory(.playAndRecord, mode: .voiceChat, options: voiceOptions(bluetooth: true))
         } catch {
           notes.append("setCategory: \(error.localizedDescription)")
-          do { try s.setCategory(.playAndRecord, mode: .voiceChat, options: [.defaultToSpeaker]) } catch { notes.append("setCategory(plain): \(error.localizedDescription)") }
+          do { try s.setCategory(.playAndRecord, mode: .voiceChat, options: voiceOptions(bluetooth: false)) } catch { notes.append("setCategory(plain): \(error.localizedDescription)") }
         }
         do { try s.setActive(true) } catch { notes.append("setActive: \(error.localizedDescription)") }
         if !s.isInputAvailable || s.inputNumberOfChannels == 0 {
@@ -101,8 +111,12 @@ class VocNativePlugin: NSObject, FlutterPlugin {
         result(nil)
       }
     case "speaker":
-      let on = args["on"] as? Bool ?? true
-      try? AVAudioSession.sharedInstance().overrideOutputAudioPort(on ? .speaker : .none)
+      speakerOn = args["on"] as? Bool ?? true
+      let s = AVAudioSession.sharedInstance()
+      if s.category == .playAndRecord { // 在语音里：马上切换；不在时下次进频道生效
+        try? s.setCategory(.playAndRecord, mode: .voiceChat, options: voiceOptions(bluetooth: true))
+        try? s.overrideOutputAudioPort(speakerOn ? .speaker : .none)
+      }
       result(nil)
     case "watchStart":
       let peer = args["peer"] as? Int ?? 0

@@ -14,6 +14,8 @@ Lang lang = systemLang();
 
 String langCode(Lang l) => switch (l) { Lang.zh => 'zh', Lang.en => 'en', Lang.ja => 'ja' };
 
+Lang langOf(String code) => switch (code) { 'zh' => Lang.zh, 'ja' => Lang.ja, 'en' => Lang.en, _ => systemLang() };
+
 const Map<String, List<String>> _t = {
   'tagline': ['和朋友开黑用的加密语音', 'Encrypted voice chat for gaming with friends', '友だちとゲームするための暗号化ボイスチャット'],
   'server': ['服务器地址', 'Server address', 'サーバーアドレス'],
@@ -54,6 +56,14 @@ const Map<String, List<String>> _t = {
   'push_to_talk': ['按键说话', 'Push to talk', 'プッシュトゥトーク'],
   'push_to_talk_desc': ['开着时只有按住按钮才发声；关着时说话自动发送', 'When on, you only transmit while holding the button. When off, your voice is sent automatically', 'オンにするとボタンを押している間だけ送信します。オフなら話すと自動で送信します'],
   'speaker': ['外放', 'Speaker', 'スピーカー'],
+  'denoise': ['降噪', 'Noise suppression', 'ノイズ抑制'],
+  'denoise_desc': ['压低风扇、键盘、马路这类背景声；唱歌、放乐器时可以关掉', 'Reduces background noise such as fans, keyboards and traffic. Turn it off for singing or instruments', 'ファン・キーボード・車などの雑音を抑えます。歌や楽器のときはオフに'],
+  'sensitivity': ['灵敏度', 'Sensitivity', '感度'],
+  'sens_auto': ['自动', 'Auto', '自動'],
+  'sens_manual': ['手动', 'Manual', '手動'],
+  'sens_auto_desc': ['自动判断什么时候在说话，白线跟着周围的噪音走。说话被截断，或噪音被发出去时，可以换成手动。', 'Detects when you are speaking; the white line follows the noise around you. Switch to manual if your words get cut off or noise gets through.', '話しているかを自動で判断し、白い線は周囲の雑音に合わせて動きます。声が途切れる、雑音が送られるときは手動にしてください。'],
+  'sens_manual_desc': ['说话时电平要超过白线，不说话时低于白线。周围吵就往右调。', 'The level should pass the white line when you speak and stay below it when you don’t. Move right in noisy places.', '話すと白い線を超え、黙ると下回るように調整します。周りがうるさいときは右へ。'],
+  'level_need_voice': ['进频道后这里会显示麦克风的实时音量', 'Join a channel to see your microphone level here', 'チャンネルに入ると、ここにマイクの音量が表示されます'],
   'speaker_desc': ['关掉就用听筒', 'Turn off to use the earpiece', 'オフで受話口を使います'],
   'language': ['语言', 'Language', '言語'],
   'sign_out': ['退出登录', 'Sign out', 'ログアウト'],
@@ -87,7 +97,13 @@ const Map<String, List<String>> _t = {
   'route_now_via': ['经 {x} 中转 {ms} ms', 'Via {x} {ms} ms', '{x} 経由 {ms} ms'],
   'route_now_punching': ['正在打洞…', 'Connecting directly…', '直接接続を試行中…'],
   'route_now_server': ['经服务器', 'Via server', 'サーバー経由'],
-  'route_title': ['和 {x} 的线路', 'Connection with {x}', '{x} との経路'],
+  'member_options': ['音量和线路', 'Volume and connection', '音量と経路'],
+  'volume': ['音量', 'Volume', '音量'],
+  'volume_voice': ['说话', 'Voice', '声'],
+  'volume_share': ['共享的声音', 'Shared audio', '共有の音声'],
+  'volume_music': ['伴奏', 'Music', 'BGM'],
+  'volume_help': ['只影响你自己听到的，会一直记住。', 'Only changes what you hear, and is remembered.', '自分に聞こえる音量だけが変わり、次回も保存されます。'],
+  'route_title': ['线路', 'Connection', '経路'],
   'voice_route': ['语音', 'Voice', '音声'],
   'video_route': ['画面（共享 / 观看）', 'Video (sharing / watching)', '映像（共有 / 視聴）'],
   'route_auto': ['自动', 'Auto', '自動'],
@@ -95,7 +111,7 @@ const Map<String, List<String>> _t = {
   'route_server': ['走服务器', 'Server', 'サーバー'],
   'hide_ip': ['不和他直连（不透露 IP）', 'Don’t connect directly (hide IP)', '直接接続しない（IP を隠す）'],
   'hide_ip_desc': ['你们俩互相看不到对方的 IP：不打洞，语音、画面都不直连', 'Neither of you sees the other’s IP: no direct connection for voice or video', 'お互いの IP が見えなくなります。音声も映像も直接接続しません'],
-  'route_help': ['长按名字打开这里。自动：能直连就直连，不稳时改走服务器或队友中转。强制直连：打通了就一直直连，打不通时仍走服务器。', 'Long-press a name to open this. Auto: direct when possible, server or a teammate relay when the connection is poor. Direct only: stay direct once connected; falls back to the server if a direct connection can’t be made.', '名前を長押しで開きます。自動：直接接続できればそれを使い、不安定ならサーバーか仲間経由に切り替えます。直接のみ：つながれば直接接続を使い続けます。つながらないときはサーバーを使います。'],
+  'route_help': ['自动：能直连就直连，不稳时改走服务器或队友中转。强制直连：打通了就一直直连，打不通时仍走服务器。', 'Auto: direct when possible, server or a teammate relay when the connection is poor. Direct only: stay direct once connected; falls back to the server if a direct connection can’t be made.', '自動：直接接続できればそれを使い、不安定ならサーバーか仲間経由に切り替えます。直接のみ：つながれば直接接続を使い続けます。つながらないときはサーバーを使います。'],
   'p2p': ['P2P 直连', 'Direct connections (P2P)', 'P2P 直接接続'],
   'p2p_desc': ['和队友直接连，延迟更低、省服务器流量；关掉后全部经服务器', 'Connect straight to teammates for lower latency and less server traffic. Off: everything goes through the server', '仲間と直接つながり、遅延が少なくサーバーの通信量も減ります。オフにするとすべてサーバー経由'],
   'relay': ['帮队友中转语音', 'Relay voice for teammates', '仲間の音声を中継'],

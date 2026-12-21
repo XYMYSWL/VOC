@@ -447,6 +447,92 @@ fn chat_features_between_phones() {
 }
 
 /// 第 108-2 / 3 项：设置存不下要说出来；设置文件坏了用备份恢复，坏文件留着，不悄悄变回默认
+/// 第 109 项：降噪、灵敏度、每个人的音量——立刻生效，对方重新登录（编号变了）、自己重开 App 后都还在；坏的数值不出错
+#[test]
+fn sound_settings_are_remembered() {
+    let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    std::env::set_var("VOC_TEST_NO_AUDIO", "1");
+    std::env::set_var("VOC_NO_LOG", "1");
+    let Some(srv) = start_server("sound") else {
+        eprintln!("skip: voc-server not built");
+        return;
+    };
+    let codes = srv.gen_codes(2);
+    let addr = format!("127.0.0.1:{}", srv.port);
+    let base = std::env::temp_dir().join(format!("voc-mobile-sound-dirs-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let sign_in = |dir: &str, name: &str, code: &str| -> Handle {
+        let h = session::start(base.join(dir), "zh");
+        h.cmd(Cmd::Login { server: addr.clone(), name: name.into(), code: code.into(), takeover: true }).unwrap();
+        wait("signed in", || snap(&h)["screen"] == "main" && snap(&h)["me"].as_u64().unwrap_or(0) > 0);
+        h
+    };
+    let live = |h: &Handle| serde_json::from_str::<Value>(&h.live()).unwrap();
+    let near = |v: &Value, want: [f64; 3]| (0..3).all(|i| (v[i].as_f64().unwrap() - want[i]).abs() < 1e-3);
+    let vol_of = |h: &Handle, id: u64| snap(h)["users"].as_array().unwrap().iter().find(|u| u["id"].as_u64() == Some(id)).map(|u| u["vol"].clone());
+
+    let a = sign_in("a", "甲", &codes[0]);
+    let b = sign_in("b", "乙", &codes[1]);
+    let (ida, idb) = (snap(&a)["me"].as_u64().unwrap(), snap(&b)["me"].as_u64().unwrap());
+    wait("a sees b", || vol_of(&a, idb).is_some());
+
+    // 默认：降噪开、自动灵敏度、100%
+    let s = snap(&a);
+    assert_eq!((&s["denoise"], &s["vad_auto"], &s["vad_db"]), (&Value::Bool(true), &Value::Bool(true), &serde_json::json!(-45.0)));
+    assert!(near(&vol_of(&a, idb).unwrap(), [1.0; 3]));
+
+    assert_eq!((&s["lang"], &s["speaker"]), (&Value::String(String::new()), &Value::Bool(true)), "follows the system, loudspeaker");
+    a.cmd(Cmd::Lang { code: "ja".into() }).unwrap();
+    a.cmd(Cmd::Speaker { on: false }).unwrap();
+    a.cmd(Cmd::Denoise { on: false }).unwrap();
+    a.cmd(Cmd::Sensitivity { auto: false, db: Some(-30.0), save: true }).unwrap();
+    assert_eq!(live(&a)["line_db"], -30.0, "applies at once");
+    a.cmd(Cmd::Sensitivity { auto: false, db: Some(500.0), save: true }).unwrap();
+    assert_eq!(live(&a)["line_db"], -10.0, "out of range is clamped");
+    a.cmd(Cmd::Sensitivity { auto: false, db: Some(-32.0), save: true }).unwrap();
+    // 界面发来的 JSON：没写的用默认
+    a.cmd(serde_json::from_value(serde_json::json!({"op": "volume", "user": idb, "vol": 0.4})).unwrap()).unwrap();
+    a.cmd(Cmd::Volume { user: idb as u32, vol: 9.0, kind: "music".into(), save: false }).unwrap();
+    a.cmd(Cmd::Volume { user: idb as u32, vol: f32::NAN, kind: "share".into(), save: true }).unwrap();
+    assert!(near(&vol_of(&a, idb).unwrap(), [0.4, 1.0, 2.0]), "{:?}", vol_of(&a, idb));
+    assert!(a.cmd(Cmd::Volume { user: ida as u32, vol: 0.5, kind: String::new(), save: true }).is_err(), "not for myself");
+    assert!(near(&vol_of(&b, ida).unwrap(), [1.0; 3]), "only on my side");
+
+    // 乙改了名字重新登录：编号变了，音量还在
+    drop(b);
+    let b = sign_in("b", "乙改名了", &codes[1]);
+    let idb2 = snap(&b)["me"].as_u64().unwrap();
+    wait("a sees b again", || vol_of(&a, idb2).is_some());
+    assert!(near(&vol_of(&a, idb2).unwrap(), [0.4, 1.0, 2.0]));
+
+    // 甲重开 App
+    drop(a);
+    let a = sign_in("a", "甲", &codes[0]);
+    wait("a sees b after restart", || vol_of(&a, idb2).is_some());
+    let s = snap(&a);
+    assert_eq!((&s["denoise"], &s["vad_auto"], &s["vad_db"]), (&Value::Bool(false), &Value::Bool(false), &serde_json::json!(-32.0)));
+    assert_eq!((&s["lang"], &s["speaker"]), (&Value::String("ja".into()), &Value::Bool(false)));
+    a.cmd(Cmd::Lang { code: "zh".into() }).unwrap();
+    assert_eq!(live(&a)["line_db"], -32.0);
+    assert!(near(&vol_of(&a, idb2).unwrap(), [0.4, 1.0, 2.0]));
+    // 调回 100% 就不用记了
+    for kind in ["voice", "music"] {
+        a.cmd(Cmd::Volume { user: idb2 as u32, vol: 1.0, kind: kind.into(), save: true }).unwrap();
+    }
+    drop(a);
+    let file = base.join("a").join("VOC").join("mobile.json");
+    let mut j: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    assert_eq!(j["volumes"], serde_json::json!({}));
+
+    // 文件里的坏数值：不出错，回到能用的范围
+    j["vad_db"] = serde_json::json!(-9999.0);
+    std::fs::write(&file, serde_json::to_vec(&j).unwrap()).unwrap();
+    let a = session::start(base.join("a"), "zh");
+    assert_eq!(snap(&a)["vad_db"], -80.0);
+    drop((a, b));
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 #[test]
 fn settings_survive_damage_and_report_failed_saves() {
     let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());

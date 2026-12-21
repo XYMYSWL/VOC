@@ -1,8 +1,8 @@
 // 几个通用的小部件：应用图标、头像
-import 'dart:typed_data';
-
+import 'dart:math' as math;
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'main.dart';
@@ -89,6 +89,74 @@ class Avatar extends StatelessWidget {
       ]),
     );
   }
+}
+
+/// 音量滑块按人耳感觉走（和电脑版 theme.rs 的 gain_to_pos / pos_to_gain 一样）：正中 = 100%，右端 = 200%
+double gainToPos(double g) => g <= 1 ? 0.5 * math.sqrt(math.max(g, 0)) : 0.5 + 0.5 * math.min(math.log(g) / math.ln2, 1);
+double posToGain(double p) {
+  final x = p.clamp(0.0, 1.0);
+  return x <= 0.5 ? 4 * x * x : math.pow(2, 2 * x - 1).toDouble();
+}
+
+/// 一条音量滑块（0～200%，第 109 项）：拖的时候 save = false，松手再存；靠近 100% 时吸住
+class VolumeRow extends StatelessWidget {
+  const VolumeRow({super.key, required this.label, required this.gain, required this.onChanged});
+  final String label;
+  final double gain;
+  final void Function(double gain, bool save) onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    double snap(double p) => (p - 0.5).abs() < 0.02 ? 1.0 : posToGain(p);
+    final percent = '${(gain * 100).round()}%';
+    return Row(children: [
+      SizedBox(width: 92, child: Text(label, style: const TextStyle(fontSize: 14))),
+      Expanded(
+        child: Slider(
+          value: gainToPos(gain).clamp(0.0, 1.0),
+          semanticFormatterCallback: (p) => '${(snap(p) * 100).round()}%',
+          onChanged: (p) => onChanged(snap(p), false),
+          onChangeEnd: (p) => onChanged(snap(p), true),
+        ),
+      ),
+      SizedBox(width: 48, child: Text(percent, textAlign: TextAlign.end, style: const TextStyle(color: VocColors.dim, fontSize: 13))),
+    ]);
+  }
+}
+
+/// 麦克风实时电平条（-80～0 dB），白线 = 超过它就算在说话（第 109 项）
+class LevelMeter extends StatelessWidget {
+  const LevelMeter({super.key});
+
+  @override
+  Widget build(BuildContext context) => ExcludeSemantics(
+        // 一直在动，不让读屏软件跟着念；画在自己的图层里，不带着整页重画
+        child: RepaintBoundary(
+          child: SizedBox(height: 18, width: double.infinity, child: CustomPaint(painter: _LevelPainter(voc.level))),
+        ),
+      );
+}
+
+class _LevelPainter extends CustomPainter {
+  _LevelPainter(this.level) : super(repaint: level);
+  final ValueListenable<(double, double)> level;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    double pos(double db) => ((db + 80) / 80).clamp(0.0, 1.0);
+    final (db, line) = level.value;
+    void bar(double w, Color c) {
+      if (w <= 0) return;
+      canvas.drawRRect(RRect.fromLTRBR(0, size.height / 2 - 4, w, size.height / 2 + 4, const Radius.circular(4)), Paint()..color = c);
+    }
+
+    bar(size.width, VocColors.bg);
+    bar(size.width * pos(db), db >= line ? VocColors.teal : VocColors.dim);
+    canvas.drawRect(Rect.fromLTWH((size.width - 2) * pos(line), 0, 2, size.height), Paint()..color = Colors.white);
+  }
+
+  @override
+  bool shouldRepaint(_LevelPainter old) => old.level != level;
 }
 
 /// 名字颜色（第 98-79 项，和电脑版深色主题同一组 12 种）

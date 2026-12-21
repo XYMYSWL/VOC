@@ -4,6 +4,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:ffi' hide Size;
 import 'dart:io';
+import 'dart:math' show max;
 
 import 'package:ffi/ffi.dart';
 import 'package:flutter/foundation.dart';
@@ -54,6 +55,9 @@ class Member {
   late final int? color = _j['color'] as int?;
   late final String? title = _j['title'] as String?;
   late final String? avatar = _j['avatar'] as String?;
+
+  /// 我给他调的音量（0～2）：说话、共享的声音、他放的伴奏（第 109 项）
+  late final List<double> volumes = ((_j['vol'] as List?) ?? const [1, 1, 1]).map((e) => (e as num).toDouble()).toList();
 }
 
 /// 线路：现在走的（direct / via / punching / server）和我手动选的（auto / direct / server）
@@ -164,7 +168,8 @@ class Voc extends ChangeNotifier {
   Map<String, dynamic> _s = {};
   Set<int> speaking = {};
   bool meTalking = false;
-  double levelDb = -90;
+  /// 麦克风实时电平和「算在说话」的那条线（dBFS，设置里的电平条用，第 109 项）
+  final ValueNotifier<(double, double)> level = ValueNotifier((-90, -45));
   bool _voiceOn = false;
 
   String get screen => (_s['screen'] as String?) ?? 'login';
@@ -261,6 +266,11 @@ class Voc extends ChangeNotifier {
   /// P2P 直连、帮队友中转、共享只走 P2P（第 104 项）
   bool get p2p => (_s['p2p'] as bool?) ?? true;
   bool get relay => (_s['relay'] as bool?) ?? false;
+  String get savedLang => (_s['lang'] as String?) ?? '';
+  bool get speakerOn => (_s['speaker'] as bool?) ?? true;
+  bool get denoise => (_s['denoise'] as bool?) ?? true;
+  bool get vadAuto => (_s['vad_auto'] as bool?) ?? true;
+  double get vadDb => (_s['vad_db'] as num?)?.toDouble() ?? -45;
   bool get shareP2pOnly => (_s['share_p2p_only'] as bool?) ?? false;
 
   /// 看的画面的尺寸（解码器报上来的）
@@ -318,10 +328,11 @@ class Voc extends ChangeNotifier {
     final j = jsonDecode(s) as Map<String, dynamic>;
     final sp = (j['speaking'] as List).map((e) => e as int).toSet();
     final talking = j['me_talking'] as bool;
+    double db(String k, double or) => (((j[k] as num?)?.toDouble() ?? or) * 2).round() / 2; // 取到 0.5 dB，没变化就不重画
+    level.value = (max(db('level_db', -80), -80), db('line_db', -45));
     if (!setEquals(sp, speaking) || talking != meTalking) {
       speaking = sp;
       meTalking = talking;
-      levelDb = (j['level_db'] as num).toDouble();
       notifyListeners();
     }
   }
@@ -341,7 +352,11 @@ class Voc extends ChangeNotifier {
   /// 进频道前要麦克风权限
   Future<bool> requestMic() async => await _ch.invokeMethod<bool>('requestMic') ?? false;
 
-  Future<void> setSpeaker(bool on) => _ch.invokeMethod('speaker', {'on': on});
+  /// 外放 / 听筒：记住，并马上切换（不在语音里时下次进频道生效）
+  Future<void> setSpeaker(bool on) async {
+    cmd('speaker', {'on': on});
+    await _ch.invokeMethod('speaker', {'on': on});
+  }
 
   String voiceTitle = 'VOC', voiceText = '';
 
@@ -438,7 +453,7 @@ class Voc extends ChangeNotifier {
   /// 进频道前先打开通话音频（iOS 的音频会话 / Android 的前台服务和通话模式），Rust 开麦克风时已经就绪
   Future<void> prepareVoice() async {
     _voiceOn = true;
-    final report = await _ch.invokeMethod<String>('voice', {'on': true, 'title': voiceTitle, 'text': voiceText});
+    final report = await _ch.invokeMethod<String>('voice', {'on': true, 'title': voiceTitle, 'text': voiceText, 'speaker': speakerOn});
     // iPhone：音频会话的状态（类别、输入声道数、线路、错误）写进日志，麦克风打不开时好查（第 101 项）
     if (report != null && report.isNotEmpty) cmd('log', {'text': 'iOS audio session: $report'});
   }
@@ -458,7 +473,7 @@ class Voc extends ChangeNotifier {
     final on = screen == 'main' && myChannel != null;
     if (on == _voiceOn) return;
     _voiceOn = on;
-    _ch.invokeMethod('voice', {'on': on, 'title': voiceTitle, 'text': voiceText});
+    _ch.invokeMethod('voice', {'on': on, 'title': voiceTitle, 'text': voiceText, 'speaker': speakerOn});
   }
 }
 

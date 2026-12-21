@@ -18,7 +18,6 @@ class HomePage extends StatefulWidget {
 
 class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   int _tab = 0;
-  bool _speaker = true;
 
   // 状态（成员、频道、聊天）一变就重画：HomePage 是 const，上层重画时不会带着它重画
   @override
@@ -169,7 +168,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     return InkWell(
       borderRadius: BorderRadius.circular(10),
       onTap: isMe ? null : () => changed ? _verify(u) : _openDm(u),
-      onLongPress: r == null ? null : () => _routeSheet(u),
+      onLongPress: isMe ? null : () => _memberSheet(u),
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: 4),
         child: Row(children: [
@@ -202,21 +201,40 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             ),
           if (u.muted) const Padding(padding: EdgeInsets.only(left: 4), child: Icon(Icons.mic_off_rounded, size: 18, color: VocColors.danger)),
           if (u.deafened) const Padding(padding: EdgeInsets.only(left: 4), child: Icon(Icons.headset_off_rounded, size: 18, color: VocColors.danger)),
+          if (!isMe)
+            IconButton(
+              tooltip: t('member_options'),
+              visualDensity: VisualDensity.compact,
+              onPressed: () => _memberSheet(u),
+              icon: const Icon(Icons.tune_rounded, size: 20, color: VocColors.dim),
+            ),
         ]),
       ),
     );
   }
 
-  /// 长按成员：和他的线路（第 104 项，和电脑版右键菜单一样的选项）
-  void _routeSheet(Member u) {
+  /// 长按成员或点他右边的按钮：他的音量（第 109 项）、和他的线路（第 104 项），和电脑版右键菜单一样
+  void _memberSheet(Member u) {
+    final vol = [...u.volumes];
     showModalBottomSheet(
       context: context,
       backgroundColor: VocColors.panel,
       showDragHandle: true,
+      isScrollControlled: true,
       builder: (c) => StatefulBuilder(builder: (c, set) {
-        final r = voc.users.where((x) => x.id == u.id).firstOrNull?.route ?? u.route;
-        if (r == null) return const SizedBox.shrink();
+        final now = voc.users.where((x) => x.id == u.id).firstOrNull ?? u;
+        final r = now.route;
+        Widget volume(String label, int i, String kind) => VolumeRow(
+              label: label,
+              gain: vol[i],
+              onChanged: (v, save) {
+                final e = voc.cmd('volume', {'user': u.id, 'vol': v, 'kind': kind, 'save': save});
+                if (e != null && save) _snack(e);
+                set(() => vol[i] = v);
+              },
+            );
         void apply({String? voice, String? video, bool? hide}) {
+          if (r == null) return;
           final e = voc.cmd('set_route', {'user': u.id, 'voice': voice ?? r.voice, 'video': video ?? r.video, 'hide_ip': hide ?? r.hideIp});
           if (e != null) _snack(e);
           set(() {});
@@ -233,27 +251,37 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               onSelectionChanged: (s) => on(s.first),
             );
         return SafeArea(
-          child: Padding(
+          child: SingleChildScrollView(
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
             child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text(t('route_title', {'x': u.name}), style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600)),
+              Text(u.name, style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600)),
               const SizedBox(height: 12),
-              Text(t('voice_route'), style: const TextStyle(color: VocColors.dim, fontSize: 13)),
-              const SizedBox(height: 6),
-              seg(r.voice, (v) => apply(voice: v)),
-              const SizedBox(height: 12),
-              Text(t('video_route'), style: const TextStyle(color: VocColors.dim, fontSize: 13)),
-              const SizedBox(height: 6),
-              seg(r.video, (v) => apply(video: v)),
-              const SizedBox(height: 6),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: Text(t('hide_ip')),
-                subtitle: Text(t('hide_ip_desc'), style: const TextStyle(fontSize: 12)),
-                value: r.hideIp,
-                onChanged: (v) => apply(hide: v),
-              ),
-              Text(t('route_help'), style: const TextStyle(color: VocColors.dim, fontSize: 12)),
+              Text(t('volume'), style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
+              volume(t('volume_voice'), 0, 'voice'),
+              if (now.sharing && !now.camera) volume(t('volume_share'), 1, 'share'),
+              if (now.music != null) volume(t('volume_music'), 2, 'music'),
+              Text(t('volume_help'), style: const TextStyle(color: VocColors.dim, fontSize: 12)),
+              if (r != null) ...[
+                const SizedBox(height: 18),
+                Text(t('route_title'), style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
+                const SizedBox(height: 8),
+                Text(t('voice_route'), style: const TextStyle(color: VocColors.dim, fontSize: 13)),
+                const SizedBox(height: 6),
+                seg(r.voice, (v) => apply(voice: v)),
+                const SizedBox(height: 12),
+                Text(t('video_route'), style: const TextStyle(color: VocColors.dim, fontSize: 13)),
+                const SizedBox(height: 6),
+                seg(r.video, (v) => apply(video: v)),
+                const SizedBox(height: 6),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(t('hide_ip')),
+                  subtitle: Text(t('hide_ip_desc'), style: const TextStyle(fontSize: 12)),
+                  value: r.hideIp,
+                  onChanged: (v) => apply(hide: v),
+                ),
+                Text(t('route_help'), style: const TextStyle(color: VocColors.dim, fontSize: 12)),
+              ],
             ]),
           ),
         );
@@ -305,11 +333,20 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   }
 
   void _settings() {
+    double? dragDb; // 正在拖的阈值
     showModalBottomSheet(
       context: context,
       backgroundColor: VocColors.panel,
       showDragHandle: true,
+      isScrollControlled: true,
+      constraints: BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * 0.88),
       builder: (c) => StatefulBuilder(builder: (c, set) {
+        void sens({bool? auto, double? db, bool save = true}) {
+          final e = voc.cmd('sensitivity', {'auto': auto ?? voc.vadAuto, 'db': ?db, 'save': save});
+          if (e != null && save) _snack(e);
+          set(() => dragDb = save ? null : db);
+        }
+
         return SafeArea(
           child: ListView(shrinkWrap: true, children: [
             SwitchListTile(
@@ -321,13 +358,57 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                 set(() {});
               },
             ),
+            // 灵敏度（第 109 项）：按键说话时用不到
+            if (!voc.ptt)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 6, 16, 10),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Row(children: [
+                    Expanded(child: Text(t('sensitivity'), style: const TextStyle(fontSize: 16))),
+                    SegmentedButton<bool>(
+                      showSelectedIcon: false,
+                      segments: [ButtonSegment(value: true, label: Text(t('sens_auto'))), ButtonSegment(value: false, label: Text(t('sens_manual')))],
+                      selected: {voc.vadAuto},
+                      onSelectionChanged: (s) => sens(auto: s.first),
+                    ),
+                  ]),
+                  const SizedBox(height: 8),
+                  if (voc.myChannel == null) Text(t('level_need_voice'), style: const TextStyle(color: VocColors.dim, fontSize: 12)) else const LevelMeter(),
+                  if (!voc.vadAuto)
+                    Row(children: [
+                      Expanded(
+                        child: Slider(
+                          min: -80,
+                          max: -10,
+                          value: (dragDb ?? voc.vadDb).clamp(-80, -10),
+                          semanticFormatterCallback: (v) => '${v.round()} dB',
+                          onChanged: (v) => sens(db: v.roundToDouble(), save: false),
+                          onChangeEnd: (v) => sens(db: v.roundToDouble()),
+                        ),
+                      ),
+                      SizedBox(width: 56, child: Text('${(dragDb ?? voc.vadDb).round()} dB', textAlign: TextAlign.end, style: const TextStyle(color: VocColors.dim, fontSize: 13))),
+                    ]),
+                  const SizedBox(height: 4),
+                  Text(t(voc.vadAuto ? 'sens_auto_desc' : 'sens_manual_desc'), style: const TextStyle(color: VocColors.dim, fontSize: 12)),
+                ]),
+              ),
+            SwitchListTile(
+              title: Text(t('denoise')),
+              subtitle: Text(t('denoise_desc')),
+              value: voc.denoise,
+              onChanged: (v) {
+                final e = voc.cmd('denoise', {'on': v});
+                if (e != null) _snack(e);
+                set(() {});
+              },
+            ),
             SwitchListTile(
               title: Text(t('speaker')),
               subtitle: Text(t('speaker_desc')),
-              value: _speaker,
+              value: voc.speakerOn,
               onChanged: (v) {
                 voc.setSpeaker(v);
-                set(() => _speaker = v);
+                set(() {});
                 setState(() {});
               },
             ),

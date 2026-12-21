@@ -91,14 +91,15 @@ class MainActivity : FlutterActivity() {
                     val on = call.argument<Boolean>("on") ?: false
                     voiceTitle = call.argument<String>("title") ?: "VOC"
                     voiceText = call.argument<String>("text") ?: ""
+                    speakerOn = call.argument<Boolean>("speaker") ?: true
                     setVoice(on)
                     result.success(null)
                 }
                 // 外放 / 听筒
                 "speaker" -> {
-                    val on = call.argument<Boolean>("on") ?: true
+                    speakerOn = call.argument<Boolean>("on") ?: true
                     @Suppress("DEPRECATION")
-                    audioManager().isSpeakerphoneOn = on
+                    if (isVoiceOn) audioManager().isSpeakerphoneOn = speakerOn
                     result.success(null)
                 }
                 // 看某人的画面：建一个 Flutter 纹理，解码线程往上画；返回纹理编号
@@ -184,13 +185,16 @@ class MainActivity : FlutterActivity() {
 
     private var isVoiceOn = false
 
+    /** 外放（true）/ 听筒：用户在设置里选的（第 109 项） */
+    private var speakerOn = true
+
     private fun setVoice(on: Boolean) {
         val am = audioManager()
         isVoiceOn = on
         if (on) {
             am.mode = AudioManager.MODE_IN_COMMUNICATION
             @Suppress("DEPRECATION")
-            am.isSpeakerphoneOn = true
+            am.isSpeakerphoneOn = speakerOn
             startShareService(null)
         } else {
             stopService(Intent(this, VoiceService::class.java))

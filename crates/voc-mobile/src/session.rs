@@ -144,14 +144,34 @@ pub enum Cmd {
     Image { from: u32, id: u64 },
     /// 取某人的头像（base64 + 指纹）
     Avatar { user: u32 },
-    /// 调某人的音量（0～2）
-    Volume { user: u32, vol: f32 },
+    /// 调某人的音量（0～2）。kind：voice（说话，默认）/ music（他放的伴奏）/ share（他共享的声音）。
+    /// save = false：滑块还在拖，先听效果，不存盘（第 109 项）
+    Volume {
+        user: u32,
+        vol: f32,
+        #[serde(default)]
+        kind: String,
+        #[serde(default = "yes")]
+        save: bool,
+    },
+    /// 第 109 项：降噪开关
+    Denoise { on: bool },
+    /// 第 109 项：灵敏度。auto = 自动；db = 手动时的阈值（-80～-10 dB，不给就用上次的）；save 同上
+    Sensitivity {
+        auto: bool,
+        #[serde(default)]
+        db: Option<f32>,
+        #[serde(default = "yes")]
+        save: bool,
+    },
     /// 拆开邀请码，给登录页填（不登录）
     ParseInvite { text: String },
     /// 忘掉保存的授权码
     ForgetCode,
-    /// 换语言（zh / en / ja）：服务器提示、Rust 层的错误按这个翻
+    /// 换语言（zh / en / ja）：服务器提示、Rust 层的错误按这个翻；会记住
     Lang { code: String },
+    /// 外放开关：这里只负责记住，真正切换在原生那边（第 109 项）
+    Speaker { on: bool },
     /// 看了和某人的私聊：清未读
     ReadDm { peer: u32 },
     /// 开始 / 停止看某人的屏幕共享或摄像头
@@ -289,9 +309,61 @@ struct Saved {
     share_p2p_only: bool,
     /// 每个服务器上、按昵称记的手动线路（和电脑版一样的选项）
     routes: HashMap<String, HashMap<String, voice::PeerRoute>>,
+    /// 第 109 项：关掉降噪（默认开）；手动灵敏度（默认自动）和它的阈值
+    no_denoise: bool,
+    vad_manual: bool,
+    vad_db: Option<f32>,
+    /// 每个人的音量 [说话, 共享的声音, 伴奏]，键见 volume_key（和电脑版第 80 项一样）
+    volumes: HashMap<String, [f32; 3]>,
+    /// 界面语言（zh / en / ja；空 = 跟系统）；用听筒、不外放（默认外放）
+    lang: String,
+    earpiece: bool,
+}
+
+fn yes() -> bool {
+    true
+}
+
+/// 音量记在谁头上：服务器 + 授权码编号（改名也不丢）；旧服务器没有编号，按昵称
+fn volume_key(server: &str, u: &UserInfo) -> String {
+    if u.tag.is_empty() {
+        format!("{server}|{}", u.name)
+    } else {
+        format!("{server}|#{}", u.tag)
+    }
+}
+
+/// 音量只能是 0～2；坏的数当 100%
+fn sane_volume(v: f32) -> f32 {
+    if v.is_finite() {
+        v.clamp(0.0, 2.0)
+    } else {
+        1.0
+    }
+}
+
+/// 某人的三路声音在混音器里的编号：[说话, 共享的声音, 伴奏]
+fn volume_ids(user: u32) -> [u32; 3] {
+    use voc_core::audio::stream_mixer_id;
+    [user, stream_mixer_id(voc_proto::udp::SHARE_AUDIO, user), stream_mixer_id(voc_proto::udp::MUSIC, user)]
+}
+
+/// 按记住的音量设好在线的每个人（编号每次登录都会变，所以名单一变就重设）
+fn sync_volumes(s: &Live, saved: &Saved, mixer: &Mutex<Mixer>) {
+    let mut m = mixer.lock().unwrap();
+    for u in s.users.iter().filter(|u| u.id != s.user_id) {
+        let v = saved.volumes.get(&volume_key(&s.server_key, u)).copied().unwrap_or([1.0; 3]);
+        for (id, v) in volume_ids(u.id).into_iter().zip(v) {
+            m.set_volume(id, sane_volume(v));
+        }
+    }
 }
 
 impl Saved {
+    /// 手动灵敏度的阈值（dBFS）
+    fn vad_db(&self) -> f32 {
+        self.vad_db.filter(|v| v.is_finite()).unwrap_or(-45.0).clamp(-80.0, -10.0)
+    }
     fn path(dir: &std::path::Path) -> PathBuf {
         dir.join("VOC").join("mobile.json")
     }
@@ -399,6 +471,13 @@ struct Snapshot<'a> {
     p2p: bool,
     relay: bool,
     share_p2p_only: bool,
+    /// 第 109 项：降噪开着、自动灵敏度、手动时的阈值
+    denoise: bool,
+    vad_auto: bool,
+    vad_db: f32,
+    /// 用户选过的语言（空 = 跟系统）、外放
+    lang: &'a str,
+    speaker: bool,
 }
 
 struct Engine {
@@ -406,6 +485,7 @@ struct Engine {
     saved: Saved,
     seed: [u8; 32],
     settings: Arc<Settings>,
+    denoise: DenoiseSlot,
     mixer: Arc<Mutex<Mixer>>,
     voice: Arc<voice::VoiceState>,
     frames_tx: SyncSender<Vec<f32>>,
@@ -462,9 +542,24 @@ impl Handle {
             "speaking": speaking,
             "me_talking": self.settings.transmitting.load(Ordering::Relaxed),
             "level_db": self.settings.input_level_db.get(),
+            // 超过这条线就算在说话（第 109 项，设置里的电平条上画）
+            "line_db": if self.settings.vad_auto.load(Ordering::Relaxed) { self.settings.vad_auto_line_db.get() } else { self.settings.vad_threshold_db.get() },
         })
         .to_string()
     }
+}
+
+/// 开 / 关降噪（第 109 项）。手机上只有 RNNoise（DeepFilterNet3 的模型太大，没编进来）
+fn set_denoise(slot: &DenoiseSlot, on: bool) {
+    let d = if on {
+        denoise::create(DenoiseMode::Rnnoise2, "", "", 0).unwrap_or_else(|e| {
+            applog::log(format!("降噪打不开：{e}"));
+            None
+        })
+    } else {
+        None
+    };
+    *slot.lock().unwrap() = d;
 }
 
 pub fn start(dir: PathBuf, lang: &str) -> Handle {
@@ -476,6 +571,9 @@ pub fn start(dir: PathBuf, lang: &str) -> Handle {
     video::EXTERNAL_DECODE.store(true, Ordering::Relaxed);
 
     let (mut saved, load_note, refuse_save) = Saved::load(&dir);
+    if let Some(l) = Lang::from_code(&saved.lang) {
+        voc_i18n::set(l); // 用户自己选过语言：不跟系统
+    }
     if let Some(n) = &load_note {
         applog::log(format!("设置：{n}"));
     }
@@ -491,16 +589,15 @@ pub fn start(dir: PathBuf, lang: &str) -> Handle {
     });
 
     let settings = Arc::new(Settings::default());
-    settings.vad_auto.store(true, Ordering::Relaxed);
+    settings.vad_auto.store(!saved.vad_manual, Ordering::Relaxed);
+    settings.vad_threshold_db.set(saved.vad_db());
     settings.ptt_key.store(if saved.ptt { 1 } else { 0 }, Ordering::Relaxed);
     let mixer = Arc::new(Mutex::new(Mixer::default()));
     let voice = Arc::new(voice::VoiceState::default());
     let (frames_tx, frames_rx) = mpsc::sync_channel(100);
     let slot: DenoiseSlot = Arc::new(Mutex::new(None));
-    if let Ok(Some(d)) = denoise::create(DenoiseMode::Rnnoise2, "", "", 0) {
-        *slot.lock().unwrap() = Some(d);
-    }
-    voice::spawn_encoder(frames_rx, settings.clone(), voice.clone(), mixer.clone(), slot);
+    set_denoise(&slot, !saved.no_denoise);
+    voice::spawn_encoder(frames_rx, settings.clone(), voice.clone(), mixer.clone(), slot.clone());
 
     let snap = Arc::new(Mutex::new((0u64, String::new())));
     let (tx, rx) = mpsc::channel();
@@ -509,6 +606,7 @@ pub fn start(dir: PathBuf, lang: &str) -> Handle {
         saved,
         seed,
         settings: settings.clone(),
+        denoise: slot,
         mixer,
         voice: voice.clone(),
         frames_tx,
@@ -709,7 +807,47 @@ impl Engine {
                     None => json!({ "ok": true }),
                 });
             }
-            Cmd::Volume { user, vol } => self.mixer.lock().unwrap().set_volume(user, vol.clamp(0.0, 2.0)),
+            Cmd::Volume { user, vol, kind, save } => {
+                let Screen::Main(s) = &self.screen else { return Err(tr("还没连上服务器").into()) };
+                let Some(u) = s.users.iter().find(|u| u.id == user && u.id != s.user_id) else {
+                    return Err(tr("找不到这个人").into());
+                };
+                let i = match kind.as_str() {
+                    "share" => 1,
+                    "music" => 2,
+                    _ => 0,
+                };
+                let key = volume_key(&s.server_key, u);
+                let v = self.saved.volumes.entry(key.clone()).or_insert([1.0; 3]);
+                v[i] = sane_volume(vol);
+                if *v == [1.0; 3] {
+                    self.saved.volumes.remove(&key);
+                }
+                sync_volumes(s, &self.saved, &self.mixer);
+                self.dirty = true;
+                if save {
+                    self.persist()?;
+                }
+            }
+            Cmd::Denoise { on } => {
+                self.saved.no_denoise = !on;
+                set_denoise(&self.denoise, on);
+                self.dirty = true;
+                self.persist()?;
+            }
+            Cmd::Sensitivity { auto, db, save } => {
+                self.saved.vad_manual = !auto;
+                if db.is_some() {
+                    self.saved.vad_db = db;
+                    self.saved.vad_db = Some(self.saved.vad_db());
+                }
+                self.settings.vad_threshold_db.set(self.saved.vad_db());
+                self.settings.vad_auto.store(auto, Ordering::Relaxed);
+                self.dirty = true;
+                if save {
+                    self.persist()?;
+                }
+            }
             Cmd::ParseInvite { text } => {
                 let inv = voc_proto::Invite::decode(&text).ok_or_else(|| tr("这不是 VOC 的邀请码").to_string())?;
                 return Ok(json!({ "ok": true, "server": inv.addr, "code": inv.code, "note": inv.note }));
@@ -719,7 +857,18 @@ impl Engine {
                 self.persist()?;
                 let _ = voc_core::safefile::refresh_backup(&Saved::path(&self.dir)); // 备份里也不留
             }
-            Cmd::Lang { code } => voc_i18n::set(Lang::from_code(&code).unwrap_or(Lang::En)),
+            Cmd::Lang { code } => {
+                let l = Lang::from_code(&code).unwrap_or(Lang::En);
+                voc_i18n::set(l);
+                self.saved.lang = l.code().into();
+                self.dirty = true;
+                self.persist()?;
+            }
+            Cmd::Speaker { on } => {
+                self.saved.earpiece = !on;
+                self.dirty = true;
+                self.persist()?;
+            }
             // 麦克风出错时点「重试」、App 回到前台：重新打开声音设备（第 101 项）
             Cmd::RetryAudio => {
                 self.streams = None;
@@ -1337,6 +1486,7 @@ impl Engine {
                         }
                         let ids: Vec<u32> = s.users.iter().map(|u| u.id).collect();
                         self.mixer.lock().unwrap().retain_users(|id| ids.contains(&id));
+                        sync_volumes(s, &self.saved, &self.mixer);
                         *self.voice.caps.lock().unwrap() = s.users.iter().map(|u| (u.id, u.decoders.clone())).collect();
                         if let Some(e2e) = &s.e2e {
                             let mut e = e2e.lock().unwrap();
@@ -1583,7 +1733,8 @@ impl Engine {
                         });
                         json!({ "id": u.id, "name": u.name, "channel": u.channel_id, "muted": u.muted, "deafened": u.deafened, "sharing": u.sharing.is_some(), "camera": u.sharing.as_deref().is_some_and(video::is_camera), "music": u.music, "admin": u.admin, "changed": changed, "safety": safety, "route": route,
                             "status": prof.map(|p| p.status).unwrap_or(0), "status_text": prof.and_then(|p| p.status_text.clone()),
-                            "color": prof.and_then(|p| p.color), "title": prof.and_then(|p| p.title.clone()), "avatar": avatar })
+                            "color": prof.and_then(|p| p.color), "title": prof.and_then(|p| p.title.clone()), "avatar": avatar,
+                            "vol": self.saved.volumes.get(&volume_key(&s.server_key, u)).copied().unwrap_or([1.0; 3]).map(sane_volume) })
                     })
                     .collect()
             })
@@ -1618,6 +1769,11 @@ impl Engine {
             p2p: !self.saved.no_p2p,
             relay: self.saved.relay,
             share_p2p_only: self.saved.share_p2p_only,
+            denoise: !self.saved.no_denoise,
+            vad_auto: !self.saved.vad_manual,
+            vad_db: self.saved.vad_db(),
+            lang: &self.saved.lang,
+            speaker: !self.saved.earpiece,
         };
         serde_json::to_string(&snap).unwrap_or_default()
     }

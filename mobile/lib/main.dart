@@ -27,6 +27,7 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   SystemChrome.setSystemUIOverlayStyle(const SystemUiOverlayStyle(statusBarColor: Colors.transparent));
   await voc.start(langCode(lang));
+  lang = langOf(voc.savedLang); // 用户在设置里选过的语言优先，没选过跟系统
   runApp(const VocApp());
 }
 
