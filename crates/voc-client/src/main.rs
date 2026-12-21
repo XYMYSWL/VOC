@@ -128,7 +128,8 @@ fn main() -> eframe::Result {
     // 截图指定了窗口大小时不用上次记住的窗口大小；测试 / 演示模式也不记（第 93-13 项）
     let persist_window = std::env::var_os("VOC_SHOT_SIZE").is_none() && !test_env();
     // 测试 / 演示 / 截图模式：界面状态（窗口位置、egui 内存）存到临时目录，不读也不写真实的 app.ron
-    let persistence_path = test_env().then(|| std::env::temp_dir().join("voc-test-data"));
+    // 开发版（在 cargo 的 target 文件夹里跑）、设了 VOC_DATA_DIR 时也不碰真实的（第 108-7 项）
+    let persistence_path = app::cfgstore::eframe_path();
     // 第 88 项：界面用 DX12 画（Windows 自己的图形接口；打游戏把显卡占满、驱动重置时一般比默认挑到的 Vulkan 稳），没有 DX12 时用 OpenGL；
     // 设了 WGPU_BACKEND 环境变量就照它的
     let mut wgpu_options = eframe::egui_wgpu::WgpuConfiguration::default();

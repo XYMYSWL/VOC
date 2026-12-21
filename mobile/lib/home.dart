@@ -115,6 +115,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               TextButton(onPressed: () => voc.retryAudio(), child: Text(t('retry'))),
             ]),
           ),
+        if (voc.saveError != null)
+          Padding(padding: const EdgeInsets.fromLTRB(6, 0, 6, 10), child: Text(voc.saveError!, style: const TextStyle(color: VocColors.danger))),
         for (final c in chans) _channelCard(c, users.where((u) => u.channel == c.id).toList()),
       ],
     );

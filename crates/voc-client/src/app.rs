@@ -17,6 +17,7 @@ use std::time::Duration;
 
 mod chanadmin;
 mod chatx;
+pub(crate) mod cfgstore;
 mod nethist;
 mod profile;
 mod remote;
@@ -178,6 +179,11 @@ struct Persisted {
     compact_ui: bool,
     /// 说话提示用细边框，不画声纹环
     speak_border: bool,
+    /// 什么时候存的（毫秒）；旧版本不写这一项，用来认出「装回旧版本改过设置」（见 cfgstore）
+    saved_at: u64,
+    /// 在这台电脑上解不开的加密身份、授权码（原文留着，回到原来的电脑 / Windows 用户时自动用回来，第 108-4 项）
+    identity_kept: Vec<String>,
+    code_kept: Vec<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Default, PartialEq)]
@@ -187,6 +193,8 @@ struct SavedServer {
     addr: String,
     name: String,
     code: String,
+    /// 解不开的授权码原文（第 108-4 项）
+    code_kept: Vec<String>,
 }
 
 impl Persisted {
@@ -216,47 +224,6 @@ impl Persisted {
             self.ptt_key.pack()
         } else {
             0
-        }
-    }
-
-    /// 读配置后：解开用 Windows 凭据保护加密的身份种子、授权码（第 41-6 项）。返回解不开的项（换了电脑 / Windows 用户）
-    fn unseal_secrets(&mut self) -> Vec<&'static str> {
-        let mut lost = Vec::new();
-        let mut one = |v: &mut String, what: &'static str| match crate::secret::open(v) {
-            Some(p) => *v = p,
-            None => {
-                v.clear();
-                if !lost.contains(&what) {
-                    lost.push(what);
-                }
-            }
-        };
-        one(&mut self.identity_seed, tr("加密身份"));
-        one(&mut self.code, tr("记住的授权码"));
-        for s in &mut self.servers {
-            one(&mut s.code, tr("记住的授权码"));
-        }
-        lost
-    }
-
-    /// 写配置前：把机密加密，返回原文（写完用 restore_secrets 放回，内存里一直是明文）
-    fn seal_secrets(&mut self) -> Vec<String> {
-        let mut plain = vec![self.identity_seed.clone(), self.code.clone()];
-        plain.extend(self.servers.iter().map(|s| s.code.clone()));
-        self.identity_seed = crate::secret::seal(&self.identity_seed);
-        self.code = crate::secret::seal(&self.code);
-        for s in &mut self.servers {
-            s.code = crate::secret::seal(&s.code);
-        }
-        plain
-    }
-
-    fn restore_secrets(&mut self, plain: Vec<String>) {
-        let mut it = plain.into_iter();
-        self.identity_seed = it.next().unwrap_or_default();
-        self.code = it.next().unwrap_or_default();
-        for s in &mut self.servers {
-            s.code = it.next().unwrap_or_default();
         }
     }
 }
@@ -349,6 +316,9 @@ impl Default for Persisted {
             console_icons_only: false,
             compact_ui: false,
             speak_border: false,
+            saved_at: 0,
+            identity_kept: Vec::new(),
+            code_kept: Vec::new(),
         }
     }
 }
@@ -683,6 +653,19 @@ impl Session {
         &mut self.dms[i]
     }
 
+    /// 有一条聊天没送到：在它所在的聊天里说清楚没送到谁（第 108-1 项）
+    fn push_undelivered(&mut self, u: &crate::e2e::Undelivered) {
+        crate::applog::log(format!("聊天：一条消息没送到 {} 人（加密没建立好或对方离线）", u.to.len()));
+        let line = ChatLine::System(u.notice(|id| self.users.iter().find(|x| x.id == id).map(|x| x.name.clone())));
+        match u.to.first() {
+            Some((id, name)) if u.dm => {
+                let peer = self.users.iter().find(|x| x.id == *id).map(|x| x.name.clone()).unwrap_or_else(|| name.clone());
+                self.dm(&peer).lines.push(line);
+            }
+            _ => self.chat.push(line),
+        }
+    }
+
     /// 收到私聊：没在看这段对话就记一条未读
     fn push_dm(&mut self, peer: &str, line: ChatLine) {
         let viewing = self.chat_tab.as_deref() == Some(peer);
@@ -691,6 +674,18 @@ impl Session {
         if !viewing {
             t.unread += 1;
         }
+    }
+
+    /// 下一个要处理的事件。以前解不开、现在能解了的加密信封排在前面，当成刚收到的（第 108-1 项）
+    /// 处理每个事件前先把刚到的真名换上：不然紧跟着真名到的第一条消息显示成占位名，私聊还会开错标签
+    fn next_event(&mut self, my_real: &str) -> Option<NetEvent> {
+        if self.e2e.as_ref().is_some_and(|e| e.lock().unwrap().profiles_dirty) {
+            apply_real_names(self, my_real);
+        }
+        if let Some((from, blob, ts)) = self.e2e.as_ref().and_then(|e| e.lock().unwrap().take_early()) {
+            return Some(NetEvent::Msg(ServerMsg::E2eBlob { from, blob, ts }));
+        }
+        self.events.try_recv().ok()
     }
 
     /// 频道聊天（None）或某段私聊的消息列表
@@ -978,6 +973,12 @@ pub struct App {
     jump_to_msg: Option<((u32, u64), std::time::Instant)>,
     /// 点了聊天里的链接，等确认打开（第 93-9 项）
     link_confirm: Option<String>,
+    /// 设置的存储（第 108-2 / 3 项）
+    pub(crate) store: cfgstore::Store,
+    /// 启动时要告诉用户的话（设置坏了、换了电脑……）
+    notices: Vec<String>,
+    /// 用户先收起了的「没保存成功」提示
+    save_error_hidden: Option<String>,
     /// 单栏排版（窗口窄）时频道栏打开着（第 93-5 项）
     narrow_channels: bool,
     /// 已读回执（第 93-15 项）：(发送者, 是不是私聊) → 已经告诉他读到哪条了
@@ -1201,18 +1202,18 @@ impl App {
         // 测试模式（VOC_AUTOLOGIN）从默认配置开始、每次新身份：不受本机真实设置影响（例如真实配置开着「只走 P2P」），
         // 几个测试客户端也不会共用同一个身份
         let test_login = std::env::var_os("VOC_AUTOLOGIN").is_some() && std::env::var_os("VOC_DEMO").is_none();
-        let mut cfg: Persisted = if test_login {
-            Persisted::default()
-        } else {
-            cc.storage.and_then(|s| eframe::get_value(s, eframe::APP_KEY)).unwrap_or_default()
-        };
+        let (store, mut cfg, mut notices) = cfgstore::Store::open(cc.storage);
+        if test_login {
+            (cfg, notices) = (Persisted::default(), Vec::new());
+        }
         // 界面语言（第 94 项）：先定语言再加载字体（日文用日文字形）
         voc_i18n::set(voc_i18n::resolve(cfg.lang));
         crate::setup_fonts(&cc.egui_ctx);
-        let lost = cfg.unseal_secrets();
-        if !lost.is_empty() {
-            crate::applog::log(format!("配置：{} 是在别的电脑 / Windows 用户下加密的，这里解不开，已重置", lost.join("、")));
+        for s in cfg.unseal_secrets() {
+            crate::applog::log(format!("设置：{s}"));
+            notices.push(s.to_string());
         }
+        cfg.sanitize();
         if cfg.device_name.trim().is_empty() {
             let r = voc_proto::auth::random_bytes::<2>();
             cfg.device_name = format!("Windows · {:02x}{:02x}", r[0], r[1]);
@@ -1369,6 +1370,9 @@ impl App {
             reply_to: None,
             jump_to_msg: None,
             link_confirm: None,
+            store,
+            notices,
+            save_error_hidden: None,
             narrow_channels: false,
             read_sent: HashMap::new(),
             read_check: std::time::Instant::now(),
@@ -1472,7 +1476,8 @@ impl App {
             }
             app.start_connect(&cc.egui_ctx);
             app.rejoin = parts.get(3).and_then(|c| c.parse().ok());
-        } else if app.cfg.auto_update {
+        } else if app.cfg.auto_update && voc_core::data_override().is_none() {
+            // 开发版 / 指定了测试数据文件夹时不自动去查更新（第 108-7 项）
             app.updater.check(cc.egui_ctx.clone());
         }
         app
@@ -1622,6 +1627,11 @@ impl App {
         self.mixer.lock().unwrap().clear();
         if let Screen::Main(s) = &mut self.screen {
             if s.conn.is_some() {
+                // 还等着加密建好、没发出去的：说清楚没送到（第 108-1 项）
+                let left = s.e2e.as_ref().map(|e| e.lock().unwrap().abandon()).unwrap_or_default();
+                for u in left {
+                    s.push_undelivered(&u);
+                }
                 let chat = std::mem::take(&mut s.chat);
                 let dms = std::mem::take(&mut s.dms);
                 self.chat_store.insert(s.server_key.clone(), (chat, dms));
@@ -3067,7 +3077,7 @@ impl App {
         let mut annots_in: Vec<(u32, voc_proto::e2e::Annot, u32)> = Vec::new();
         let mut rc_in: Vec<(u32, voc_proto::e2e::Rc)> = Vec::new();
         let Screen::Main(s) = &mut self.screen else { return None };
-        while let Ok(ev) = s.events.try_recv() {
+        while let Some(ev) = s.next_event(self.cfg.name.trim()) {
             match ev {
                 NetEvent::Closed(reason) => {
                     // 服务器事先说了要重启：显示服务器给的说明（不是网络问题）
@@ -3330,7 +3340,7 @@ impl App {
                         }
                     }
                     ServerMsg::E2eBlob { from, blob, ts } => {
-                        let msg = s.e2e.as_ref().and_then(|e| e.lock().unwrap().on_blob(from, &blob));
+                        let msg = s.e2e.as_ref().and_then(|e| e.lock().unwrap().on_blob(from, &blob, ts));
                         match msg {
                             Some(crate::e2e::BlobIn::Chat(c)) => {
                                 let from = s.name_of(c.from);
@@ -3442,15 +3452,20 @@ impl App {
             }
         }
         // 端到端加密层产生的消息（公钥交换、语音密钥、聊天信封）交给服务器转发
+        let mut undelivered = Vec::new();
         if let Some(e2e) = &s.e2e {
             let mut e = e2e.lock().unwrap();
             for m in e.take_outgoing() {
                 s.send(m);
             }
+            undelivered = e.take_undelivered();
             if e.pins_dirty {
                 e.pins_dirty = false;
                 self.cfg.pins.insert(s.server_key.clone(), e.pins.clone());
             }
+        }
+        for u in undelivered {
+            s.push_undelivered(&u);
         }
         if s.chat.len() > 1000 {
             s.chat.drain(..s.chat.len() - 1000);
@@ -3510,14 +3525,18 @@ impl App {
         self.demo.shot = std::env::var("VOC_SHOT").ok();
         let code = voc_proto::auth::AuthCode::generate().display();
         self.cfg.servers = vec![
-            SavedServer { label: "开黑服".into(), addr: "voc.example.com".into(), name: "小明".into(), code: code.clone() },
-            SavedServer { label: "公司内网".into(), addr: "10.0.0.8".into(), name: "小明".into(), code: String::new() },
+            SavedServer { label: "开黑服".into(), addr: "voc.example.com".into(), name: "小明".into(), code: code.clone(), ..Default::default() },
+            SavedServer { label: "公司内网".into(), addr: "10.0.0.8".into(), name: "小明".into(), ..Default::default() },
         ];
         self.cfg.server = "voc.example.com".into();
         self.cfg.name = "小明".into();
         self.code_input = code;
         if kind == "login" {
             self.screen = Screen::Login { error: Some(voc_i18n::tr(crate::net::NO_ANSWER).into()) };
+            // VOC_DEMO_BADCODE=1：授权码少了几位（第 108-11 项截图）
+            if std::env::var_os("VOC_DEMO_BADCODE").is_some() {
+                self.code_input.truncate(12);
+            }
             return;
         }
         let now = voc_proto::now_millis();
@@ -3778,6 +3797,17 @@ impl App {
             self.reply_to = Some((None, voc_proto::e2e::ReplyRef { from: 2, id: 2, name: "阿豪".into(), text: "我先开个屏幕给你们看配装".into() }));
         }
         self.narrow_channels = std::env::var_os("VOC_DEMO_SIDE").is_some();
+        // 第 108-5 项截图：VOC_DEMO_GAME=1 显示「游戏模式」；VOC_DEMO_SCALE=100 固定界面大小
+        self.game_mode = std::env::var_os("VOC_DEMO_GAME").is_some();
+        if let Some(n) = std::env::var("VOC_DEMO_SCALE").ok().and_then(|v| v.parse().ok()) {
+            self.cfg.ui_scale = n;
+        }
+        // 第 108-2、3 项截图：VOC_DEMO_NOTICE=1 设置损坏的说明窗口；=2 保存失败的提示条
+        match std::env::var("VOC_DEMO_NOTICE").as_deref() {
+            Ok("1") => self.notices = vec![tr!("设置文件损坏，已用上次启动时的备份恢复，最近改的设置可能要重新设一下。损坏的文件存在：{path}", "path" => r"C:\Users\me\AppData\Roaming\voc\data\settings.json.broken-1766400000000")],
+            Ok("2") => self.store.error = Some("拒绝访问。 (os error 5)".into()),
+            _ => {}
+        }
         // 第 103 项截图：VOC_DEMO_VERIFY=1 打开「核对安全码」（演示里 5 号的身份变了）
         if std::env::var_os("VOC_DEMO_VERIFY").is_some() {
             self.verify_id = Some(5);

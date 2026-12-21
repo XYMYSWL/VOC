@@ -1,6 +1,4 @@
 # 中文	English	日本語（由翻译清单生成，第 94 项）
-加密身份	encryption identity	暗号化 ID
-记住的授权码	saved access code	保存したアクセスコード
 （已撤回）	(unsent)	（取り消し済み）
 对方采集与编码约 {capture} ms + 网络约 {network_one_way} ms + 抖动缓冲 {buffer} ms + 你的声卡 {device} ms	Their capture & encoding ~{capture} ms + network ~{network_one_way} ms + jitter buffer {buffer} ms + your sound card {device} ms	相手の録音・エンコード 約 {capture} ms + ネットワーク 約 {network_one_way} ms + ジッターバッファー {buffer} ms + あなたのサウンドカード {device} ms
 已启用：{0}	Active: {0}	有効：{0}
@@ -545,6 +543,7 @@ P2P：延迟 {0} ms · 丢包 {1}% · 抖动 {2} ms	P2P: latency {0} ms · loss 
 发送消息…（回车发送 · @ 提及某人 · 端到端加密）	Send a message… (Enter to send · @ to mention · end-to-end encrypted)	メッセージを送信…（Enter で送信 · @ でメンション · エンドツーエンド暗号化）
 对方不在线，消息没有发出	They're offline; message not sent	相手がオフラインのため、メッセージを送信できませんでした
 和对方的加密尚未建立（或身份待核对），消息没有发出	Encryption with them isn't set up yet (or their identity needs verifying); message not sent	相手との暗号化がまだ確立していない（または ID の確認待ち）ため、メッセージを送信していません
+「{text}」没有送到：{who}（加密没建立好，或对方刚离线），可以再发一次	"{text}" was not delivered to {who} (encryption wasn't ready, or they just went offline). You can send it again	「{text}」は {who} に届きませんでした（暗号化の準備ができていないか、オフラインになりました）。もう一度送信できます
 以下成员暂时收不到这条消息（加密尚未建立或身份待核对）：{0}	These members won't get this message for now (encryption not set up or identity unverified): {0}	次のメンバーはこのメッセージを今は受け取れません（暗号化未確立または ID 確認待ち）：{0}
 和 {p} 的私聊	DM with {p}	{p} との DM
 只有你们两个看得到 · 端到端加密 · 关闭标签或关掉 VOC 后清除	Only you two can see it · End-to-end encrypted · Cleared when you close the tab or VOC	2 人だけが見られます · エンドツーエンド暗号化 · タブか VOC を閉じると消去
@@ -1213,3 +1212,20 @@ UDP 不通	UDP blocked	UDP 不通
 把摄像头画面叠在共享画面的一角，大家看到的是同一个画面（不用升级服务器，旧版本也看得到）。	Overlays your camera in a corner of the shared screen; everyone sees one combined picture (no server upgrade needed, older versions can watch too).	共有画面の隅にカメラ映像を重ねます。全員が同じ 1 つの映像を見ます（サーバーの更新は不要、旧バージョンでも見られます）。
 画中画	Picture in picture	ピクチャーインピクチャー
 画中画的摄像头打不开：{e}	Couldn't open the picture-in-picture camera: {e}	ピクチャーインピクチャーのカメラを開けません：{e}
+加密身份是在别的电脑或别的 Windows 用户下保存的，这里解不开，已换成新的。朋友那边会提示你的身份变了，核对安全码后点「信任」就行。原来的还留着，回到原来的电脑或用户时会自动恢复	Your encryption identity was saved on another PC or Windows account and can't be unlocked here, so a new one was created. Friends will see that your identity changed; they can compare safety codes and choose Trust. The old one is kept and comes back when you return to that PC or account	暗号化 ID は別の PC または別の Windows ユーザーで保存されたもので、ここでは開けないため新しく作り直しました。友だちには ID が変わったと表示されるので、安全コードを確認して「信頼」を選んでもらってください。元の ID は残してあり、元の PC やユーザーに戻ると自動で復元されます
+记住的授权码是在别的电脑或别的 Windows 用户下保存的，这里解不开，请重新输入。原来的还留着，回到原来的电脑或用户时会自动恢复	The saved access code was stored on another PC or Windows account and can't be unlocked here. Please enter it again. The old one is kept and comes back when you return to that PC or account	保存されたアクセスコードは別の PC または別の Windows ユーザーで保存されたもので、ここでは開けません。もう一度入力してください。元のコードは残してあり、元の PC やユーザーに戻ると自動で復元されます
+找不到放设置的文件夹	Can't find a folder for the settings	設定を保存するフォルダーが見つかりません
+有 {n} 项设置读不出来，已恢复默认，其他设置照旧。原来的文件存在：{path}	{n} settings couldn't be read and were reset to default; the rest are unchanged. The original file is kept at: {path}	{n} 件の設定を読み取れなかったため既定値に戻しました。ほかの設定はそのままです。元のファイル：{path}
+设置文件损坏，已用上次启动时的备份恢复，最近改的设置可能要重新设一下。损坏的文件存在：{path}	The settings file was damaged. It was restored from the backup made at the last start, so recent changes may need to be set again. The damaged file is kept at: {path}	設定ファイルが壊れていたため、前回起動時のバックアップから復元しました。最近変更した設定はやり直しが必要かもしれません。壊れたファイル：{path}
+设置文件损坏，已用另一份副本恢复。损坏的文件存在：{path}	The settings file was damaged and was restored from another copy. The damaged file is kept at: {path}	設定ファイルが壊れていたため、別のコピーから復元しました。壊れたファイル：{path}
+设置文件损坏，也没有备份，已恢复成默认设置。损坏的文件存在：{path}	The settings file was damaged and there was no backup, so settings were reset to default. The damaged file is kept at: {path}	設定ファイルが壊れていて、バックアップもないため、既定の設定に戻しました。壊れたファイル：{path}
+设置有点问题	There was a problem with your settings	設定に問題がありました
+知道了	Got it	わかりました
+打开设置所在的文件夹	Open settings folder	設定フォルダーを開く
+设置没有保存成功，关掉 VOC 后会丢：{e}	Your settings weren't saved and will be lost when VOC closes: {e}	設定を保存できませんでした。VOC を閉じると失われます：{e}
+再试一次	Try again	もう一度試す
+先收起	Hide for now	今は隠す
+设置文件损坏，也没有备份，已恢复成默认设置	The settings file was damaged and there was no backup, so settings were reset to default	設定ファイルが壊れていて、バックアップもないため、既定の設定に戻しました
+设置文件损坏，已用上次的备份恢复，最近改的设置可能要重新设一下	The settings file was damaged and was restored from the last backup. Recent changes may need to be set again	設定ファイルが壊れていたため、前回のバックアップから復元しました。最近変更した設定はやり直しが必要かもしれません
+有 {n} 项设置读不出来，已恢复默认，其他设置照旧	{n} settings couldn't be read and were reset to default; the rest are unchanged	{n} 件の設定を読み取れなかったため既定値に戻しました。ほかの設定はそのままです
+降噪插件「{name}」出错（错误码 {rc}），已经停用，现在发出去的是没降噪的原声。可以在设置里重新加载插件，或者换成内置的降噪	The noise suppression plugin “{name}” failed (error {rc}) and was turned off. Your voice is now sent without noise suppression. Reload the plugin in Settings, or switch to a built-in one	ノイズ除去プラグイン「{name}」でエラーが発生し（エラー {rc}）、停止しました。現在はノイズ除去なしの声が送られています。設定でプラグインを読み込み直すか、内蔵のノイズ除去に切り替えてください

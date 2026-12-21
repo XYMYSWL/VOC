@@ -6254,6 +6254,7 @@ dependencies = [
  "igd-next",
  "image",
  "libloading 0.9.1",
+ "log",
  "ndarray",
  "nnnoiseless",
  "openh264",

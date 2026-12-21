@@ -962,11 +962,20 @@ fn resume_after_disconnect() {
         Err(ConnErr::AlreadyOnline(d)) => panic!("没带设备名不该被问：{d}"),
         Ok(c) => panic!("错的凭证应该被拒绝：却登录成功了（#{}，凭证 {:?}）", c.id, c.resume),
     }
+    // 断开期间别人发来的加密信封：先存着，接回来后按顺序补发（第 108-1 项）
+    for i in 0..3 {
+        b.send(ClientMsg::E2eBlob { to: aid, blob: format!("信封{i}") });
+    }
+    std::thread::sleep(Duration::from_millis(200));
     // 带对的凭证回来：同一个编号，还在频道里
     let token = a.resume.clone();
     let mut a2 = Client::connect_with("127.0.0.1", srv.port, &codes[0], "alice", true, Some((aid, token))).unwrap();
     assert_eq!((a2.id, a2.resume.as_str()), (aid, "resumed"));
     a2.wait_state(|u| u.iter().any(|x| x.id == aid && x.channel_id == Some(1)));
+    for i in 0..3 {
+        let ServerMsg::E2eBlob { blob, .. } = a2.wait_for(|m| matches!(m, ServerMsg::E2eBlob { .. })) else { unreachable!() };
+        assert_eq!(blob, format!("信封{i}"));
+    }
     // 主动退出：马上移除
     a2.send(ClientMsg::Bye);
     b.wait_state(|u| u.iter().all(|x| x.id != aid));

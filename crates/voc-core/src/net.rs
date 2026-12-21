@@ -26,6 +26,8 @@ pub enum Outgoing {
     File(Vec<u8>),
     /// UDP 不可用时的伴奏 / 共享声音 / 鼠标：(UDP 包类型, udp::client_voice 格式)
     Stream(u8, Vec<u8>),
+    /// 要关连接了：排在前面的都写出去之后回一声
+    Flush(std::sync::mpsc::SyncSender<()>),
 }
 
 pub struct Conn {
@@ -46,7 +48,20 @@ impl Conn {
 
 impl Drop for Conn {
     fn drop(&mut self) {
-        let _ = self.stream.shutdown(Shutdown::Both);
+        // 先把排队的写完再关。以前直接切断：退出登录的 Bye 经常没发出去（服务器以为是断线，把人留 20 秒），
+        // 刚发的最后一条消息也会丢（第 108-1 项）。网络好时不到 1 毫秒；写不动最多等 150 毫秒
+        let (done, wait) = std::sync::mpsc::sync_channel(1);
+        if self.tx.send(Outgoing::Flush(done)).is_ok() {
+            let _ = wait.recv_timeout(Duration::from_millis(150));
+        }
+        // 只关写的方向，服务器收完会自己关；两边都立刻关的话，对方可能收到 RST、把没读的数据丢掉。2 秒后保证关掉
+        let _ = self.stream.shutdown(Shutdown::Write);
+        if let Ok(s) = self.stream.try_clone() {
+            let _ = std::thread::Builder::new().name("tcp-close".into()).spawn(move || {
+                std::thread::sleep(Duration::from_secs(2));
+                let _ = s.shutdown(Shutdown::Both);
+            });
+        }
     }
 }
 
@@ -168,6 +183,10 @@ pub fn connect(
                         sealer.seal(KIND_FILE, &v)
                     }
                     Outgoing::Stream(k, v) => sealer.seal(KIND_STREAM, &stream_frame(k, &v)),
+                    Outgoing::Flush(done) => {
+                        let _ = done.send(());
+                        break;
+                    }
                 };
                 if w.write_all(&f).is_err() {
                     break;

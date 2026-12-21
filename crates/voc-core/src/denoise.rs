@@ -21,6 +21,10 @@ pub trait Denoiser: Send {
     /// 原地降噪一帧（CAPTURE_FRAME 个样本）
     fn process(&mut self, frame: &mut [f32]);
     fn name(&self) -> String;
+    /// 中途出错、已经停用时的说明（第 108-12 项：以前只打印到控制台，用户和日志都看不到）
+    fn error(&self) -> Option<String> {
+        None
+    }
 }
 
 /// 编码线程每帧读取；UI 线程替换
@@ -85,6 +89,8 @@ pub struct Dfn3 {
     gave_up: Option<String>,
     timing: (Duration, u32),
     late: u32,
+    /// 一帧最多等模型多久（平时 8 ms，超过就用 RNNoise 顶上）
+    pub(super) wait: Duration,
 }
 
 impl Dfn3 {
@@ -135,7 +141,7 @@ impl Dfn3 {
                 }
             })
             .map_err(|e| e.to_string())?;
-        Ok(Self { tx, rx, status, ready: false, fallback: Rnnoise2::new()?, level, gave_up: None, timing: (Duration::ZERO, 0), late: 0 })
+        Ok(Self { tx, rx, status, ready: false, fallback: Rnnoise2::new()?, level, gave_up: None, timing: (Duration::ZERO, 0), late: 0, wait: Duration::from_millis(8) })
     }
 }
 
@@ -158,7 +164,7 @@ impl Denoiser for Dfn3 {
             self.fallback.process(frame);
             return;
         }
-        match self.rx.recv_timeout(Duration::from_millis(8)) {
+        match self.rx.recv_timeout(self.wait) {
             Ok(out) => frame.copy_from_slice(&out[..frame.len()]),
             Err(_) => {
                 // 这一帧没赶上：用 RNNoise 新版顶上（之后晚到的那一帧丢掉）
@@ -172,7 +178,7 @@ impl Denoiser for Dfn3 {
         self.timing.1 += 1;
         if self.timing.1 >= 300 {
             let avg = self.timing.0 / self.timing.1;
-            if avg > Duration::from_millis(7) || self.late > 15 {
+            if avg > self.wait * 7 / 8 || self.late > 15 {
                 self.gave_up = Some(tr!("这台电脑跑不过来（每 10 ms 一帧要 {0} ms）", "0" => format!("{:.1}", avg.as_secs_f32() * 1000.0)));
             }
             self.timing = (Duration::ZERO, 0);
@@ -303,7 +309,8 @@ pub struct Plugin {
     destroy: DestroyFn,
     name: String,
     out: Vec<f32>,
-    failed: bool,
+    /// 出错停用时插件返回的错误码
+    failed: Option<i32>,
     // 必须最后释放：函数指针依赖它
     _lib: libloading::Library,
 }
@@ -364,26 +371,29 @@ impl Plugin {
                     .unwrap_or_default();
                 return Err(tr!("{name} 初始化失败：{0}", "name" => name, "0" => if msg.is_empty() { tr("未知错误") } else { &msg }));
             }
-            Ok(Self { handle, process, destroy, name, out: vec![0.0; CAPTURE_FRAME], failed: false, _lib: lib })
+            Ok(Self { handle, process, destroy, name, out: vec![0.0; CAPTURE_FRAME], failed: None, _lib: lib })
         }
     }
 }
 
 impl Denoiser for Plugin {
     fn process(&mut self, frame: &mut [f32]) {
-        if self.failed {
+        if self.failed.is_some() {
             return; // 出错后直接透传原声，保证还能说话
         }
         let rc = unsafe { (self.process)(self.handle, frame.as_ptr(), self.out.as_mut_ptr(), frame.len() as u32) };
         if rc == 0 {
             frame.copy_from_slice(&self.out[..frame.len()]);
         } else {
-            eprintln!("降噪插件 {} 返回错误 {rc}，已停用", self.name);
-            self.failed = true;
+            crate::applog::log(format!("降噪插件 {} 返回错误 {rc}，已停用，之后发的是没降噪的原声", self.name));
+            self.failed = Some(rc);
         }
     }
     fn name(&self) -> String {
         self.name.clone()
+    }
+    fn error(&self) -> Option<String> {
+        self.failed.map(|rc| tr!("降噪插件「{name}」出错（错误码 {rc}），已经停用，现在发出去的是没降噪的原声。可以在设置里重新加载插件，或者换成内置的降噪", "name" => self.name, "rc" => rc))
     }
 }
 
@@ -439,6 +449,14 @@ mod tests {
         assert!(f.iter().all(|x| (*x - 0.25).abs() < 1e-6));
         drop(p);
         assert!(Plugin::load(Path::new(&path), "fail").err().unwrap().contains("故意失败"));
+        // 用到一半出错：换回原声，而且说得出来
+        let mut p = Plugin::load(Path::new(&path), "break").expect("load plugin");
+        assert!(p.error().is_none());
+        let mut f = vec![0.5f32; CAPTURE_FRAME];
+        p.process(&mut f);
+        p.process(&mut f);
+        assert!(f.iter().all(|x| *x == 0.5));
+        assert!(p.error().unwrap().contains("-7"), "{:?}", p.error());
     }
 
     /// 用 MSVC 编译 plugins/krisp_shim 模板后，设置 VOC_TEST_KRISP_SHIM 指向 DLL
@@ -518,6 +536,8 @@ mod rnnoise2_tests {
         };
         for level in [0u8, 3] {
             let mut d = Dfn3::new(level).unwrap();
+            // 这里测的是模型压不压得住噪声，不是电脑快不快：别的测试占着 CPU 时也等它算完（以前赶不上就退回 RNNoise，偶尔失败）
+            d.wait = Duration::from_secs(20);
             let t = Instant::now();
             while !d.name().starts_with("DeepFilterNet3 · ") || d.name().contains("加载中") {
                 let mut f: Vec<f32> = (0..CAPTURE_FRAME).map(|_| noise()).collect();

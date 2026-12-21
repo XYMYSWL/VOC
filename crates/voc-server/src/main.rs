@@ -69,6 +69,9 @@ struct User {
     resume_token: String,
     conn_gen: u64,
     detached: Option<Instant>,
+    /// 断开的这段时间里别人发给他的加密信封、身份公告：接回来时补发（第 108-1 项；以前丢掉，发的人却显示已发送）
+    missed: Vec<ServerMsg>,
+    missed_bytes: usize,
     /// 上次发给该用户的 Peers 列表（没变化就不重发）
     last_peers: Vec<PeerInfo>,
     /// 正在屏幕共享（描述，例如 "1080p60"）
@@ -238,9 +241,28 @@ const FALLBACK_HOLD: Duration = Duration::from_secs(60);
 /// 链路上报超过这么久没更新就不再采信
 const STATS_TTL: Duration = Duration::from_secs(6);
 
+/// 断线保留期间，每人最多替他存多少字节的加密信封
+const MAX_MISSED: usize = 512 * 1024;
+
 impl User {
     fn send(&self, m: ServerMsg) {
         let _ = self.tx.send(Out::Json(m));
+    }
+
+    /// 丢了就补不回来的消息（加密信封、身份公告、成对密钥）：他正好断线、身份还保留着时先存着
+    fn send_kept(&mut self, m: ServerMsg) {
+        if self.detached.is_none() {
+            return self.send(m);
+        }
+        let len = match &m {
+            ServerMsg::E2eBlob { blob, .. } => blob.len(),
+            ServerMsg::PeerKey { ct, sig, .. } => ct.len() + sig.len(),
+            _ => 8 * 1024,
+        };
+        if self.missed_bytes + len <= MAX_MISSED {
+            self.missed_bytes += len;
+            self.missed.push(m);
+        }
     }
 
     /// 经 TCP 发语音 / 画面 / 伴奏给这个人（他的 UDP 不通）。对方收得慢时队列有上限：
@@ -1943,6 +1965,8 @@ async fn handle_client(state: Shared, udp_sock: Arc<UdpSocket>, stream: TcpStrea
         u.tx = tx.clone();
         u.conn_gen = conn_gen;
         u.detached = None;
+        u.missed_bytes = 0;
+        let missed = std::mem::take(&mut u.missed);
         u.pending_file = pending_file.clone();
         u.pending_media = pending_media.clone();
         u.last_peers.clear();
@@ -1952,6 +1976,9 @@ async fn handle_client(state: Shared, udp_sock: Arc<UdpSocket>, stream: TcpStrea
         let _ = tx.send(Out::Json(ServerMsg::Resumed { user_id: r.id }));
         let snap = st.snapshot();
         let _ = tx.send(Out::Json(snap));
+        for m in missed {
+            let _ = tx.send(Out::Json(m));
+        }
         st.push_peers();
         st.push_watchers();
         st.push_relays();
@@ -2037,6 +2064,8 @@ async fn handle_client(state: Shared, udp_sock: Arc<UdpSocket>, stream: TcpStrea
                 resume_token: resume_token.clone(),
                 conn_gen,
                 detached: None,
+                missed: Vec::new(),
+                missed_bytes: 0,
                 last_peers: Vec::new(),
                 sharing: None,
                 speed: None,
@@ -2415,11 +2444,12 @@ fn handle_msg_locked(st: &mut State, uid: u32, msg: ClientMsg) {
             u.e2e = Some(entry.clone());
             let others: Vec<E2eEntry> =
                 st.users.iter().filter(|(id, _)| **id != uid).filter_map(|(_, o)| o.e2e.clone()).collect();
-            for (id, o) in st.users.iter() {
+            for (id, o) in st.users.iter_mut() {
                 if *id == uid {
                     o.send(ServerMsg::Directory { entries: others.clone() });
-                } else {
-                    o.send(ServerMsg::E2eJoin { entry: entry.clone() });
+                } else if o.e2e.is_some() {
+                    // 还没公告身份的人不单独发：他公告时会收到整份目录。以前两样都发，旧版本客户端会重新配对、丢掉中间的消息（第 108-6 项）
+                    o.send_kept(ServerMsg::E2eJoin { entry: entry.clone() });
                 }
             }
         }
@@ -2428,9 +2458,9 @@ fn handle_msg_locked(st: &mut State, uid: u32, msg: ClientMsg) {
             if ct.len() > 2000 || sig.len() > 5000 {
                 return;
             }
-            let (Some(me), Some(peer)) = (st.users.get(&uid), st.users.get(&to)) else { return };
-            if me.e2e.is_some() && peer.e2e.is_some() {
-                peer.send(ServerMsg::PeerKey { from: uid, ct, sig });
+            let known = st.users.get(&uid).is_some_and(|u| u.e2e.is_some());
+            if let Some(peer) = st.users.get_mut(&to).filter(|p| known && p.e2e.is_some()) {
+                peer.send_kept(ServerMsg::PeerKey { from: uid, ct, sig });
             }
         }
         ClientMsg::FileTarget { id, to } => {
@@ -2449,8 +2479,9 @@ fn handle_msg_locked(st: &mut State, uid: u32, msg: ClientMsg) {
             if blob.len() > 16 * 1024 {
                 return;
             }
-            if let (Some(_), Some(peer)) = (st.users.get(&uid), st.users.get(&to)) {
-                peer.send(ServerMsg::E2eBlob { from: uid, blob, ts: now_millis() });
+            let known = st.users.contains_key(&uid);
+            if let Some(peer) = st.users.get_mut(&to).filter(|_| known) {
+                peer.send_kept(ServerMsg::E2eBlob { from: uid, blob, ts: now_millis() });
             }
         }
         ClientMsg::SetMusic { name } => {

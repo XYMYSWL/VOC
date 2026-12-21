@@ -1093,6 +1093,7 @@ pub struct Link {
     e2e: Arc<Mutex<E2e>>,
     p2p_enabled: AtomicBool,
     local_addrs: Mutex<Vec<String>>,
+    /// 和 e2e 都要锁时，先 e2e 后 peers（界面就是这个顺序）；拿着 peers 时不能再去锁 e2e，会互相等死（第 108-6 项）
     peers: Mutex<Peers>,
     /// 生日攻击（第 35-1 项）：对端地址 → 和他收发用的备用本地端口
     alt_socks: Mutex<HashMap<SocketAddr, Arc<UdpSocket>>>,
@@ -2881,18 +2882,26 @@ impl Link {
         let others = self.others.lock().unwrap().clone();
         let my_nat = *self.nat.lock().unwrap();
         let active = self.p2p_active();
+        // 端到端成对密钥就绪后装上（会话重建时也会换新）。
+        // 先把密钥取出来再锁 peers，不能拿着 peers 去等 e2e：界面会拿着 e2e 来问打洞状态（要 peers），
+        // 两边互相等就整个卡死（第 108-6 项，0.7.2 的手机版会这样）
+        let ids: Vec<u32> = self.peers.lock().unwrap().map.keys().copied().collect();
+        let keys: HashMap<u32, _> = {
+            let e2e = self.e2e.lock().unwrap();
+            ids.into_iter()
+                .filter_map(|id| Some((id, (e2e.pair_keys(id)?, e2e.members.get(&id).map(|m| voc_proto::e2e::fingerprint(&m.idk)).unwrap_or_default()))))
+                .collect()
+        };
         let mut peers = self.peers.lock().unwrap();
         let now = Instant::now();
         {
-            // 端到端成对密钥就绪后装上（会话重建时也会换新）
-            let e2e = self.e2e.lock().unwrap();
             for (id, p) in peers.map.iter_mut() {
-                match e2e.pair_keys(*id) {
-                    Some(k) if p.sealer.is_none() => {
+                match keys.get(id) {
+                    Some((k, fp)) if p.sealer.is_none() => {
                         p.sealer = Some(DatagramSealer::new(&k.send, &k.send_hp));
                         p.opener = Some(DatagramOpener::new(&k.recv, &k.recv_hp));
                         // 身份确认了：取出以前和他打通过的地址，打洞时先试
-                        p.fp = e2e.members.get(id).map(|m| voc_proto::e2e::fingerprint(&m.idk)).unwrap_or_default();
+                        p.fp = fp.clone();
                         p.remembered = crate::pathcache::recall(&p.fp, now_millis());
                     }
                     None if p.sealer.is_some() => {
@@ -5052,7 +5061,18 @@ struct Transmitter {
     /// 自动灵敏度（第 98-8 项）：噪声底（dBFS）、现在是否判成在说话
     floor_db: f32,
     auto_on: bool,
+    /// 最近半秒每帧的（音量, 人声概率）；还在开头学噪声的时间（毫秒）；上一帧什么时候来的（第 108-9 项）
+    auto_hist: std::collections::VecDeque<(f32, f32)>,
+    auto_warm: u32,
+    auto_at: Instant,
 }
+
+/// 自动灵敏度刚开始听的这段时间先学噪声有多大（第 108-9 项）
+const AUTO_WARM_MS: u32 = 300;
+/// 学的时候按这个噪声底算：只有明显的说话声能开麦
+const AUTO_WARM_FLOOR: f32 = -40.0;
+/// 半秒里音量起伏小于这么多、又不像人声：是风扇、空调这类稳定的噪声
+const AUTO_STEADY_DB: f32 = 7.0;
 
 impl Transmitter {
     fn new(settings: Arc<Settings>, state: Arc<VoiceState>, mixer: Arc<Mutex<Mixer>>) -> Self {
@@ -5075,8 +5095,11 @@ impl Transmitter {
             loss_mode: 0,
             loss_checked: Instant::now(),
             enc_st: None,
-            floor_db: -60.0,
+            floor_db: AUTO_WARM_FLOOR,
             auto_on: false,
+            auto_hist: Default::default(),
+            auto_warm: AUTO_WARM_MS,
+            auto_at: Instant::now(),
         }
     }
 
@@ -5086,10 +5109,37 @@ impl Transmitter {
     }
 
     /// 自动灵敏度（第 98-8 项）：噪声底跟着最安静的时候走（降得快、涨得慢，说话时不涨）；
-    /// 人声概率高、而且比噪声底响一截才算说话；已经在说就放宽一点（不会说着说着断）
+    /// 人声概率高、而且比噪声底响一截才算说话；已经在说就放宽一点（不会说着说着断）。
+    ///
+    /// 刚开始听的 0.3 秒先学噪声有多大（第 108-9 项）：判断人声的模型头 0.1～0.2 秒会把噪声也当人声，噪声底又是从很低猜起的，
+    /// 以前纯噪声开头会误开麦约 0.3 秒。之后只要半秒里一直是稳定的、不像人声的声音（换了麦克风、风扇刚打开），噪声底马上跟上
     fn auto_gate(&mut self, db: f32, frame_ms: u32) -> bool {
         let s = &self.settings;
-        if db < self.floor_db {
+        let p = s.voice_prob.get();
+        // 麦克风停过（换设备、重新打开）：重新学
+        if self.auto_at.elapsed() > Duration::from_millis(500) {
+            (self.auto_warm, self.floor_db, self.auto_on) = (AUTO_WARM_MS, AUTO_WARM_FLOOR, false);
+            self.auto_hist.clear();
+        }
+        self.auto_at = Instant::now();
+        self.auto_hist.push_back((db, p));
+        let full = (500 / frame_ms.max(1)) as usize;
+        while self.auto_hist.len() > full {
+            self.auto_hist.pop_front();
+        }
+        let (lo, hi) = self.auto_hist.iter().fold((f32::MAX, f32::MIN), |(l, h), x| (l.min(x.0), h.max(x.0)));
+        let steady = hi - lo < AUTO_STEADY_DB;
+        if self.auto_warm > 0 {
+            self.auto_warm = self.auto_warm.saturating_sub(frame_ms);
+            if self.auto_warm == 0 {
+                self.floor_db = if steady { lo } else { lo.min(-45.0) };
+            }
+        } else if steady && lo > self.floor_db && self.auto_hist.len() == full && self.auto_hist.iter().map(|x| x.1).sum::<f32>() < full as f32 * 0.5 {
+            self.floor_db = lo;
+        }
+        if self.auto_warm > 0 {
+            // 还在学
+        } else if db < self.floor_db {
             self.floor_db = db;
         } else if !self.auto_on {
             self.floor_db += 0.02 * frame_ms as f32 / 10.0; // 约 2 dB / 秒
@@ -5097,7 +5147,6 @@ impl Transmitter {
         self.floor_db = self.floor_db.clamp(-90.0, -25.0);
         let line = (self.floor_db + 8.0).max(-62.0);
         s.vad_auto_line_db.set(line);
-        let p = s.voice_prob.get();
         self.auto_on = if self.auto_on { p > 0.35 && db > line - 3.0 } else { p > 0.6 && db > line };
         self.auto_on
     }
@@ -6238,6 +6287,155 @@ mod tests {
     }
 
     /// 屏幕画面匀速发出：一个大关键帧（100 个包）不会一下子全涌出去
+    /// 测试用的声音：10 ms 一帧、48 kHz。noise_db 的噪声一直有；speech 里的时间段（毫秒）加上像人说话的声音（基频 + 共振峰 + 音节起伏）
+    fn mic_frames(ms: usize, noise_db: f32, pink: bool, speech: &[(usize, usize)], speech_db: f32) -> Vec<Vec<f32>> {
+        let mut seed = 99u32;
+        let mut lp = 0.0f32;
+        let mut phase = 0.0f32;
+        let mut res = [[0.0f32; 2]; 3];
+        let level = |x: Vec<f32>, db: f32| {
+            let rms = (x.iter().map(|v| v * v).sum::<f32>() / x.len() as f32).sqrt().max(1e-9);
+            let g = 10f32.powf(db / 20.0) / rms;
+            x.into_iter().map(|v| v * g).collect::<Vec<f32>>()
+        };
+        let n = ms * 48;
+        let noise: Vec<f32> = (0..n)
+            .map(|_| {
+                seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                let w = (seed >> 8) as f32 / (1u32 << 24) as f32 * 2.0 - 1.0;
+                lp += (w - lp) * 0.08;
+                if pink { lp } else { w }
+            })
+            .collect();
+        let noise = level(noise, noise_db);
+        // 声门脉冲过三个共振峰，元音每 180 ms 换一个
+        let vowels = [[730.0, 1090.0, 2440.0], [270.0, 2290.0, 3010.0], [300.0, 870.0, 2240.0], [530.0, 1840.0, 2480.0f32]];
+        let voice: Vec<f32> = (0..n)
+            .map(|i| {
+                let t = i as f32 / 48_000.0;
+                phase += (140.0 + 25.0 * (t * 5.0).sin()) / 48_000.0;
+                let pulse = if phase >= 1.0 { phase -= 1.0; 1.0 } else { 0.0 };
+                let v = vowels[(t / 0.18) as usize % 4];
+                let mut y = 0.0;
+                for (r, f) in res.iter_mut().zip(v) {
+                    let (bw, w) = (0.99f32, std::f32::consts::TAU * f / 48_000.0);
+                    let o = pulse + 2.0 * bw * w.cos() * r[0] - bw * bw * r[1];
+                    r[1] = r[0];
+                    r[0] = o;
+                    y += o;
+                }
+                y * (0.15 + 0.85 * (std::f32::consts::PI * t / 0.18).sin().abs())
+            })
+            .collect();
+        let voice = level(voice, speech_db);
+        (0..ms / 10).map(|k| (k * 480..(k + 1) * 480).map(|i| noise[i] + if speech.iter().any(|(a, b)| (a * 48..b * 48).contains(&i)) { voice[i] } else { 0.0 }).collect()).collect()
+    }
+
+    /// 跑一遍自动灵敏度，返回哪些 10 ms 帧判成「在说话」。denoise：先过 RNNoise（和真实的顺序一样）
+    fn auto_gate_run(frames: &[Vec<f32>], denoise: bool) -> Vec<bool> {
+        let settings = Arc::new(Settings::default());
+        let mut tx = Transmitter::new(settings.clone(), Arc::new(VoiceState::default()), Arc::new(Mutex::new(Mixer::default())));
+        let mut probe = crate::denoise::VadProbe::new().unwrap();
+        let mut dn = crate::denoise::Rnnoise2::new().unwrap();
+        frames
+            .iter()
+            .map(|f| {
+                let mut f = f.clone();
+                settings.voice_prob.set(probe.prob(&f));
+                if denoise {
+                    crate::denoise::Denoiser::process(&mut dn, &mut f);
+                }
+                let db = 20.0 * ((f.iter().map(|v| v * v).sum::<f32>() / f.len() as f32).sqrt() + 1e-9).log10();
+                tx.auto_gate(db, 10)
+            })
+            .collect()
+    }
+
+    /// 第 108-9 项：纯噪声（白的、偏低频的，小声到大声，降噪开或关）从头到尾都不该开麦。
+    /// 例外：很响的低频轰鸣（-35 dB）降噪以后忽大忽小，模型中途偶尔会认错一下，只要求开头不误开、总共不超过 0.25 秒
+    #[test]
+    fn auto_gate_ignores_noise_from_the_start() {
+        for pink in [false, true] {
+            for db in [-65.0, -55.0, -45.0, -35.0] {
+                let frames = mic_frames(3000, db, pink, &[], -25.0);
+                for dn in [false, true] {
+                    let on: Vec<usize> = auto_gate_run(&frames, dn).iter().enumerate().filter(|x| *x.1).map(|x| x.0 * 10).collect();
+                    let ok = if pink && dn && db > -40.0 { on.len() <= 25 && on.iter().all(|t| *t >= 500) } else { on.is_empty() };
+                    assert!(ok, "opened on noise: pink={pink} {db} dB denoise={dn} at {on:?} ms");
+                }
+            }
+        }
+    }
+
+    /// 真说话照样马上开麦、不断断续续：开头就说、过一会儿才说、小声说、噪声突然变大以后说
+    #[test]
+    fn auto_gate_opens_on_speech() {
+        for (a, b, noise, voice, within) in [(0usize, 1500usize, -60.0, -25.0, 30usize), (0, 1500, -45.0, -25.0, 30), (0, 1500, -60.0, -40.0, 320), (1000, 2500, -60.0, -25.0, 30), (1000, 2500, -45.0, -25.0, 30), (1000, 2500, -60.0, -42.0, 60)] {
+            let v = auto_gate_run(&mic_frames(3000, noise, true, &[(a, b)], voice), false);
+            let on: Vec<usize> = v.iter().enumerate().filter(|x| *x.1).map(|x| x.0 * 10).collect();
+            let first = *on.first().unwrap_or_else(|| panic!("never opened: {a}..{b} noise {noise} voice {voice}"));
+            let inside = on.iter().filter(|t| (a + within..b).contains(*t)).count() * 10;
+            println!("{a}..{b} 噪声 {noise} 人声 {voice}：{first} ms 开，说话期间开着 {inside} ms，最后 {:?}", on.last());
+            assert!((a..=a + within).contains(&first), "opened at {first} ms, speech from {a}");
+            assert!(inside * 10 >= (b - a - within) * 8, "only {inside} ms open");
+        }
+        // 先安静，1 秒时风扇打开（大 20 dB），2.5 秒时说话
+        let quiet = mic_frames(1000, -65.0, true, &[], -25.0);
+        let loud = mic_frames(3000, -45.0, true, &[(1500, 2800)], -25.0);
+        let v = auto_gate_run(&[quiet, loud].concat(), false);
+        let noise_on = v[100..250].iter().filter(|x| **x).count() * 10;
+        println!("风扇刚打开时误开 {noise_on} ms");
+        assert!(noise_on <= 500, "{noise_on} ms");
+        assert!(v[253..380].iter().filter(|x| **x).count() > 110);
+    }
+
+    /// 一直哼着的长音（音量很稳）不能被当成风扇声关掉
+    #[test]
+    fn auto_gate_keeps_a_held_note() {
+        let mut frames = mic_frames(4000, -60.0, true, &[], -25.0);
+        for (k, f) in frames.iter_mut().enumerate().skip(100) {
+            for (i, x) in f.iter_mut().enumerate() {
+                let t = (k * 480 + i) as f32 / 48_000.0;
+                let ph = std::f32::consts::TAU * (180.0 * t + 0.6 * (std::f32::consts::TAU * 5.0 * t).sin() / 5.0);
+                *x += (1..12).map(|h| (ph * h as f32).sin() / (h * h) as f32).sum::<f32>() * 0.07;
+            }
+        }
+        let v = auto_gate_run(&frames, false);
+        let open = v[105..].iter().filter(|x| **x).count() * 10;
+        println!("长音 2950 ms 里开着 {open} ms");
+        assert!(open > 2600, "{open} ms");
+    }
+
+    /// 第 108-6 项：界面拿着加密状态的锁问线路，网络线程同时在走定时检查，不能互相等死（0.7.2 的手机版会卡死）
+    #[test]
+    fn asking_routes_while_holding_e2e_does_not_deadlock() {
+        let (la, sa, _lb, sb, _mb, _eb) = music_pair();
+        let e2e = la.e2e.clone();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let (l1, l2, tx2) = (la.clone(), la.clone(), tx.clone());
+        std::thread::spawn(move || {
+            for _ in 0..200 {
+                let _g = e2e.lock().unwrap();
+                std::thread::sleep(Duration::from_micros(200));
+                let _ = (l1.punch_states(), l1.direct_peers(), l1.relays());
+            }
+            let _ = tx.send(());
+        });
+        std::thread::spawn(move || {
+            let mut buf = Vec::new();
+            for _ in 0..200 {
+                l2.tick(&mut buf);
+                std::thread::sleep(Duration::from_micros(200));
+            }
+            let _ = tx2.send(());
+        });
+        for _ in 0..2 {
+            rx.recv_timeout(Duration::from_secs(20)).expect("deadlock between the interface and the network thread");
+        }
+        sa.disconnect();
+        sb.disconnect();
+    }
+
     #[test]
     fn video_is_paced() {
         use std::sync::mpsc;
@@ -6249,21 +6447,38 @@ mod tests {
         let st = Arc::new(VoiceState::default());
         connect(sink.local_addr().unwrap(), 0, None, &keys, 3, false, ea, tx, st.clone(), Arc::new(Mutex::new(Mixer::default()))).unwrap();
         let l = st.current_link().unwrap();
+        // 假的服务器不回心跳：两个都要设，不然链路线程第一次检查时会判成 UDP 不通、改走 TCP（以前看谁先跑，偶尔失败）
+        l.last_pong_ms.store(now_millis(), Ordering::Relaxed);
         l.udp_ok.store(true, Ordering::Relaxed);
         l.set_watchers(vec![7], vec![]);
         let frags: Vec<Vec<u8>> = (0..100).map(|_| vec![0u8; 1150]).collect();
         let mut buf = Vec::new();
-        let t = Instant::now();
-        l.send_video(&frags, &mut buf, false);
-        let mut got = 0;
         let mut b = [0u8; 2048];
-        while got < 100 {
-            let (n, _) = sink.recv_from(&mut b).expect("video packet");
-            if n > 1000 {
-                got += 1;
+        // 电脑很忙、发送线程 0.25 秒都排不上时，排太久的包按设计会扔掉：这一次不算，再来（最多 20 次）
+        let mut took = None;
+        for _ in 0..20 {
+            let before = l.pace_dropped_total() as usize;
+            let dropped = || l.pace_dropped_total() as usize - before;
+            l.last_pong_ms.store(now_millis(), Ordering::Relaxed);
+            l.udp_ok.store(true, Ordering::Relaxed);
+            let t = Instant::now();
+            l.send_video(&frags, &mut buf, false);
+            let mut got = 0;
+            while got + dropped() < 100 {
+                // 心跳、探测包一直有，只靠收包超时等不到头（以前少收一个就卡好几分钟）
+                assert!(t.elapsed() < Duration::from_secs(10), "only {got} of 100 packets, udp_ok={}, dropped={}", l.udp_ok.load(Ordering::Relaxed), dropped());
+                if sink.recv_from(&mut b).is_ok_and(|(n, _)| n > 1000) {
+                    got += 1;
+                }
             }
+            if got == 100 {
+                took = Some(t.elapsed());
+                break;
+            }
+            println!("太忙：发出 {got}，过期 {}", dropped());
+            std::thread::sleep(Duration::from_millis(200));
         }
-        let took = t.elapsed();
+        let took = took.expect("packets kept expiring in 20 tries");
         println!("100 个画面包用了 {took:?}");
         // 4 Mbps 下约 120 KB 要 ~230 ms；至少要明显摊开
         assert!(took > Duration::from_millis(150), "not paced: {took:?}");

@@ -61,6 +61,9 @@ fn writable(d: &Path) -> bool {
 }
 
 fn dir() -> Option<PathBuf> {
+    if let Some(d) = crate::data_override().map(|d| d.join("VOC")) {
+        return writable(&d).then_some(d);
+    }
     if let Some(fam) = package_family_name() {
         let d = local_appdata()?.join("Packages").join(fam).join("LocalCache").join("Local").join("VOC");
         if writable(&d) {
@@ -100,6 +103,10 @@ pub fn init(kind: &str) {
         }
     }
     *PATH.lock().unwrap() = Some(file);
+    // 用到的库（界面、显卡、网络……）报的警告和错误也记进来（第 108-3 项：以前没接，出了错日志里没有）
+    if log::set_logger(&LibLog).is_ok() {
+        log::set_max_level(log::LevelFilter::Warn);
+    }
     let prev = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         let bt = std::backtrace::Backtrace::force_capture();
@@ -107,6 +114,37 @@ pub fn init(kind: &str) {
         prev(info);
     }));
     log(format!("启动 VOC {}（{}）", env!("CARGO_PKG_VERSION"), kind));
+}
+
+/// 库的日志 → voc.log。一样的话只记一次，整次运行最多 300 条，免得每一帧都报的把日志刷满
+struct LibLog;
+
+impl log::Log for LibLog {
+    fn enabled(&self, m: &log::Metadata) -> bool {
+        m.level() <= log::Level::Warn
+    }
+    fn log(&self, r: &log::Record) {
+        static SEEN: Mutex<Vec<u64>> = Mutex::new(Vec::new());
+        if !self.enabled(r.metadata()) {
+            return;
+        }
+        let line = format!("{} [{}] {}", if r.level() == log::Level::Error { "错误" } else { "警告" }, r.target(), r.args());
+        let h = {
+            use std::hash::{Hash, Hasher};
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            line.hash(&mut h);
+            h.finish()
+        };
+        {
+            let Ok(mut seen) = SEEN.try_lock() else { return };
+            if seen.len() >= 300 || seen.contains(&h) {
+                return;
+            }
+            seen.push(h);
+        }
+        log(line);
+    }
+    fn flush(&self) {}
 }
 
 /// 启动进行到哪一步（第 89 项：启动卡住时知道卡在哪）；界面画出第一帧以后不再记
@@ -245,7 +283,12 @@ fn days_from_civil(y: i64, m: u32, d: u32) -> i64 {
 /// 最后 n 行（导出诊断用）
 pub fn tail(n: usize) -> String {
     let Some(path) = PATH.lock().unwrap().clone() else { return String::new() };
-    let text = std::fs::read_to_string(&path).unwrap_or_default();
+    tail_of(&std::fs::read(&path).unwrap_or_default(), n)
+}
+
+/// 有几个字节不是 UTF-8（断电截断、别的程序写坏）时，坏的地方显示成 �，不再整份读成空的（第 108-12 项）
+fn tail_of(bytes: &[u8], n: usize) -> String {
+    let text = String::from_utf8_lossy(bytes);
     let lines: Vec<&str> = text.lines().collect();
     lines[lines.len().saturating_sub(n)..].join("\n")
 }
@@ -253,6 +296,26 @@ pub fn tail(n: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 第 108-7 项：从 target 里跑的程序（自动测试、开发版）不用真实的数据文件夹
+    #[test]
+    fn dev_builds_do_not_touch_real_data() {
+        if std::env::var_os("VOC_REAL_DATA").is_some() {
+            return;
+        }
+        let real = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_default();
+        let d = crate::local_data_dir().unwrap();
+        assert!(d != real && d.ends_with("voc-dev-data"), "{d:?}");
+        assert!(super::dir().is_none_or(|x| x.starts_with(&d)));
+    }
+
+    #[test]
+    fn tail_survives_bad_bytes() {
+        let t = tail_of("一\n二\n三".as_bytes(), 2);
+        assert_eq!(t, "二\n三");
+        let t = tail_of(b"one\ntwo\n\xE4\xB8\0\xFF", 2);
+        assert!(t.starts_with("two\n") && t.len() > 4, "{t:?}");
+    }
 
     #[test]
     fn dates() {

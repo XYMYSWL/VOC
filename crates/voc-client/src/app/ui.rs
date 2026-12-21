@@ -124,6 +124,8 @@ impl App {
                             }
 
                             let mut enter = false;
+                            // 改了地址或授权码：上一次的报错不再适用，收掉（第 108-11 项）
+                            let (addr0, code0) = (self.cfg.server.clone(), self.code_input.clone());
                             let field = |ui: &mut egui::Ui, label: &str| {
                                 ui.label(RichText::new(label).size(12.5).color(th::TEXT_DIM()));
                             };
@@ -180,7 +182,11 @@ impl App {
                                 let ctx = ui.ctx().clone();
                                 self.start_connect(&ctx);
                             }
-                            if let Some(e) = &error {
+                            if matches!(self.screen, Screen::Login { .. }) && error.is_some() && (addr0 != self.cfg.server || code0 != self.code_input) {
+                                self.screen = Screen::Login { error: None };
+                            }
+                            // 授权码格式不对时输入框下面已经说了，不再报第二遍
+                            if let Some(e) = error.as_ref().filter(|_| code_ok.is_ok() || self.code_input.trim().is_empty()) {
                                 ui.add_space(6.0);
                                 egui::Frame::new()
                                     .fill(th::RED_SOFT())
@@ -204,6 +210,7 @@ impl App {
                                         addr: self.cfg.server.trim().to_string(),
                                         name: self.cfg.name.trim().to_string(),
                                         code: if self.cfg.remember_code { self.code_input.trim().to_string() } else { String::new() },
+                                        ..Default::default()
                                     };
                                     match self.cfg.servers.iter_mut().find(|x| x.addr == sv.addr && x.name == sv.name) {
                                         Some(x) => *x = sv,
@@ -431,17 +438,19 @@ impl App {
             };
             th::pill_icon(ui, Icon::Shield, txt, fg, bg).on_hover_text(format!("{tip}\n{}", tr("到服务器的往返延迟")));
         };
-        // 右上角的提示：新版本、摄像头开着、游戏模式
-        let top_badges = |ui: &mut egui::Ui, app_updater: &crate::update::Updater, sharer_cam: bool, game_mode: bool| {
+        // 右上角的提示：新版本、摄像头开着、游戏模式。compact = 窗口窄，只显示图标（第 108-5 项）
+        let top_badges = |ui: &mut egui::Ui, app_updater: &crate::update::Updater, sharer_cam: bool, game_mode: bool, compact: bool| {
+            let short = |t: &str| if compact { String::new() } else { t.to_string() };
             match app_updater.get() {
                 crate::update::UpdateState::Available { version, url, .. } => {
                     let auto = app_updater.can_auto_install();
                     let img = crate::icons::image(ui.ctx(), Icon::Upload, 14.0, Color32::WHITE);
-                    let b = egui::Button::image_and_text(img, RichText::new(tr!("新版本 v{version}", "version" => version)).size(12.0).color(Color32::WHITE))
+                    let text = tr!("新版本 v{version}", "version" => version);
+                    let b = egui::Button::image_and_text(img, RichText::new(short(&text)).size(12.0).color(Color32::WHITE))
                         .fill(th::ACCENT())
                         .corner_radius(CornerRadius::same(10));
                     let hint = if auto { tr("一键更新：下载并安装后自动重新打开（会断开当前语音）") } else { tr("打开下载页") };
-                    if ui.add(b).on_hover_text(hint).clicked() {
+                    if ui.add(b).on_hover_text(if compact { format!("{text}\n{hint}") } else { hint.to_string() }).clicked() {
                         if auto {
                             app_updater.install(ui.ctx().clone());
                         } else {
@@ -450,15 +459,16 @@ impl App {
                     }
                 }
                 crate::update::UpdateState::Downloading { percent, .. } => {
-                    th::pill_icon(ui, Icon::Download, tr!("更新 {percent}%", "percent" => percent), th::TEXT(), th::BG_HOVER());
+                    let text = tr!("更新 {percent}%", "percent" => percent);
+                    th::pill_icon(ui, Icon::Download, short(&text), th::TEXT(), th::BG_HOVER()).on_hover_text(text);
                 }
                 _ => {}
             }
             if sharer_cam {
-                th::pill_icon(ui, Icon::Camera, tr("摄像头开着"), th::RED(), th::RED_SOFT()).on_hover_text(tr("你正在共享摄像头。在「共享」窗口里停止。"));
+                th::pill_icon(ui, Icon::Camera, short(tr("摄像头开着")), th::RED(), th::RED_SOFT()).on_hover_text(tr("你正在共享摄像头。在「共享」窗口里停止。"));
             }
             if game_mode {
-                th::pill_icon(ui, Icon::Gamepad, tr("游戏模式"), th::ACCENT_HOVER(), th::ACCENT_SOFT())
+                th::pill_icon(ui, Icon::Gamepad, short(tr("游戏模式")), th::ACCENT_HOVER(), th::ACCENT_SOFT())
                     .on_hover_text(tr("前台是全屏游戏：VOC 界面少刷新、不做毛玻璃，把显卡和 CPU 留给游戏。语音照常。可以在 设置 → 外观 里关掉。"));
             }
         };
@@ -1000,38 +1010,34 @@ impl App {
                                 self.narrow_channels = true;
                             }
                         }
-                        if narrow {
-                            // 单栏：地方不够，频道名在频道栏里
-                        } else if let Some(ch) = my_channel.and_then(|c| s.channels.iter().find(|x| x.id == c)) {
-                            crate::icons::show(ui, Icon::Speaker, 18.0, th::TEXT_DIM());
-                            ui.add(egui::Label::new(RichText::new(&ch.name).size(16.0).strong()).truncate());
-                            let n = s.users.iter().filter(|u| u.channel_id == Some(ch.id)).count();
-                            ui.label(RichText::new(tr!("{0} 人", "0" => n)).color(th::TEXT_FAINT()));
-                        } else {
-                            ui.add(egui::Label::new(RichText::new(&s.server_name).size(16.0).strong()).truncate());
-                        }
-                        ui.add_space(6.0);
-                        th::tab_bar(ui, |ui| {
-                            if my_channel.is_some() && th::tab(ui, Icon::Grid, tr("语音房间"), room_on, 0).on_hover_text(tr("频道里的人、屏幕共享和控制栏")).clicked() {
-                                self.room_view = true;
-                            }
-                            if th::tab(ui, Icon::Hash, tr("频道聊天"), !room_on && s.chat_tab.is_none(), 0).clicked() {
-                                self.room_view = false;
-                                switch_tab = Some(None);
+                        let aw = ui.available_width();
+                        // 各部分要多宽：右边的提示放不下就只留图标，再放不下标签页可以左右滚（第 108-5 项：以前会互相盖住）
+                        let tabs_w = {
+                            let mut w = th::tab_w(ui, tr("频道聊天"), 0) + 8.0;
+                            if my_channel.is_some() {
+                                w += th::tab_w(ui, tr("语音房间"), 0) + 2.0;
                             }
                             for t in &s.dms {
-                                let sel = !room_on && s.chat_tab.as_deref() == Some(t.peer.as_str());
-                                if th::tab(ui, Icon::Chat, &t.peer, sel, t.unread).clicked() {
-                                    self.room_view = false;
-                                    switch_tab = Some(Some(t.peer.clone()));
-                                }
-                                if sel && th::mini_icon_button(ui, Icon::Close, tr("关闭并清除这段私聊（阅后即焚）")).clicked() {
-                                    close_dm = Some(t.peer.clone());
-                                }
+                                w += th::tab_w(ui, &t.peer, t.unread) + 2.0;
                             }
-                        });
+                            w + if !room_on && s.chat_tab.is_some() { 26.0 } else { 0.0 }
+                        };
+                        let gap = ui.spacing().item_spacing.x;
+                        let mut badges_w = 0.0;
+                        match self.updater.get() {
+                            crate::update::UpdateState::Available { version, .. } => badges_w += th::pill_w(ui, &tr!("新版本 v{version}", "version" => version)) + gap,
+                            crate::update::UpdateState::Downloading { percent, .. } => badges_w += th::pill_w(ui, &tr!("更新 {percent}%", "percent" => percent)) + gap,
+                            _ => {}
+                        }
+                        for (on, t) in [(sharer_cam, tr("摄像头开着")), (game_mode, tr("游戏模式"))] {
+                            if on {
+                                badges_w += th::pill_w(ui, t) + gap;
+                            }
+                        }
+                        let icons_w = if room_on { 74.0 + gap } else { 0.0 } + if narrow { (34.0 + gap) * if room_on { 1.0 } else { 3.0 } } else { 0.0 };
+                        let compact = aw < tabs_w + icons_w + badges_w + gap + if narrow { 0.0 } else { 90.0 };
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            if room_on {
+                            if room_on && aw >= 360.0 {
                                 // 卡片 / 列表（第 98-101 项）
                                 th::tab_bar(ui, |ui| {
                                     if th::icon_tab(ui, Icon::Grid, !self.cfg.room_list, tr("卡片")).clicked() {
@@ -1060,7 +1066,42 @@ impl App {
                                     toggled_state = true;
                                 }
                             }
-                            top_badges(ui, &self.updater, sharer_cam, game_mode);
+                            top_badges(ui, &self.updater, sharer_cam, game_mode, compact);
+                            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                                // 标题：标签页放好以后剩下的地方才给它；单栏时频道名在频道栏里
+                                let room = ui.available_width() - tabs_w - 6.0;
+                                if narrow || room < 170.0 {
+                                } else if let Some(ch) = my_channel.and_then(|c| s.channels.iter().find(|x| x.id == c)) {
+                                    crate::icons::show(ui, Icon::Speaker, 18.0, th::TEXT_DIM());
+                                    title_label(ui, &ch.name, room - 110.0);
+                                    let n = s.users.iter().filter(|u| u.channel_id == Some(ch.id)).count();
+                                    ui.label(RichText::new(tr!("{0} 人", "0" => n)).color(th::TEXT_FAINT()));
+                                } else {
+                                    title_label(ui, &s.server_name, room);
+                                }
+                                ui.style_mut().always_scroll_the_only_direction = true;
+                                egui::ScrollArea::horizontal().id_salt("chat_tabs_scroll").scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden).show(ui, |ui| {
+                                    th::tab_bar(ui, |ui| {
+                                        if my_channel.is_some() && th::tab(ui, Icon::Grid, tr("语音房间"), room_on, 0).on_hover_text(tr("频道里的人、屏幕共享和控制栏")).clicked() {
+                                            self.room_view = true;
+                                        }
+                                        if th::tab(ui, Icon::Hash, tr("频道聊天"), !room_on && s.chat_tab.is_none(), 0).clicked() {
+                                            self.room_view = false;
+                                            switch_tab = Some(None);
+                                        }
+                                        for t in &s.dms {
+                                            let sel = !room_on && s.chat_tab.as_deref() == Some(t.peer.as_str());
+                                            if th::tab(ui, Icon::Chat, &t.peer, sel, t.unread).clicked() {
+                                                self.room_view = false;
+                                                switch_tab = Some(Some(t.peer.clone()));
+                                            }
+                                            if sel && th::mini_icon_button(ui, Icon::Close, tr("关闭并清除这段私聊（阅后即焚）")).clicked() {
+                                                close_dm = Some(t.peer.clone());
+                                            }
+                                        }
+                                    });
+                                });
+                            });
                         });
                     });
                 });
@@ -1071,11 +1112,25 @@ impl App {
                     egui::Panel::bottom("room_ctl").show_separator_line(false).frame(egui::Frame::new().inner_margin(Margin::symmetric(0, 10))).show(ui, |ui| {
                         let muted = self.settings.muted.load(Ordering::Relaxed);
                         let deaf = self.settings.deafened.load(Ordering::Relaxed);
-                        let only = th::console_icons_only();
-                        let bw = if only { 48.0 } else { 64.0 };
-                        let w = (bw + 23.0) * 2.0 + bw * 3.0 + 8.0 + if only { 64.0 } else { 84.0 } + 6.0 * 6.0 + 2.0 * 9.0 + 14.0;
+                        // 放得下就图标 + 字；放不下只留图标；还放不下再去掉下拉箭头、把按钮压窄（第 108-5 项：以前「离开」会被切掉）
+                        let aw = ui.available_width();
+                        let labels = [if muted { tr("已闭麦") } else { tr("闭麦") }, if deaf { tr("已静音") } else { tr("静音") }, if self.sharer.as_ref().is_some_and(|s| s.cfg.camera.is_none()) { tr("共享中") } else { tr("共享屏幕") }, tr("伴奏"), tr("摄像头")];
+                        // 两个下拉箭头 46、7 个间隔 42、两条分隔线 2、边距和边框 16
+                        let bar_w = |ui: &egui::Ui| labels.iter().map(|l| th::tool_button_w(ui, l, th::Btn::Normal)).sum::<f32>() + th::tool_button_w(ui, tr("离开"), th::Btn::Leave) + 106.0;
+                        let mut w = bar_w(ui);
+                        let mut tight = false;
+                        if w > aw {
+                            th::set_console_squeeze(48);
+                            w = bar_w(ui);
+                            if w > aw {
+                                // 6 个按钮、5 个间隔（4）、边距和边框 16
+                                let b = ((aw - 36.0) / 6.0).floor().clamp(24.0, 47.0);
+                                th::set_console_squeeze(b as u32);
+                                (w, tight) = (b * 6.0 + 36.0, true);
+                            }
+                        }
                         ui.horizontal(|ui| {
-                            ui.add_space(((ui.available_width() - w) / 2.0).max(0.0));
+                            ui.add_space(((aw - w) / 2.0).max(0.0));
                             egui::Frame::new()
                                 .fill(if th::is_light() { Color32::WHITE } else { th::BG_ELEVATED().gamma_multiply(0.9) })
                                 .stroke(Stroke::new(1.0, th::BORDER()))
@@ -1084,8 +1139,11 @@ impl App {
                                 .shadow(egui::epaint::Shadow { offset: [0, 8], blur: 24, spread: 0, color: Color32::from_black_alpha(if th::is_light() { 22 } else { 90 }) })
                                 .show(ui, |ui| {
                                     ui.horizontal(|ui| {
-                                        ui.spacing_mut().item_spacing.x = 6.0;
+                                        ui.spacing_mut().item_spacing.x = if tight { 4.0 } else { 6.0 };
                                         let sep = |ui: &mut egui::Ui| {
+                                            if tight {
+                                                return;
+                                            }
                                             let (r, _) = ui.allocate_exact_size(Vec2::new(1.0, 34.0), Sense::hover());
                                             ui.painter().rect_filled(r, CornerRadius::ZERO, th::BORDER());
                                         };
@@ -1094,40 +1152,44 @@ impl App {
                                             ui.spacing_mut().item_spacing.x = 1.0;
                                             let st = if muted { th::Btn::Danger } else { th::Btn::Normal };
                                             let mk = self.cfg.mute_key.label();
-                                            if th::tool_button_ex(ui, if muted { Icon::MicOff } else { Icon::Mic }, if muted { tr("已闭麦") } else { tr("闭麦") }, st, true)
+                                            if th::tool_button_ex(ui, if muted { Icon::MicOff } else { Icon::Mic }, if muted { tr("已闭麦") } else { tr("闭麦") }, st, !tight)
                                                 .on_hover_text(if muted { tr!("取消闭麦（{mk}）", "mk" => mk) } else { tr!("闭麦（{mk}）", "mk" => mk) })
                                                 .clicked()
                                             {
                                                 self.settings.muted.store(!muted, Ordering::Relaxed);
                                                 toggled_state = true;
                                             }
-                                            let ch = th::tool_chevron(ui, st).on_hover_text(tr("输入设备、麦克风音量"));
-                                            egui::Popup::menu(&ch).show(|ui| {
-                                                if mic_menu(ui, &mut self.cfg, &self.settings, &self.input_devices, &mut restart_audio_req, &mut dev_refresh_req) {
-                                                    self.show_settings = true;
-                                                    self.settings_tab = 0;
-                                                }
-                                            });
+                                            if !tight {
+                                                let ch = th::tool_chevron(ui, st).on_hover_text(tr("输入设备、麦克风音量"));
+                                                egui::Popup::menu(&ch).show(|ui| {
+                                                    if mic_menu(ui, &mut self.cfg, &self.settings, &self.input_devices, &mut restart_audio_req, &mut dev_refresh_req) {
+                                                        self.show_settings = true;
+                                                        self.settings_tab = 0;
+                                                    }
+                                                });
+                                            }
                                         });
                                         // 静音 + 选扬声器
                                         ui.scope(|ui| {
                                             ui.spacing_mut().item_spacing.x = 1.0;
                                             let st = if deaf { th::Btn::Danger } else { th::Btn::Normal };
                                             let dk = self.cfg.deafen_key.label();
-                                            if th::tool_button_ex(ui, if deaf { Icon::HeadphonesOff } else { Icon::Headphones }, if deaf { tr("已静音") } else { tr("静音") }, st, true)
+                                            if th::tool_button_ex(ui, if deaf { Icon::HeadphonesOff } else { Icon::Headphones }, if deaf { tr("已静音") } else { tr("静音") }, st, !tight)
                                                 .on_hover_text(if deaf { tr!("取消静音（{dk}）", "dk" => dk) } else { tr!("静音：听不到别人（{dk}）", "dk" => dk) })
                                                 .clicked()
                                             {
                                                 self.settings.deafened.store(!deaf, Ordering::Relaxed);
                                                 toggled_state = true;
                                             }
-                                            let ch = th::tool_chevron(ui, st).on_hover_text(tr("输出设备、所有人的音量"));
-                                            egui::Popup::menu(&ch).show(|ui| {
-                                                if speaker_menu(ui, &mut self.cfg, &self.settings, &self.output_devices, &mut restart_audio_req, &mut dev_refresh_req) {
-                                                    self.show_settings = true;
-                                                    self.settings_tab = 0;
-                                                }
-                                            });
+                                            if !tight {
+                                                let ch = th::tool_chevron(ui, st).on_hover_text(tr("输出设备、所有人的音量"));
+                                                egui::Popup::menu(&ch).show(|ui| {
+                                                    if speaker_menu(ui, &mut self.cfg, &self.settings, &self.output_devices, &mut restart_audio_req, &mut dev_refresh_req) {
+                                                        self.show_settings = true;
+                                                        self.settings_tab = 0;
+                                                    }
+                                                });
+                                            }
                                         });
                                         sep(ui);
                                         let cam_on = self.sharer.as_ref().is_some_and(|s| s.cfg.camera.is_some());
@@ -1164,6 +1226,7 @@ impl App {
                                     });
                                 });
                         });
+                        th::set_console_squeeze(0);
                     });
                     egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
                         if members.len() > 12 && !self.cfg.room_list {
@@ -1222,6 +1285,8 @@ impl App {
                                             }
                                         }
                                         ui.vertical(|ui| {
+                                            // 给右边的「观看」按钮留地方，窄窗口时文字用省略号
+                                            ui.set_max_width((ui.available_width() - 112.0).max(60.0));
                                             let cam = video::is_camera(&desc);
                                             let title = match (is_me, cam) {
                                                 (true, true) => tr("你正在共享摄像头").to_string(),
@@ -1229,9 +1294,9 @@ impl App {
                                                 (false, true) => tr!("{0} 的摄像头", "0" => u.name),
                                                 (false, false) => tr!("{0} 的屏幕", "0" => u.name),
                                             };
-                                            ui.label(RichText::new(title).strong());
+                                            ui.add(egui::Label::new(RichText::new(title).strong()).truncate());
                                             let audio = if u.share_audio { tr(" · 带声音") } else { "" };
-                                            ui.label(RichText::new(format!("{desc}{audio}")).size(12.0).color(th::TEXT_FAINT()));
+                                            ui.add(egui::Label::new(RichText::new(format!("{desc}{audio}")).size(12.0).color(th::TEXT_FAINT())).truncate());
                                         });
                                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                             if is_me {
@@ -2566,7 +2631,10 @@ impl App {
                     // 编码线程正拿着锁时用上次的
                     if let (Ok(_), Ok(slot)) = (&self.denoise_status, self.denoise.try_lock()) {
                         if let Some(d) = slot.as_ref() {
-                            self.denoise_status = Ok(tr!("已启用：{0}", "0" => d.name()));
+                            self.denoise_status = match d.error() {
+                                Some(e) => Err(e),
+                                None => Ok(tr!("已启用：{0}", "0" => d.name())),
+                            };
                         }
                     }
                     match &self.denoise_status {
@@ -4651,6 +4719,7 @@ impl eframe::App for App {
             self.ui_music(&ctx);
         }
         self.ui_link_confirm(&ctx);
+        self.ui_notices(&ctx);
         self.ui_poll_draft(&ctx);
         self.ui_peer_graph(&ctx);
         self.ui_channel_dialogs(&ctx);
@@ -4660,6 +4729,13 @@ impl eframe::App for App {
     }
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
+        self.save_settings(Some(storage));
+    }
+}
+
+impl App {
+    /// 把设置写盘（eframe 每 30 秒、退出时叫一次；没保存成功时点「再试一次」也走这里）
+    pub(super) fn save_settings(&mut self, storage: Option<&mut dyn eframe::Storage>) {
         if self.demo.active || self.test_mode {
             return; // 演示 / 测试模式不覆盖真实配置
         }
@@ -4667,14 +4743,62 @@ impl eframe::App for App {
             self.cfg.code = self.code_input.trim().to_string();
         } else {
             self.cfg.code.clear();
+            self.cfg.code_kept.clear();
             for s in &mut self.cfg.servers {
                 s.code.clear();
+                s.code_kept.clear();
             }
         }
-        // 身份种子、授权码用 Windows 凭据保护加密后再写盘（第 41-6 项）
-        let plain = self.cfg.seal_secrets();
-        eframe::set_value(storage, eframe::APP_KEY, &self.cfg);
-        self.cfg.restore_secrets(plain);
+        self.store.save(&mut self.cfg, storage);
+    }
+
+    /// 设置坏了 / 换了电脑 / 没保存成功：明着告诉用户（第 108-2 / 3 / 4 项）
+    fn ui_notices(&mut self, ctx: &egui::Context) {
+        if !self.notices.is_empty() {
+            let (mut close, mut open) = (false, false);
+            egui::Window::new(RichText::new(tr("设置有点问题")).size(16.0).strong())
+                .id(egui::Id::unique("cfg_notices"))
+                .collapsible(false)
+                .resizable(false)
+                .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
+                .show(ctx, |ui| {
+                    ui.set_max_width(440.0);
+                    for n in &self.notices {
+                        ui.add(egui::Label::new(n).wrap());
+                        ui.add_space(6.0);
+                    }
+                    ui.horizontal_wrapped(|ui| {
+                        close = ui.add(egui::Button::new(RichText::new(tr("知道了")).color(Color32::WHITE)).fill(th::ACCENT())).clicked();
+                        open = self.store.folder().is_some() && ui.button(tr("打开设置所在的文件夹")).clicked();
+                    });
+                });
+            if let (true, Some(d)) = (open, self.store.folder()) {
+                let _ = std::process::Command::new("explorer").arg(d).spawn();
+            }
+            if close {
+                self.notices.clear();
+            }
+        }
+        let Some(e) = self.store.error.clone().filter(|e| self.save_error_hidden.as_ref() != Some(e)) else { return };
+        let (mut again, mut hide) = (false, false);
+        egui::Window::new("save_error")
+            .title_bar(false)
+            .resizable(false)
+            .anchor(Align2::CENTER_TOP, [0.0, 58.0]) // 不挡底部的闭麦、离开按钮
+            .show(ctx, |ui| {
+                ui.set_max_width((ctx.content_rect().width() - 40.0).clamp(160.0, 460.0));
+                ui.add(egui::Label::new(RichText::new(tr!("设置没有保存成功，关掉 VOC 后会丢：{e}", "e" => e)).color(th::RED())).wrap());
+                ui.horizontal_wrapped(|ui| {
+                    again = ui.button(tr("再试一次")).clicked();
+                    hide = ui.button(tr("先收起")).clicked();
+                });
+            });
+        if again {
+            self.save_settings(None);
+        }
+        if hide {
+            self.save_error_hidden = Some(e);
+        }
     }
 }
 
@@ -5115,6 +5239,14 @@ const SETTINGS_W: f32 = 500.0;
 const AUTO_MIN_ZOOM: f32 = 0.85;
 /// 窗口（按当前缩放后的点数）比这个窄就用单栏排版：频道栏收起来，点 ☰ 打开（第 93-5 项）
 const NARROW_W: f32 = 820.0;
+
+/// 顶栏的频道名 / 服务器名：最多占 max 这么宽，太长用省略号
+fn title_label(ui: &mut egui::Ui, text: &str, max: f32) {
+    ui.scope(|ui| {
+        ui.set_max_width(max.max(24.0));
+        ui.add(egui::Label::new(RichText::new(text).size(16.0).strong()).truncate());
+    });
+}
 const BASE_H: f32 = 760.0;
 /// 按比例要缩到这以下就换迷你模式（用户定 50%）
 const MINI_BELOW: f32 = 0.5;

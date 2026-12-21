@@ -5,6 +5,8 @@ use std::ffi::{c_char, c_void, CStr};
 
 struct State {
     frame: u32,
+    /// 模型路径写 break：每次处理都返回错误（测试客户端怎么应对）
+    broken: bool,
 }
 
 #[no_mangle]
@@ -35,7 +37,7 @@ pub unsafe extern "C" fn voc_denoise_create(
         }
         return std::ptr::null_mut();
     }
-    Box::into_raw(Box::new(State { frame: frame_size })) as *mut c_void
+    Box::into_raw(Box::new(State { frame: frame_size, broken: model == "break" })) as *mut c_void
 }
 
 /// # Safety
@@ -45,6 +47,9 @@ pub unsafe extern "C" fn voc_denoise_process(handle: *mut c_void, input: *const 
     let st = &*(handle as *const State);
     if n != st.frame {
         return -1;
+    }
+    if st.broken {
+        return -7;
     }
     let (i, o) = (std::slice::from_raw_parts(input, n as usize), std::slice::from_raw_parts_mut(out, n as usize));
     for (o, i) in o.iter_mut().zip(i) {

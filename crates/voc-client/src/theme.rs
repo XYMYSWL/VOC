@@ -529,7 +529,29 @@ pub fn set_console_icons_only(on: bool) {
     CONSOLE_ICONS_ONLY.store(on, std::sync::atomic::Ordering::Relaxed);
 }
 pub fn console_icons_only() -> bool {
-    CONSOLE_ICONS_ONLY.load(std::sync::atomic::Ordering::Relaxed)
+    CONSOLE_ICONS_ONLY.load(std::sync::atomic::Ordering::Relaxed) || console_squeeze() > 0
+}
+
+/// 窗口窄、放不下时临时压缩控制台按钮：0 = 不压缩，否则 = 只显示图标、每个按钮这么宽（第 108-5 项）
+static CONSOLE_SQUEEZE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+pub fn set_console_squeeze(w: u32) {
+    CONSOLE_SQUEEZE.store(w, std::sync::atomic::Ordering::Relaxed);
+}
+fn console_squeeze() -> u32 {
+    CONSOLE_SQUEEZE.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// 控制台按钮有多宽（按现在的显示方式）
+pub fn tool_button_w(ui: &egui::Ui, label: &str, state: Btn) -> f32 {
+    let leave = state == Btn::Leave;
+    match (console_icons_only(), console_squeeze()) {
+        (true, w @ 1..48) => w as f32,
+        (true, _) => if leave { 64.0 } else { 48.0 },
+        (false, _) => {
+            let text_w = ui.painter().layout_no_wrap(label.to_string(), FontId::proportional(11.5), Color32::PLACEHOLDER).size().x;
+            (if leave { 84.0_f32 } else { 64.0 }).max(text_w + 16.0)
+        }
+    }
 }
 
 fn btn_colors(state: Btn, hover: bool) -> (Color32, Color32) {
@@ -545,9 +567,7 @@ fn btn_colors(state: Btn, hover: bool) -> (Color32, Color32) {
 pub fn tool_button_ex(ui: &mut egui::Ui, icon: crate::icons::Icon, label: &str, state: Btn, left_only: bool) -> egui::Response {
     use crate::icons::{self, Slot, Tint};
     let icons_only = console_icons_only();
-    let text_w = ui.painter().layout_no_wrap(label.to_string(), FontId::proportional(11.5), Color32::PLACEHOLDER).size().x;
-    let base_w = if state == Btn::Leave { 84.0_f32 } else { 64.0 };
-    let size = if icons_only { Vec2::new(if state == Btn::Leave { 64.0 } else { 48.0 }, 48.0) } else { Vec2::new(base_w.max(text_w + 16.0), 58.0) };
+    let size = Vec2::new(tool_button_w(ui, label, state), if icons_only { 48.0 } else { 58.0 });
     let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
     let (bg, fg) = btn_colors(state, resp.hovered());
     let p = ui.painter();
@@ -630,11 +650,13 @@ pub fn warn_text(ui: &mut egui::Ui, text: &str, color: Color32) {
 }
 
 /// 带图标的圆角小标签（第 99-1 项：代替文字前面的表情符号）
+/// 字传空的就只显示图标（窄窗口）
 pub fn pill_icon(ui: &mut egui::Ui, icon: crate::icons::Icon, text: impl Into<String>, fg: Color32, bg: Color32) -> egui::Response {
     let galley = egui::WidgetText::from(RichText::new(text.into()).size(12.0).color(fg)).into_galley(ui, Some(egui::TextWrapMode::Extend), f32::INFINITY, egui::TextStyle::Body);
     let pad = egui::vec2(7.0, 2.0);
     let ic = 13.0;
-    let size = egui::vec2(pad.x * 2.0 + ic + 4.0 + galley.size().x + 2.0, galley.size().y.max(ic) + pad.y * 2.0 + 2.0);
+    let text_w = if galley.size().x > 0.0 { 4.0 + galley.size().x } else { 0.0 };
+    let size = egui::vec2(pad.x * 2.0 + ic + text_w + 2.0, galley.size().y.max(ic) + pad.y * 2.0 + 2.0);
     let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::hover());
     if ui.is_rect_visible(rect) {
         let p = ui.painter();
@@ -644,6 +666,16 @@ pub fn pill_icon(ui: &mut egui::Ui, icon: crate::icons::Icon, text: impl Into<St
         p.galley(egui::pos2(ir.right() + 4.0, rect.center().y - galley.size().y / 2.0), galley, fg);
     }
     resp
+}
+
+/// pill_icon 有多宽
+pub fn pill_w(ui: &egui::Ui, text: &str) -> f32 {
+    33.0 + ui.painter().layout_no_wrap(text.to_string(), FontId::proportional(12.0), Color32::PLACEHOLDER).size().x
+}
+
+/// 标签页有多宽
+pub fn tab_w(ui: &egui::Ui, text: &str, badge: u32) -> f32 {
+    ui.painter().layout_no_wrap(text.to_string(), FontId::proportional(13.5), Color32::PLACEHOLDER).size().x + 38.0 + if badge > 0 { 22.0 } else { 0.0 }
 }
 
 /// 不带底色的小标签：图标 + 一小段彩色字（侧栏的线路、伴奏这类次要信息，第 99-3 项）
@@ -770,9 +802,7 @@ pub fn paint_logo(p: &egui::Painter, rect: egui::Rect) {
 /// 标签页按钮：图标 + 字（第 99-3 项：放在 tab_bar 里，选中是亮一档的底、粗字）
 pub fn tab(ui: &mut egui::Ui, icon: crate::icons::Icon, text: &str, selected: bool, badge: u32) -> egui::Response {
     let font = FontId::proportional(13.5);
-    let galley = ui.painter().layout_no_wrap(text.to_string(), font.clone(), Color32::PLACEHOLDER);
-    let badge_w = if badge > 0 { 22.0 } else { 0.0 };
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new(galley.size().x + 38.0 + badge_w, 30.0), Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(tab_w(ui, text, badge), 30.0), Sense::click());
     let fg = if selected {
         TEXT()
     } else if resp.hovered() {

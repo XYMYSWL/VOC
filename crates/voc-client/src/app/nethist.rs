@@ -324,13 +324,26 @@ pub(crate) fn fullscreen_foreground() -> bool {
 }
 
 impl App {
+    /// 降噪插件用到一半出错时马上告诉用户（第 108-12 项）：以前没降噪了也不知道
+    fn check_denoise(&mut self) {
+        if self.denoise_status.is_err() {
+            return;
+        }
+        let err = self.denoise.try_lock().ok().and_then(|s| s.as_ref().and_then(|d| d.error()));
+        if let Some(e) = err {
+            self.notices.push(e.clone());
+            self.denoise_status = Err(e);
+        }
+    }
+
     /// 每 2 秒看一次前台是不是全屏游戏（第 98-22 项）
     pub(crate) fn game_tick(&mut self) {
-        if self.game_checked.elapsed() < Duration::from_secs(2) {
+        if self.demo.active || self.game_checked.elapsed() < Duration::from_secs(2) {
             return;
         }
         self.game_checked = std::time::Instant::now();
-        let on = self.cfg.game_mode_auto && !self.demo.active && fullscreen_foreground();
+        self.check_denoise();
+        let on = self.cfg.game_mode_auto && fullscreen_foreground();
         if on != self.game_mode {
             self.game_mode = on;
             crate::applog::log(if on { "游戏模式：开（前台是全屏程序）" } else { "游戏模式：关" });

@@ -179,6 +179,8 @@ class Voc extends ChangeNotifier {
   bool get muted => (_s['muted'] as bool?) ?? false;
   bool get deafened => (_s['deafened'] as bool?) ?? false;
   String? get audioError => _s['audio_error'] as String?;
+  /// 设置没保存成功的原因（第 108-3 项）
+  String? get saveError => _s['save_error'] as String?;
   String get reconnectReason => (_s['reconnect_reason'] as String?) ?? '';
   List<Channel> get channels => ((_s['channels'] as List?) ?? []).map((e) => Channel(e as Map<String, dynamic>)).toList();
   List<Member> get users => ((_s['users'] as List?) ?? []).map((e) => Member(e as Map<String, dynamic>)).toList();

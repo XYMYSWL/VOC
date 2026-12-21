@@ -21,6 +21,7 @@ pub mod netcheck;
 pub mod opusx;
 pub mod pathcache;
 pub mod portmap;
+pub mod safefile;
 pub mod secret;
 pub mod streams;
 pub mod traffic;
@@ -51,9 +52,30 @@ pub fn set_data_dir(dir: PathBuf) {
     let _ = DATA_DIR.set(dir);
 }
 
-/// 放 VOC 文件夹的地方：手机版设过的，否则 %LOCALAPPDATA%
+/// 放 VOC 文件夹的地方：手机版设过的，否则测试 / 开发版自己的，否则 %LOCALAPPDATA%
 pub fn local_data_dir() -> Option<PathBuf> {
-    DATA_DIR.get().cloned().or_else(|| std::env::var_os("LOCALAPPDATA").map(PathBuf::from))
+    DATA_DIR.get().cloned().or_else(data_override).or_else(|| std::env::var_os("LOCALAPPDATA").map(PathBuf::from))
+}
+
+/// 不用真实数据文件夹的情况（第 108-7 项：以前忘了设测试用的环境变量，就会读写用户真实的设置、去查更新）：
+/// - 设了 VOC_DATA_DIR：设置、日志、缓存都放那里
+/// - 从 cargo 的 target 文件夹里直接跑的（开发、自动测试）：放 `target/voc-dev-data`。真要用真实设置时设 VOC_REAL_DATA=1
+pub fn data_override() -> Option<PathBuf> {
+    static O: OnceLock<Option<PathBuf>> = OnceLock::new();
+    O.get_or_init(|| {
+        if let Some(d) = std::env::var_os("VOC_DATA_DIR").filter(|d| !d.is_empty()) {
+            return Some(PathBuf::from(d));
+        }
+        if std::env::var_os("VOC_REAL_DATA").is_some() {
+            return None;
+        }
+        // cargo 会在 target 里放一个 CACHEDIR.TAG；发给用户的程序旁边没有
+        let exe = std::env::current_exe().ok()?;
+        let target = exe.ancestors().skip(1).find(|d| d.join("CACHEDIR.TAG").is_file()).map(|t| t.join("voc-dev-data"));
+        // 测试程序被复制到别处运行：也不碰真实数据
+        target.or_else(|| cfg!(test).then(|| std::env::temp_dir().join("voc-dev-data")))
+    })
+    .clone()
 }
 
 /// 自动登录 / 演示 / 截图这些测试环境：不读写真实的配置和缓存

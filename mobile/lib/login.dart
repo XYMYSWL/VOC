@@ -71,7 +71,7 @@ class _LoginPageState extends State<LoginPage> {
   @override
   Widget build(BuildContext context) {
     final busy = voc.screen == 'connecting' || voc.screen == 'reconnecting';
-    final err = _localError ?? voc.error;
+    final err = _localError ?? voc.error ?? voc.saveError;
     final ao = voc.alreadyOnline;
     if (ao != null && !_asked) {
       _asked = true;

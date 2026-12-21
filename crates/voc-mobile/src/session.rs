@@ -295,20 +295,23 @@ impl Saved {
     fn path(dir: &std::path::Path) -> PathBuf {
         dir.join("VOC").join("mobile.json")
     }
-    fn load(dir: &std::path::Path) -> Saved {
-        std::fs::read(Self::path(dir)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+    /// 读设置。坏了用备份，还要告诉用户；返回 (设置, 要说的话, 这次不能保存的原因)
+    fn load(dir: &std::path::Path) -> (Saved, Option<String>, Option<String>) {
+        let l = voc_core::safefile::load_json::<Saved>(&Self::path(dir));
+        let note = if l.value.is_none() && l.broken.is_some() {
+            Some(tr("设置文件损坏，也没有备份，已恢复成默认设置").to_string())
+        } else if l.from_backup {
+            Some(tr("设置文件损坏，已用上次的备份恢复，最近改的设置可能要重新设一下").to_string())
+        } else if !l.dropped.is_empty() {
+            Some(voc_i18n::tr!("有 {n} 项设置读不出来，已恢复默认，其他设置照旧", "n" => l.dropped.len()))
+        } else {
+            None
+        };
+        (l.value.unwrap_or_default(), note, l.refuse_save)
     }
-    fn store(&self, dir: &std::path::Path) {
-        let p = Self::path(dir);
-        if let Some(d) = p.parent() {
-            let _ = std::fs::create_dir_all(d);
-        }
-        if let Ok(b) = serde_json::to_vec_pretty(self) {
-            let tmp = p.with_extension("tmp");
-            if std::fs::write(&tmp, b).is_ok() {
-                let _ = std::fs::rename(&tmp, &p);
-            }
-        }
+    fn store(&self, dir: &std::path::Path) -> Result<(), String> {
+        let b = serde_json::to_vec_pretty(self).map_err(|e| e.to_string())?;
+        voc_core::safefile::write_atomic(&Self::path(dir), &b).map_err(|e| e.to_string())
     }
 }
 
@@ -340,6 +343,17 @@ impl Live {
     fn send(&self, m: ClientMsg) {
         self.conn.send(m);
     }
+    /// 下一个要处理的事件。以前解不开、现在能解了的加密信封排在前面，当成刚收到的（第 108-1 项）
+    /// 处理每个事件前先把刚到的真名换上：不然紧跟着真名到的第一条消息显示成占位名，私聊还会开错标签
+    fn next_event(&mut self, my_real: &str) -> Option<NetEvent> {
+        if self.e2e.as_ref().is_some_and(|e| e.lock().unwrap().profiles_dirty) {
+            apply_names(self, my_real);
+        }
+        if let Some((from, blob, ts)) = self.e2e.as_ref().and_then(|e| e.lock().unwrap().take_early()) {
+            return Some(NetEvent::Msg(ServerMsg::E2eBlob { from, blob, ts }));
+        }
+        self.events.try_recv().ok()
+    }
     fn me(&self) -> Option<&UserInfo> {
         self.users.iter().find(|u| u.id == self.user_id)
     }
@@ -370,6 +384,8 @@ struct Snapshot<'a> {
     muted: bool,
     deafened: bool,
     audio_error: &'a Option<String>,
+    /// 设置没保存成功的原因（第 108-3 项）
+    save_error: &'a Option<String>,
     reconnect_reason: String,
     /// 我在看的人
     watching: Vec<u32>,
@@ -413,6 +429,11 @@ struct Engine {
     chat: Vec<Line>,
     dms: Vec<Dm>,
     dirty: bool,
+    /// 设置文件读不出来、也没有备份：这次不保存，免得盖掉好文件
+    refuse_save: Option<String>,
+    /// 上次没保存成功的原因；每 10 秒再试一次
+    save_error: Option<String>,
+    save_due: Option<std::time::Instant>,
 }
 
 pub struct Handle {
@@ -454,7 +475,10 @@ pub fn start(dir: PathBuf, lang: &str) -> Handle {
     // 看别人的共享时由手机的硬件解码器解码、直接画到界面上
     video::EXTERNAL_DECODE.store(true, Ordering::Relaxed);
 
-    let mut saved = Saved::load(&dir);
+    let (mut saved, load_note, refuse_save) = Saved::load(&dir);
+    if let Some(n) = &load_note {
+        applog::log(format!("设置：{n}"));
+    }
     if saved.device_name.trim().is_empty() {
         let r = voc_proto::auth::random_bytes::<2>();
         let os = if cfg!(target_os = "ios") { "iPhone" } else { "Android" };
@@ -465,7 +489,6 @@ pub fn start(dir: PathBuf, lang: &str) -> Handle {
         saved.identity_seed = voc_proto::e2e::b64(&s);
         s
     });
-    saved.store(&dir);
 
     let settings = Arc::new(Settings::default());
     settings.vad_auto.store(true, Ordering::Relaxed);
@@ -505,7 +528,15 @@ pub fn start(dir: PathBuf, lang: &str) -> Handle {
         chat: Vec::new(),
         dms: Vec::new(),
         dirty: true,
+        refuse_save,
+        save_error: None,
+        save_due: None,
     };
+    if let Some(n) = load_note {
+        push(&mut eng.chat, Line::system(n.clone()));
+        eng.error = Some(n);
+    }
+    let _ = eng.persist();
     let snap2 = snap.clone();
     std::thread::Builder::new()
         .name("voc-session".into())
@@ -562,7 +593,7 @@ impl Engine {
                 self.saved.server = server.clone();
                 self.saved.name = name.clone();
                 self.saved.code = code.clone();
-                self.saved.store(&self.dir);
+                let _ = self.persist(); // 没保存成功也照样登录；界面上会提示
                 self.login = Some((server, name, code));
                 self.takeover = takeover;
                 self.error = None;
@@ -592,9 +623,10 @@ impl Engine {
             }
             Cmd::PttMode { on } => {
                 self.saved.ptt = on;
-                self.saved.store(&self.dir);
                 self.settings.ptt_key.store(if on { 1 } else { 0 }, Ordering::Relaxed);
                 PTT_DOWN.store(false, Ordering::Relaxed);
+                self.dirty = true;
+                self.persist()?;
             }
             Cmd::Ptt { down } => PTT_DOWN.store(down, Ordering::Relaxed),
             Cmd::Chat { text, reply } => self.send_text(None, &text, reply, None)?,
@@ -684,7 +716,8 @@ impl Engine {
             }
             Cmd::ForgetCode => {
                 self.saved.code.clear();
-                self.saved.store(&self.dir);
+                self.persist()?;
+                let _ = voc_core::safefile::refresh_backup(&Saved::path(&self.dir)); // 备份里也不留
             }
             Cmd::Lang { code } => voc_i18n::set(Lang::from_code(&code).unwrap_or(Lang::En)),
             // 麦克风出错时点「重试」、App 回到前台：重新打开声音设备（第 101 项）
@@ -752,24 +785,24 @@ impl Engine {
             }
             Cmd::SetP2p { on } => {
                 self.saved.no_p2p = !on;
-                self.saved.store(&self.dir);
                 if let Some(l) = self.voice.current_link() {
                     l.set_p2p(on);
                 }
                 self.dirty = true;
+                self.persist()?;
             }
             Cmd::SetRelay { on } => {
                 self.saved.relay = on;
-                self.saved.store(&self.dir);
                 if let Some(l) = self.voice.current_link() {
                     l.set_relay_enabled(on);
                 }
                 self.dirty = true;
+                self.persist()?;
             }
             Cmd::SetShareP2pOnly { on } => {
                 self.saved.share_p2p_only = on;
-                self.saved.store(&self.dir);
                 self.dirty = true;
+                self.persist()?;
             }
             Cmd::SetRoute { user, voice: v, video: vd, hide_ip } => {
                 let Screen::Main(s) = &self.screen else { return Err(tr("还没连上服务器").into()) };
@@ -795,9 +828,9 @@ impl Engine {
                 } else {
                     m.insert(name, r);
                 }
-                self.saved.store(&self.dir);
                 sync_routes(s, &self.saved, &self.voice);
                 self.dirty = true;
+                self.persist()?;
             }
             Cmd::ShareStop => {
                 if stop_sharer() {
@@ -902,7 +935,13 @@ impl Engine {
         });
         let id = match to {
             Some(p) => e2e.lock().unwrap().send_dm(p, &text, reply_ref.clone(), special.clone()).ok_or_else(|| tr("和对方的加密通道还没建立好，请稍等再发").to_string())?,
-            None => e2e.lock().unwrap().send_chat(&text, reply_ref.clone(), special.clone()).0,
+            None => {
+                let (id, _, missing) = e2e.lock().unwrap().send_chat(&text, reply_ref.clone(), special.clone());
+                if !missing.is_empty() {
+                    push(&mut self.chat, Line::system(voc_i18n::tr!("以下成员暂时收不到这条消息（加密尚未建立或身份待核对）：{0}", "0" => missing.join(tr("、")))));
+                }
+                id
+            }
         };
         let peer_name = to.map(|p| s.name_of(p)).unwrap_or_default();
         let line = user_line(my_name, me, text, voc_proto::now_millis(), true, Some((me, id)), reply_ref, special);
@@ -1096,7 +1135,37 @@ impl Engine {
         }
     }
 
+    /// 把设置写盘。没写成要说出来（第 108-3 项：以前不管成没成都返回成功，重启后设置就丢了）
+    fn persist(&mut self) -> Result<(), String> {
+        self.save_due = None;
+        let r = match &self.refuse_save {
+            Some(e) => Err(e.clone()),
+            None => self.saved.store(&self.dir),
+        };
+        let err = r.err().map(|e| voc_i18n::tr!("设置没有保存成功，关掉 VOC 后会丢：{e}", "e" => e));
+        if err != self.save_error {
+            applog::log(match &err {
+                Some(e) => e.as_str(),
+                None => "设置：这次保存成功了",
+            });
+            self.save_error = err.clone();
+            self.dirty = true;
+        }
+        match err {
+            Some(e) => {
+                if self.refuse_save.is_none() {
+                    self.save_due = Some(std::time::Instant::now() + Duration::from_secs(10));
+                }
+                Err(e)
+            }
+            None => Ok(()),
+        }
+    }
+
     fn tick(&mut self) {
+        if self.save_due.is_some_and(|t| std::time::Instant::now() >= t) {
+            let _ = self.persist();
+        }
         self.retry_audio_if_due();
         // 图片：后台解密好的、超时的；自己发的上传进度
         let ev = self.images.poll();
@@ -1192,6 +1261,9 @@ impl Engine {
                 if let Some(reason) = self.poll_network() {
                     if let Screen::Main(s) = &self.screen {
                         self.rejoin = s.me().and_then(|u| u.channel_id);
+                        for u in s.e2e.iter().flat_map(|e| e.lock().unwrap().abandon()) {
+                            undelivered_line(&mut self.chat, &mut self.dms, &s.users, &u);
+                        }
                     }
                     self.leave_main();
                     self.screen = Screen::Reconnecting { attempt: 0, next_at: Instant::now() + reconnect_delay(0), pending: None, reason };
@@ -1206,7 +1278,7 @@ impl Engine {
         let Screen::Main(s) = &mut self.screen else { return None };
         let mut in_channel_now = None;
         let mut image_events = Vec::new();
-        while let Ok(ev) = s.events.try_recv() {
+        while let Some(ev) = s.next_event(self.saved.name.trim()) {
             self.dirty = true;
             match ev {
                 NetEvent::Closed(reason) => return Some(reason),
@@ -1343,7 +1415,7 @@ impl Engine {
                         }
                     }
                     ServerMsg::E2eBlob { from, blob, ts } => {
-                        let got = s.e2e.as_ref().and_then(|e| e.lock().unwrap().on_blob(from, &blob));
+                        let got = s.e2e.as_ref().and_then(|e| e.lock().unwrap().on_blob(from, &blob, ts));
                         match got {
                             Some(BlobIn::Chat(c)) => {
                                 let name = s.name_of(c.from);
@@ -1418,10 +1490,14 @@ impl Engine {
             for m in e.take_outgoing() {
                 s.conn.send(m);
             }
+            for u in e.take_undelivered() {
+                undelivered_line(&mut self.chat, &mut self.dms, &s.users, &u);
+                self.dirty = true;
+            }
             if e.pins_dirty {
                 e.pins_dirty = false;
                 self.saved.pins.insert(s.server_key.clone(), e.pins.clone());
-                self.saved.store(&self.dir);
+                self.save_due = Some(std::time::Instant::now()); // 下一轮写盘
             }
             if e.profiles_dirty {
                 drop(e);
@@ -1466,13 +1542,14 @@ impl Engine {
             .unwrap_or_default();
         let users = live
             .map(|s| {
-                // 加密身份：changed = 变了、暂停加密通信，要核对安全码（第 103 项）
-                let e2e = s.e2e.as_ref().map(|e| e.lock().unwrap());
-                // 线路（第 104 项）：和同频道的人现在走直连 / 队友中转 / 服务器，以及我手动选的
+                // 线路（第 104 项）：和同频道的人现在走直连 / 队友中转 / 服务器，以及我手动选的。
+                // 要在锁 e2e 之前问完：网络线程会拿着线路的锁等 e2e（第 108-6 项的死锁）
                 let link = self.voice.current_link();
                 let direct = link.as_ref().map(|l| l.direct_peers()).unwrap_or_default();
                 let punch = link.as_ref().map(|l| l.punch_states()).unwrap_or_default();
                 let relays = link.as_ref().map(|l| l.relays()).unwrap_or_default();
+                // 加密身份：changed = 变了、暂停加密通信，要核对安全码（第 103 项）
+                let e2e = s.e2e.as_ref().map(|e| e.lock().unwrap());
                 let my_ch = s.me().and_then(|u| u.channel_id);
                 let prefs = self.saved.routes.get(&s.server_key);
                 s.users
@@ -1529,6 +1606,7 @@ impl Engine {
             muted: self.settings.muted.load(Ordering::Relaxed),
             deafened: self.settings.deafened.load(Ordering::Relaxed),
             audio_error: &self.audio_error,
+            save_error: &self.save_error,
             reconnect_reason: reason,
             watching,
             watch_diag,
@@ -1672,6 +1750,16 @@ fn dm_thread<'a>(dms: &'a mut Vec<Dm>, peer: u32, name: &str) -> &'a mut Dm {
     };
     dms[i].name = name.to_string();
     &mut dms[i]
+}
+
+/// 有一条聊天没送到：在它所在的聊天里说清楚没送到谁（第 108-1 项）
+fn undelivered_line(chat: &mut Vec<Line>, dms: &mut [Dm], users: &[UserInfo], u: &voc_core::e2e::Undelivered) {
+    applog::log(format!("聊天：一条消息没送到 {} 人（加密没建立好或对方离线）", u.to.len()));
+    let line = Line::system(u.notice(|id| users.iter().find(|x| x.id == id).map(|x| x.name.clone())));
+    match u.to.first().and_then(|(id, _)| dms.iter_mut().find(|t| t.peer == *id)) {
+        Some(t) if u.dm => push(&mut t.lines, line),
+        _ => push(chat, line),
+    }
 }
 
 fn on_entry(s: &mut Live, chat: &mut Vec<Line>, entry: voc_proto::E2eEntry) {

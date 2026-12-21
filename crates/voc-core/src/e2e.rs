@@ -5,13 +5,62 @@
 //! 编码线程加密语音帧，接收线程解密语音帧。
 
 use voc_i18n::tr;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::time::{Duration, Instant};
 use voc_proto::e2e::{self, b64, unb64, Identity, ReceiverKeyring, SenderKey};
 use voc_proto::p2p::{self, LocalKem, PairKeys};
 use voc_proto::{ClientMsg, E2eEntry};
 
 /// 每个人最多记住几个信任过的身份（第 103 项：电脑、手机、换过的电脑……）
 pub const MAX_PINS: usize = 8;
+
+/// 和对方的加密还没建好时，要发的消息最多留多久；到时间还没建好就告诉用户没送到（第 108-1 项）
+pub const HOLD: Duration = Duration::from_secs(10);
+/// 加密建好了却一直没收到对方的能力公告：等这么久还没有，就当他是很旧的版本，按旧格式发
+const HELLO_WAIT: Duration = Duration::from_secs(2);
+/// 留着等发的消息 / 解不开先留着的信封，每人最多这么多条
+const MAX_WAITING: usize = 128;
+
+/// 等加密建好再发的一条
+struct Held {
+    /// None = 发的时候还不知道谁在线（刚登录）：收到成员列表时再展开成一人一条
+    to: Option<u32>,
+    /// 发的时候知道的名字（他之后走了也能说清楚是谁没收到）
+    name: String,
+    /// to = None 时：已经单独处理过的人，展开时跳过
+    skip: Vec<u32>,
+    msg: HeldMsg,
+    at: Instant,
+}
+
+#[derive(Clone)]
+enum HeldMsg {
+    Chat(e2e::Chat2),
+    /// 编辑、投票、表情回应：排在它们要改的那条消息后面
+    Ctl { kind: u8, feature: &'static str, json: Vec<u8> },
+}
+
+/// 没送到的一条聊天（等了 HOLD 还没建好加密、对方走了或身份待核对）
+#[derive(Clone, Debug, PartialEq)]
+pub struct Undelivered {
+    pub id: u64,
+    pub dm: bool,
+    pub text: String,
+    /// (编号, 发的时候知道的名字，可能是空的)
+    pub to: Vec<(u32, String)>,
+}
+
+impl Undelivered {
+    /// 给用户看的提示。name_of：现在的名字（人走了就没有，用发的时候记的）
+    pub fn notice(&self, name_of: impl Fn(u32) -> Option<String>) -> String {
+        let who: Vec<String> = self.to.iter().map(|(id, n)| name_of(*id).or_else(|| (!n.is_empty()).then(|| n.clone())).unwrap_or_else(|| format!("#{id}"))).collect();
+        let mut text: String = self.text.chars().take(20).collect();
+        if self.text.chars().count() > 20 {
+            text.push('…');
+        }
+        tr!("「{text}」没有送到：{who}（加密没建立好，或对方刚离线），可以再发一次", "text" => text, "who" => who.join(tr("、")))
+    }
+}
 
 /// 记住的指纹里有没有这个
 fn pinned(list: &str, fp: &str) -> bool {
@@ -47,6 +96,14 @@ pub struct E2e {
     pairs: HashMap<u32, PairKeys>,
     /// 对方 PeerKey 先于身份公告到达时暂存
     pending_ct: HashMap<u32, (Vec<u8>, Vec<u8>)>,
+    /// 成对密钥是什么时候建好的
+    pair_at: HashMap<u32, Instant>,
+    /// 现在在线的人（不含自己）；None = 还没收到过成员列表
+    online: Option<HashSet<u32>>,
+    held: Vec<Held>,
+    undelivered: Vec<Undelivered>,
+    /// 收到了但还解不开的信封（成对密钥没建好 / 身份待核对）：建好、信任后再解，不丢
+    early: HashMap<u32, VecDeque<(String, u64)>>,
     sender: SenderKey,
     sent_epoch: HashMap<u32, u16>,
     channel_others: Vec<u32>,
@@ -57,7 +114,7 @@ pub struct E2e {
     pub pins_dirty: bool,
     out: Vec<ClientMsg>,
     /// 已经发过能力公告的人
-    hello_sent: std::collections::HashSet<u32>,
+    hello_sent: HashSet<u32>,
     /// 下一条聊天的编号
     next_msg: u64,
     /// 我的个人资料（端到端发给成员）、成员发来的
@@ -128,6 +185,11 @@ impl E2e {
             members: HashMap::new(),
             pairs: HashMap::new(),
             pending_ct: HashMap::new(),
+            pair_at: HashMap::new(),
+            online: None,
+            held: Vec::new(),
+            undelivered: Vec::new(),
+            early: HashMap::new(),
             sender: SenderKey::new(rand_epoch()),
             sent_epoch: HashMap::new(),
             channel_others: Vec::new(),
@@ -173,7 +235,116 @@ impl E2e {
                 self.hello_sent.insert(id);
             }
         }
+        self.flush_held();
         std::mem::take(&mut self.out)
+    }
+
+    /// 现在就能把聊天发给他：信任、成对密钥建好、知道他支持什么（或等了 HELLO_WAIT 还没说，当旧版本）
+    fn ready(&self, id: u32) -> bool {
+        self.trusted(id)
+            && self.pairs.contains_key(&id)
+            && (self.members.get(&id).is_some_and(|m| !m.features.is_empty()) || self.pair_at.get(&id).is_none_or(|t| t.elapsed() >= HELLO_WAIT))
+    }
+
+    fn changed(&self, id: u32) -> bool {
+        self.members.get(&id).is_some_and(|m| m.trust == Trust::Changed)
+    }
+
+    fn hold(&mut self, to: Option<u32>, skip: Vec<u32>, msg: HeldMsg) {
+        let name = to.and_then(|id| self.members.get(&id)).map(|m| m.name.clone()).unwrap_or_default();
+        if self.held.iter().filter(|h| h.to == to).count() >= MAX_WAITING {
+            if let HeldMsg::Chat(c) = &msg {
+                self.not_delivered(c, to, name);
+            }
+            return;
+        }
+        self.held.push(Held { to, name, skip, msg, at: Instant::now() });
+    }
+
+    fn not_delivered(&mut self, c: &e2e::Chat2, to: Option<u32>, name: String) {
+        let Some(to) = to.map(|id| (id, name)) else { return };
+        match self.undelivered.iter_mut().find(|u| u.id == c.id) {
+            Some(u) => u.to.push(to),
+            None => self.undelivered.push(Undelivered { id: c.id, dm: c.dm, text: c.text.clone(), to: vec![to] }),
+        }
+    }
+
+    /// 等着的消息：能发的按原来的顺序发出去，等太久、对方走了或身份变了的记成没送到
+    fn flush_held(&mut self) {
+        for h in std::mem::take(&mut self.held) {
+            let expired = h.at.elapsed() >= HOLD;
+            let Some(id) = h.to else {
+                if !expired {
+                    self.held.push(h);
+                }
+                continue;
+            };
+            let gone = self.online.as_ref().is_some_and(|o| !o.contains(&id)) && !self.members.contains_key(&id);
+            if self.ready(id) {
+                match &h.msg {
+                    HeldMsg::Chat(c) => {
+                        if let Some(m) = self.seal_chat(id, c) {
+                            self.out.push(m);
+                        }
+                    }
+                    HeldMsg::Ctl { kind, feature, json } => self.push_blob(id, *kind, feature, json),
+                }
+            } else if expired || gone || self.changed(id) {
+                if let HeldMsg::Chat(c) = &h.msg {
+                    self.not_delivered(c, Some(id), h.name.clone());
+                }
+            } else {
+                self.held.push(h);
+            }
+        }
+    }
+
+    /// 没送到的聊天（取走）。界面据此提示，不再让用户以为都送到了
+    pub fn take_undelivered(&mut self) -> Vec<Undelivered> {
+        std::mem::take(&mut self.undelivered)
+    }
+
+    /// 连接断了、这个会话不要了：还等着的都算没送到
+    pub fn abandon(&mut self) -> Vec<Undelivered> {
+        for h in std::mem::take(&mut self.held) {
+            if let HeldMsg::Chat(c) = &h.msg {
+                self.not_delivered(c, h.to, h.name.clone());
+            }
+        }
+        self.take_undelivered()
+    }
+
+    /// 以前解不开、现在能解了的信封（成对密钥建好了、身份信任了）。调用的人当成刚收到的再处理一次
+    pub fn take_early(&mut self) -> Option<(u32, String, u64)> {
+        let id = self.early.keys().copied().find(|id| self.trusted(*id) && self.pairs.contains_key(id))?;
+        let q = self.early.get_mut(&id)?;
+        let got = q.pop_front();
+        if q.is_empty() {
+            self.early.remove(&id);
+        }
+        got.map(|(blob, ts)| (id, blob, ts))
+    }
+
+    /// 给认识 feature 的人发一个信封
+    fn push_blob(&mut self, id: u32, kind: u8, feature: &str, data: &[u8]) {
+        if !(self.member_has(id, feature) && self.trusted(id)) {
+            return;
+        }
+        if let Some(k) = self.pairs.get(&id) {
+            let blob = e2e::seal_blob(&k.blob, kind, data);
+            self.out.push(ClientMsg::E2eBlob { to: id, blob: b64(&blob) });
+        }
+    }
+
+    /// 编辑、投票、回应：能发就发；他还没准备好就排在等着的消息后面
+    fn send_or_hold(&mut self, to: &[u32], kind: u8, feature: &'static str, json: &[u8]) {
+        for &id in to {
+            if self.ready(id) {
+                self.push_blob(id, kind, feature, json);
+            } else if !self.changed(id) && self.held.iter().any(|h| h.to == Some(id) || h.to.is_none()) {
+                self.hold(Some(id), Vec::new(), HeldMsg::Ctl { kind, feature, json: json.to_vec() });
+            }
+        }
     }
 
     /// 对方声明过某个能力（端到端加密的 Hello 里）
@@ -295,15 +466,7 @@ impl E2e {
     /// 表情回应：发给 to 里认识回应的人
     pub fn send_react(&mut self, to: &[u32], r: &e2e::React) {
         let json = serde_json::to_vec(r).expect("react json");
-        for &id in to {
-            if !(self.supports_chat2(id) && self.trusted(id)) {
-                continue;
-            }
-            if let Some(k) = self.pairs.get(&id) {
-                let blob = e2e::seal_blob(&k.blob, e2e::BLOB_REACT, &json);
-                self.out.push(ClientMsg::E2eBlob { to: id, blob: b64(&blob) });
-            }
-        }
+        self.send_or_hold(to, e2e::BLOB_REACT, e2e::FEATURE_CHAT2, &json);
     }
 
     pub fn has_pair(&self, id: u32) -> bool {
@@ -330,6 +493,11 @@ impl E2e {
         if !e2e::verify_ek(&idk, &e.name, &ek, &sig) {
             return Err(tr!("{0} 的加密身份签名无效（可能被篡改），已忽略", "0" => e.name));
         }
+        // 同一份公告又来一次：两人几乎同时登录时，服务器会先单独发一次、再放进目录发一次。
+        // 以前当成换了会话密钥、重新配对，对方按第一次的密钥发来的消息和能力公告就都解不开（第 108-1 / 6 项）
+        if self.members.get(&e.id).is_some_and(|m| m.idk == idk && m.ek == ek && m.name == e.name) {
+            return Ok(Trust::Known);
+        }
         let fp = e2e::fingerprint(&idk);
         let key = self.pin_key(e.id, &e.name);
         let trust = match self.pins.get(&key) {
@@ -343,7 +511,12 @@ impl E2e {
         };
         // 重新公告（换了会话密钥）就作废旧的成对密钥
         self.pairs.remove(&e.id);
+        self.pair_at.remove(&e.id);
         self.sent_epoch.remove(&e.id);
+        // 他换了会话密钥：能力公告、头像要重新发给他；用旧密钥加密的信封解不开了
+        self.hello_sent.remove(&e.id);
+        self.avatar_sent.remove(&e.id);
+        self.early.remove(&e.id);
         let safety = e2e::safety_code(&idk);
         self.members.insert(e.id, Member { name: e.name, idk, ek, trust, safety, features: Vec::new() });
         if trust != Trust::Changed {
@@ -361,6 +534,7 @@ impl E2e {
             let k = p2p::pair_keys(&ss, self.my_id, &self.kem.ek, id, &m.ek);
             self.out.push(ClientMsg::PeerKey { to: id, ct: b64(&ct), sig: b64(&sig) });
             self.pairs.insert(id, k);
+            self.pair_at.insert(id, Instant::now());
             self.flush_sender_keys();
         } else if let Some((ct, sig)) = self.pending_ct.remove(&id) {
             self.accept_ct(id, &ct, &sig);
@@ -374,7 +548,13 @@ impl E2e {
         }
         let Some(ss) = self.kem.decapsulate(ct) else { return false };
         let k = p2p::pair_keys(&ss, self.my_id, &self.kem.ek, from, &m.ek);
-        self.pairs.insert(from, k);
+        if self.pairs.insert(from, k).is_some() {
+            // 对方（旧版本）重新配了一次：按上一把密钥发的他解不开，能力公告、语音密钥、头像重发
+            self.hello_sent.remove(&from);
+            self.sent_epoch.remove(&from);
+            self.avatar_sent.remove(&from);
+        }
+        self.pair_at.insert(from, Instant::now());
         self.flush_sender_keys();
         true
     }
@@ -425,6 +605,22 @@ impl E2e {
 
     /// 只保留在线的人
     pub fn retain_online(&mut self, online: &[u32]) {
+        let set: HashSet<u32> = online.iter().copied().filter(|id| *id != self.my_id).collect();
+        // 刚登录、还不知道谁在线时发的：现在一人一条地等
+        if self.held.iter().any(|h| h.to.is_none()) {
+            let mut ids: Vec<u32> = set.iter().copied().collect();
+            ids.sort();
+            for h in std::mem::take(&mut self.held) {
+                match h.to {
+                    Some(_) => self.held.push(h),
+                    None => self.held.extend(ids.iter().filter(|id| !h.skip.contains(id)).map(|id| Held { to: Some(*id), name: String::new(), skip: Vec::new(), msg: h.msg.clone(), at: h.at })),
+                }
+            }
+        }
+        self.online = Some(set);
+        self.pair_at.retain(|id, _| online.contains(id));
+        self.early.retain(|id, _| online.contains(id));
+        self.hello_sent.retain(|id| online.contains(id));
         self.members.retain(|id, _| online.contains(id));
         self.pairs.retain(|id, _| online.contains(id));
         self.keyring.by_sender.retain(|id, _| online.contains(id));
@@ -463,12 +659,22 @@ impl E2e {
         }
     }
 
-    /// 收到加密信封。聊天消息返回给界面。
-    pub fn on_blob(&mut self, from: u32, blob: &str) -> Option<BlobIn> {
-        let blob = unb64(blob)?;
-        if !self.trusted(from) {
+    /// 收到加密信封。聊天消息返回给界面。ts：服务器收到它的时间。
+    /// 还解不开的（成对密钥没建好、身份待核对）先留着，见 [`Self::take_early`]；以前直接丢掉，对方却显示已发送（第 108-1 项）
+    pub fn on_blob(&mut self, from: u32, blob: &str, ts: u64) -> Option<BlobIn> {
+        if !self.trusted(from) || !self.pairs.contains_key(&from) {
+            let known = self.members.contains_key(&from) || self.online.as_ref().is_some_and(|o| o.contains(&from));
+            // 一条最多 16 KB（服务器限的）
+            if known && blob.len() <= 16 * 1024 {
+                let q = self.early.entry(from).or_default();
+                if q.len() >= MAX_WAITING {
+                    q.pop_front();
+                }
+                q.push_back((blob.to_string(), ts));
+            }
             return None;
         }
+        let blob = unb64(blob)?;
         let (kind, data) = e2e::open_blob(&self.pairs.get(&from)?.blob, &blob)?;
         match kind {
             e2e::BLOB_SENDER_KEY => {
@@ -558,49 +764,68 @@ impl E2e {
         }
     }
 
-    /// 给所有在线、已建立加密的成员发聊天。返回（消息编号，送达人数，暂时收不到的人的昵称）。
+    /// 给所有在线的成员发聊天。加密还没建好的（刚进来、刚重连）先留着，建好马上发；
+    /// 等太久没送到的从 [`Self::take_undelivered`] 拿。返回（消息编号，已经发出的人数，身份待核对、不会发的人的昵称）。
     pub fn send_chat(&mut self, text: &str, reply: Option<e2e::ReplyRef>, special: Option<e2e::Special>) -> (u64, usize, Vec<String>) {
         let msg = e2e::Chat2 { id: self.new_msg_id(), text: text.to_string(), dm: false, reply, special };
         let mut sent = 0;
         let mut missing = Vec::new();
-        let ids: Vec<u32> = self.members.keys().copied().collect();
+        let mut ids: Vec<u32> = self.online.iter().flatten().chain(self.members.keys()).copied().collect::<HashSet<_>>().into_iter().collect();
+        ids.sort();
+        self.flush_held();
+        if self.online.is_none() {
+            // 刚登录，还没收到成员列表：别的人等列表到了再补
+            self.hold(None, ids.clone(), HeldMsg::Chat(msg.clone()));
+        }
         for id in ids {
-            match self.seal_chat(id, &msg) {
-                Some(m) => {
-                    self.out.push(m);
-                    sent += 1;
-                }
-                None => missing.push(self.members[&id].name.clone()),
+            if self.changed(id) {
+                missing.push(self.members[&id].name.clone());
+            } else if let Some(m) = self.ready(id).then(|| self.seal_chat(id, &msg)).flatten() {
+                self.out.push(m);
+                sent += 1;
+            } else {
+                self.hold(Some(id), Vec::new(), HeldMsg::Chat(msg.clone()));
             }
         }
         (msg.id, sent, missing)
     }
 
-    /// 私聊：只发给一个人。None = 和对方的加密还没建立（或身份待核对），没发出；否则返回消息编号
+    /// 私聊：只发给一个人。None = 对方不在线或身份待核对，没发；加密还没建好的先留着、建好马上发（同 [`Self::send_chat`]）
     pub fn send_dm(&mut self, to: u32, text: &str, reply: Option<e2e::ReplyRef>, special: Option<e2e::Special>) -> Option<u64> {
         let msg = e2e::Chat2 { id: self.new_msg_id(), text: text.to_string(), dm: true, reply, special };
-        let m = self.seal_chat(to, &msg)?;
-        self.out.push(m);
+        let here = self.members.contains_key(&to) || self.online.as_ref().is_some_and(|o| o.contains(&to));
+        if !here || self.changed(to) {
+            return None;
+        }
+        self.flush_held();
+        if self.ready(to) {
+            let m = self.seal_chat(to, &msg)?;
+            self.out.push(m);
+        } else {
+            self.hold(Some(to), Vec::new(), HeldMsg::Chat(msg.clone()));
+        }
         Some(msg.id)
     }
 
     /// 撤回 / 已读（第 93 项）、编辑 / 投票（第 98-43 / 55 项）：发给 to 里认识这种消息的新版本成员
     pub fn send_msg_ctl(&mut self, to: &[u32], c: &e2e::MsgCtl) {
         let json = serde_json::to_vec(c).expect("msg json");
-        for &id in to {
-            if !(self.member_has(id, c.feature()) && self.trusted(id)) {
-                continue;
-            }
-            if let Some(k) = self.pairs.get(&id) {
-                let blob = e2e::seal_blob(&k.blob, e2e::BLOB_MSG, &json);
-                self.out.push(ClientMsg::E2eBlob { to: id, blob: b64(&blob) });
-            }
+        if let e2e::MsgCtl::Recall { id, .. } = c {
+            // 还没发出去就撤回：不发了
+            self.held.retain(|h| !matches!(&h.msg, HeldMsg::Chat(m) if m.id == *id));
         }
+        self.send_or_hold(to, e2e::BLOB_MSG, c.feature(), &json);
     }
 
     /// 发频道聊天时收得到的人（显示「N 人已读 / 全部已读」用）：已建立加密、认识已读回执的成员
     pub fn chat_readers(&self) -> Vec<u32> {
-        self.members.keys().copied().filter(|&id| self.trusted(id) && self.pairs.contains_key(&id) && self.member_has(id, e2e::FEATURE_MSG2)).collect()
+        // 加密还没建好、消息先留着的人也算（建好就会发给他）
+        let waiting = |id: u32| self.held.iter().any(|h| h.to == Some(id) && matches!(h.msg, HeldMsg::Chat(_)));
+        let mut v: Vec<u32> = self.members.keys().copied().filter(|&id| self.trusted(id) && self.pairs.contains_key(&id) && self.member_has(id, e2e::FEATURE_MSG2)).collect();
+        if let Some(o) = &self.online {
+            v.extend(o.iter().copied().filter(|&id| !v.contains(&id) && waiting(id)).collect::<Vec<_>>());
+        }
+        v
     }
 
     /// 文件传输的请求 / 回复（第 92 项）：只经端到端信封发给对方。和他的加密还没建立时返回 false
@@ -687,7 +912,7 @@ pub mod tests {
                 }
                 ServerMsg::PeerKey { from, ct, sig } => to.on_peer_key(from, &ct, &sig),
                 ServerMsg::E2eBlob { from, blob, .. } => {
-                    if let Some(super::BlobIn::Chat(c)) = to.on_blob(from, &blob) {
+                    if let Some(super::BlobIn::Chat(c)) = to.on_blob(from, &blob, 0) {
                         chats.push(c);
                     }
                 }
@@ -716,7 +941,7 @@ pub mod tests {
                         }
                         ClientMsg::PeerKey { to: t, ct, sig } if *t == to.my_id => to.on_peer_key(from, ct, sig),
                         ClientMsg::E2eBlob { to: t, blob } if *t == to.my_id => {
-                            to.on_blob(from, blob);
+                            to.on_blob(from, blob, 0);
                         }
                         _ => {}
                     }
@@ -782,7 +1007,7 @@ pub mod tests {
         let mut got = None;
         for m in b.take_outgoing() {
             if let ClientMsg::E2eBlob { blob, .. } = m {
-                if let Some(BlobIn::React { by, r }) = a.on_blob(2, &blob) {
+                if let Some(BlobIn::React { by, r }) = a.on_blob(2, &blob, 0) {
                     got = Some((by, r));
                 }
             }
@@ -792,12 +1017,13 @@ pub mod tests {
         b.send_react(&[1], &voc_proto::e2e::React { from: 1, id, emoji: "很长的一串".into(), on: true, dm: false });
         for m in b.take_outgoing() {
             if let ClientMsg::E2eBlob { blob, .. } = m {
-                assert!(a.on_blob(2, &blob).is_none());
+                assert!(a.on_blob(2, &blob, 0).is_none());
             }
         }
 
         // bob 是旧版本：没有能力公告 → alice 发纯文字（旧版本能显示），不发回应
         a.members.get_mut(&2).unwrap().features.clear();
+        a.pair_at.remove(&2); // 早就建好了，一直没有能力公告
         a.send_chat("老版本也能看", None, None);
         let chats = relay(&mut a, &mut b);
         assert_eq!((chats[0].id, chats[0].text.as_str()), (None, "老版本也能看"));
@@ -855,7 +1081,7 @@ pub mod tests {
         // 指纹对不上的图不收
         let k = a.pairs[&2].blob.clone();
         let bad = e2e::seal_blob(&k, e2e::BLOB_AVATAR, &img);
-        assert!(b.on_blob(1, &b64(&bad)).is_none());
+        assert!(b.on_blob(1, &b64(&bad), 0).is_none());
         assert!(!b.avatars.contains_key(&1));
     }
 
@@ -953,6 +1179,139 @@ pub mod tests {
             c.trust(1);
         }
         assert_eq!(c.pins["alice"].split(',').count(), MAX_PINS);
+    }
+
+    /// 多方投递，返回每个人收到的聊天（文字, 有没有编号）；早到的信封建好后补处理，和客户端一样
+    fn deliver(es: &mut [E2e]) -> Vec<Vec<(String, bool)>> {
+        let mut got: Vec<Vec<(String, bool)>> = vec![Vec::new(); es.len()];
+        for _ in 0..10 {
+            let mut mail: Vec<(u32, ClientMsg)> = Vec::new();
+            for e in es.iter_mut() {
+                let me = e.my_id;
+                mail.extend(e.take_outgoing().into_iter().map(|m| (me, m)));
+            }
+            for (from, m) in mail {
+                for (i, to) in es.iter_mut().enumerate().filter(|(_, e)| e.my_id != from) {
+                    match &m {
+                        ClientMsg::E2eAnnounce { entry } => drop(to.on_entry(entry.clone())),
+                        ClientMsg::PeerKey { to: t, ct, sig } if *t == to.my_id => to.on_peer_key(from, ct, sig),
+                        ClientMsg::E2eBlob { to: t, blob } if *t == to.my_id => {
+                            if let Some(BlobIn::Chat(c)) = to.on_blob(from, blob, 0) {
+                                got[i].push((c.text, c.id.is_some()));
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            for (i, e) in es.iter_mut().enumerate() {
+                while let Some((from, blob, ts)) = e.take_early() {
+                    if let Some(BlobIn::Chat(c)) = e.on_blob(from, &blob, ts) {
+                        got[i].push((c.text, c.id.is_some()));
+                    }
+                }
+            }
+        }
+        got
+    }
+
+    /// 第 108-1 项：刚登录、加密还没建好就发的消息（双向），建好后都要到，顺序不变、只到一次、带编号
+    #[test]
+    fn messages_sent_before_pairing_arrive() {
+        let mut es: Vec<E2e> = [(1, "a"), (2, "b"), (3, "c")].iter().map(|(id, n)| E2e::new(*id, n, Identity::generate(), HashMap::new())).collect();
+        // 3 号连谁在线都还不知道；1、2 号知道有谁在线，但谁的公钥都还没有
+        es[2].send_chat("c 的第一条", None, None);
+        for e in es.iter_mut().take(2) {
+            e.retain_online(&[1, 2, 3]);
+        }
+        for e in es.iter_mut().take(2) {
+            for k in 1..=3 {
+                let (_, sent, missing) = e.send_chat(&format!("{} {k}", e.my_id), None, None);
+                assert_eq!((sent, missing.len()), (0, 0));
+            }
+        }
+        assert!(es[0].send_dm(2, "悄悄话", None, None).is_some());
+        es[2].retain_online(&[1, 2, 3]);
+        let got = deliver(&mut es);
+        let want = |from: &[u32], me: u32| from.iter().flat_map(|f| (1..=3).map(move |k| format!("{f} {k}"))).chain((me != 3).then(|| "c 的第一条".to_string())).chain((me == 2).then(|| "悄悄话".to_string())).collect::<Vec<_>>();
+        for (i, from) in [(0usize, vec![2u32]), (1, vec![1]), (2, vec![1, 2])] {
+            let mut texts: Vec<String> = got[i].iter().map(|x| x.0.clone()).collect();
+            for f in &from {
+                let of: Vec<&String> = texts.iter().filter(|t| t.starts_with(&format!("{f} "))).collect();
+                assert!(of.is_sorted(), "{of:?}");
+            }
+            texts.sort();
+            let mut w = want(&from, i as u32 + 1);
+            w.sort();
+            assert_eq!(texts, w);
+            assert!(got[i].iter().all(|x| x.1), "sent in the numbered format");
+        }
+        assert!(es.iter_mut().all(|e| e.held.is_empty() && e.take_undelivered().is_empty()));
+    }
+
+    /// 第 108-1 / 6 项：同一份身份公告收到两次（先单独来、又在目录里），已经建好的加密不能作废。
+    /// 旧版本会作废重配一次：这边要把能力公告重发给它
+    #[test]
+    fn repeated_entry_keeps_the_pair() {
+        let mut es = vec![E2e::new(1, "a", Identity::generate(), HashMap::new()), E2e::new(2, "b", Identity::generate(), HashMap::new())];
+        let entries: Vec<E2eEntry> = es.iter().map(|e| e.out.iter().find_map(|m| if let ClientMsg::E2eAnnounce { entry } = m { Some(entry.clone()) } else { None }).unwrap()).collect();
+        deliver(&mut es);
+        assert!(es.iter().all(|e| e.supports_chat2(3 - e.my_id)));
+        for (e, entry) in es.iter_mut().zip([&entries[1], &entries[0]]) {
+            e.on_entry(entry.clone()).unwrap();
+        }
+        es[1].send_chat("收得到吗", None, None);
+        es[0].send_chat("收得到", None, None);
+        let got = deliver(&mut es);
+        assert_eq!((got[0].as_slice(), got[1].as_slice()), (&[("收得到吗".to_string(), true)][..], &[("收得到".to_string(), true)][..]));
+        // 旧版本的做法：作废、重新配对
+        es[0].pairs.remove(&2);
+        es[0].members.get_mut(&2).unwrap().features.clear();
+        es[0].start_pair(2);
+        deliver(&mut es);
+        assert!(es[0].supports_chat2(2), "hello is sent again after re-pairing");
+    }
+
+    /// 身份待核对时对方发来的消息：不显示，信任后补上，不丢（第 104 项里记的「点信任后第一条收不到」）
+    #[test]
+    fn messages_from_changed_identity_wait_for_trust() {
+        for (a_id, b_id) in [(1, 2), (2, 1)] {
+            let mut es = vec![E2e::new(a_id, "alice", Identity::generate(), HashMap::new()), E2e::new(b_id, "bob", Identity::generate(), HashMap::new())];
+            deliver(&mut es);
+            let pins = es[1].pins.clone();
+            let mut es = vec![E2e::new(a_id, "alice", Identity::generate(), HashMap::new()), E2e::new(b_id, "bob", Identity::generate(), pins)];
+            es[0].retain_online(&[1, 2]);
+            es[1].retain_online(&[1, 2]);
+            assert!(deliver(&mut es).iter().all(|g| g.is_empty()));
+            es[0].send_chat("换手机了", None, None);
+            let (_, sent, missing) = es[1].send_chat("你是谁", None, None);
+            assert_eq!((sent, missing), (0, vec!["alice".to_string()]), "never sent to an unverified identity");
+            assert!(deliver(&mut es).iter().all(|g| g.is_empty()), "nothing shown before trust");
+            es[1].trust(a_id);
+            let got = deliver(&mut es);
+            assert_eq!(got[1].iter().map(|x| x.0.as_str()).collect::<Vec<_>>(), ["换手机了"]);
+            assert!(got[0].is_empty());
+        }
+    }
+
+    /// 一直建不好加密：到时间报告没送到谁；撤回了的不发也不报；对方走了也报
+    #[test]
+    fn undelivered_messages_are_reported() {
+        let mut a = E2e::new(1, "alice", Identity::generate(), HashMap::new());
+        a.retain_online(&[1, 2, 3]);
+        let (id, _, _) = a.send_chat("在吗", None, None);
+        let (gone, _, _) = a.send_chat("发错了", None, None);
+        a.send_msg_ctl(&[2, 3], &e2e::MsgCtl::Recall { id: gone, dm: false });
+        a.take_outgoing();
+        assert!(a.take_undelivered().is_empty(), "still waiting");
+        a.retain_online(&[1, 2]);
+        a.take_outgoing();
+        assert_eq!(a.take_undelivered(), vec![Undelivered { id, dm: false, text: "在吗".into(), to: vec![(3, String::new())] }]);
+        let Some(old) = Instant::now().checked_sub(HOLD) else { return };
+        a.held.iter_mut().for_each(|h| h.at = old);
+        a.take_outgoing();
+        assert_eq!(a.take_undelivered().iter().map(|u| (u.id, u.to[0].0)).collect::<Vec<_>>(), [(id, 2)]);
+        assert!(a.held.is_empty() && a.send_dm(9, "没这个人", None, None).is_none());
     }
 
     #[test]

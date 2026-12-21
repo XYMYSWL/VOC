@@ -15,17 +15,15 @@ const AEC_RATE: usize = 48_000;
 /// 播放到采集的大致延迟（两边声卡缓冲），AEC3 会在此基础上自己估计
 const DELAY_HINT_MS: i32 = 30;
 
-/// 播放端写入远端参考的通道（当前的回声消除器创建时换成它的）
-static RENDER_TX: Mutex<Option<SyncSender<Vec<f32>>>> = Mutex::new(None);
+/// 播放端写入远端参考的通道，每个回声消除器一个，都会收到同样的参考。
+/// 以前只有一个：再建一个就把前一个的抢走，前一个从此消不掉回声（第 108-10 项）
+static RENDER_TX: Mutex<Vec<SyncSender<Vec<f32>>>> = Mutex::new(Vec::new());
 
 /// 播放端调用：即将播放的一帧（10 ms，48 kHz 单声道）。在声卡回调里调用，不阻塞。
 pub fn push_render(frame: Vec<f32>) {
-    if let Ok(g) = RENDER_TX.try_lock() {
-        if let Some(tx) = g.as_ref() {
-            match tx.try_send(frame) {
-                Ok(()) | Err(TrySendError::Full(_)) | Err(TrySendError::Disconnected(_)) => {}
-            }
-        }
+    if let Ok(mut g) = RENDER_TX.try_lock() {
+        // 回声消除器已经没了（接收端断开）的顺手去掉
+        g.retain(|tx| !matches!(tx.try_send(frame.clone()), Err(TrySendError::Disconnected(_))));
     }
 }
 
@@ -39,10 +37,10 @@ pub struct EchoCanceller {
 }
 
 impl EchoCanceller {
-    /// 创建并接管播放端的参考通道
+    /// 创建并接上播放端的参考
     pub fn new() -> Self {
         let (tx, rx) = sync_channel(64);
-        *RENDER_TX.lock().unwrap() = Some(tx);
+        RENDER_TX.lock().unwrap().push(tx);
         Self::with_receiver(rx)
     }
 
@@ -119,6 +117,40 @@ mod tests {
     fn energy_db(x: &[f32]) -> f32 {
         let e: f32 = x.iter().map(|v| v * v).sum::<f32>() / x.len() as f32;
         10.0 * (e + 1e-12).log10()
+    }
+
+    /// 第 108-10 项：再建一个回声消除器，前一个照样消得掉；扔掉的不再占着
+    #[test]
+    fn second_canceller_does_not_starve_the_first() {
+        let mut first = EchoCanceller::new();
+        let mut second = EchoCanceller::new();
+        drop(EchoCanceller::new());
+        let mut seed = 42u32;
+        let mut far = vec![0.0f32; AEC_FRAME * 700];
+        for (i, v) in far.iter_mut().enumerate() {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            let n = (seed >> 8) as f32 / (1u32 << 24) as f32 * 2.0 - 1.0;
+            *v = n * 0.3 * (0.5 + 0.5 * (std::f32::consts::TAU * 3.0 * i as f32 / AEC_RATE as f32).sin());
+        }
+        let delay = 30 * AEC_RATE / 1000;
+        let (mut before, mut a, mut b) = (Vec::new(), Vec::new(), Vec::new());
+        for k in 4..700 {
+            let at = k * AEC_FRAME;
+            push_render(far[at..at + AEC_FRAME].to_vec());
+            let echo: Vec<f32> = far[at - delay..at - delay + AEC_FRAME].iter().map(|v| v * 0.4).collect();
+            let (mut x, mut y) = (echo.clone(), echo.clone());
+            first.process(&mut x);
+            second.process(&mut y);
+            if k >= 500 {
+                before.extend(echo);
+                a.extend(x);
+                b.extend(y);
+            }
+        }
+        let cut = |v: &[f32]| energy_db(&before) - energy_db(v);
+        println!("回声压低：第一个 {:.1} dB，第二个 {:.1} dB", cut(&a), cut(&b));
+        assert!(cut(&a) > 20.0 && cut(&b) > 20.0, "{:.1} {:.1}", cut(&a), cut(&b));
+        assert_eq!(RENDER_TX.lock().unwrap().len(), 2, "the dropped one is forgotten");
     }
 
     /// 第 104 项：立体声麦克风两个声道（回声大小不一样）一起消，都要压低 15 dB 以上
