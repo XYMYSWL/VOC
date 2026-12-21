@@ -100,6 +100,22 @@ pub unsafe extern "C" fn voc_share_push(data: *const u8, len: usize, key: bool, 
     }
 }
 
+/// 共享屏幕时的手机声音（第 106 项）：16 位交错样本，samples = 样本总数（帧数 × 声道数），channels 声道，rate 采样率。
+/// 没在共享声音时直接扔掉
+///
+/// # Safety
+/// data 指向 samples 个 i16
+#[no_mangle]
+pub unsafe extern "C" fn voc_share_audio_push(data: *const i16, samples: usize, channels: u32, rate: u32) {
+    if data.is_null() || samples == 0 {
+        return;
+    }
+    let pcm = std::slice::from_raw_parts(data, samples);
+    if let Some(a) = session::SHARE_AUDIO.lock().unwrap().as_mut() {
+        a.push_i16(pcm, channels as usize, rate);
+    }
+}
+
 /// 编码器下一帧要不要编成关键帧
 #[no_mangle]
 pub extern "C" fn voc_share_key_requested() -> bool {
@@ -231,6 +247,14 @@ mod android {
     #[no_mangle]
     pub extern "system" fn Java_io_github_xymyswl_voc_VocNative_videoFailed(_e: *mut JNIEnv, _c: jclass, peer: jint) {
         super::voc_video_failed(peer as u32)
+    }
+
+    /// 共享声音（第 106 项）：buf 是直接缓冲区，bytes 字节的 16 位交错样本
+    #[no_mangle]
+    pub unsafe extern "system" fn Java_io_github_xymyswl_voc_VocNative_shareAudioPush(env: *mut JNIEnv, _c: jclass, buf: jobject, bytes: jint, channels: jint, rate: jint) {
+        let Some((addr, cap)) = direct(env, buf) else { return };
+        let n = (bytes.max(0) as usize).min(cap) / 2;
+        super::voc_share_audio_push(addr as *const i16, n, channels as u32, rate as u32)
     }
 
     #[no_mangle]

@@ -151,7 +151,7 @@ fn two_phones_login_join_and_chat() {
     assert_eq!(snap(&a)["dms"][0]["unread"], 0);
 
     // 屏幕共享：甲推编好的帧（假的 H.264），乙看，取出来的应该一字不差（经过端到端加密、切片、冗余、转发）
-    a.cmd(Cmd::ShareStart { camera: false, height: 720, fps: 30, bps: 2_000_000 }).unwrap();
+    a.cmd(Cmd::ShareStart { camera: false, height: 720, fps: 30, bps: 2_000_000, audio: true }).unwrap();
     wait("sharing visible", || snap(&b)["users"].as_array().unwrap().iter().any(|u| u["id"].as_u64() == Some(ida) && u["sharing"] == true));
     assert_eq!(snap(&a)["my_share"], "screen");
     b.cmd(Cmd::Watch { user: ida as u32, on: true }).unwrap();
@@ -171,6 +171,26 @@ fn two_phones_login_join_and_chat() {
     assert_eq!(got, frame);
     assert_eq!(voc_mobile::voc_video_meta(ida as u32) >> 48, voc_proto::udp::CODEC_H264 as u64);
     assert!(voc_mobile::voc_share_target_bps() > 0);
+
+    // 共享声音（第 106 项）：甲推 44.1 kHz 的手机声音，乙（在看）收到、解出来的是 48 kHz 立体声、有声音
+    let prefix = base.join("share-audio");
+    std::fs::create_dir_all(&base).unwrap();
+    std::env::set_var("VOC_TEST_DUMP_STREAM", &prefix);
+    let dump = base.join("share-audio-share.pcm");
+    let tone: Vec<i16> = (0..441).flat_map(|i| {
+        let v = ((i as f32 * 440.0 * std::f32::consts::TAU / 44_100.0).sin() * 12_000.0) as i16;
+        [v, v]
+    }).collect();
+    let t = Instant::now();
+    while std::fs::metadata(&dump).map(|m| m.len()).unwrap_or(0) < 48_000 * 4 / 2 {
+        assert!(t.elapsed() < Duration::from_secs(15), "no share audio arrived");
+        unsafe { voc_mobile::voc_share_audio_push(tone.as_ptr(), tone.len(), 2, 44_100) };
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    std::env::remove_var("VOC_TEST_DUMP_STREAM");
+    let pcm: Vec<i16> = std::fs::read(&dump).unwrap().chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]])).collect();
+    let rms = (pcm.iter().map(|&x| (x as f64).powi(2)).sum::<f64>() / pcm.len() as f64).sqrt();
+    assert!(rms > 2_000.0, "share audio too quiet: {rms}");
     b.cmd(Cmd::Watch { user: ida as u32, on: false }).unwrap();
     assert_eq!(unsafe { voc_mobile::voc_video_pull(ida as u32, buf.as_mut_ptr(), buf.len(), 0) }, -1);
     a.cmd(Cmd::ShareStop).unwrap();

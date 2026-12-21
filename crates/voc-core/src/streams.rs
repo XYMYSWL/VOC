@@ -79,6 +79,15 @@ fn prepare(frame: &[f32], stereo: bool, g: f32, out: &mut Vec<i16>) -> f32 {
 /// kind = udp::MUSIC（伴奏）或 udp::SHARE_AUDIO（屏幕共享声音）。gain：发送前的增益（本地监听补偿用）。
 /// stereo：立体声发送（旧版本客户端收到会自动混成单声道）
 pub fn start(kind: u8, target: Target, state: Arc<VoiceState>, gain: Arc<AtomicF32>, stereo: bool) -> Result<Source, String> {
+    let tx = sender(kind, state, gain, stereo)?;
+    let cap = loopback::start(target, move |frame| {
+        let _ = tx.try_send(frame.to_vec());
+    })?;
+    Ok(Source { _cap: cap, stereo })
+}
+
+/// 压缩、加密、发送的线程；送进来的是 20 ms 一帧的 48 kHz 交错立体声。tx 全部丢掉后线程结束
+fn sender(kind: u8, state: Arc<VoiceState>, gain: Arc<AtomicF32>, stereo: bool) -> Result<std::sync::mpsc::SyncSender<Vec<f32>>, String> {
     let ch = if stereo { opus::Channels::Stereo } else { opus::Channels::Mono };
     let mut enc = opus::Encoder::new(voc_proto::SAMPLE_RATE, ch, opus::Application::Audio).map_err(|e| e.to_string())?;
     let mut low = crate::audio::LOW_BANDWIDTH.load(Ordering::Relaxed);
@@ -161,10 +170,77 @@ pub fn start(kind: u8, target: Target, state: Arc<VoiceState>, gain: Arc<AtomicF
             }
         })
         .map_err(|e| e.to_string())?;
-    let cap = loopback::start(target, move |frame| {
-        let _ = tx.try_send(frame.to_vec());
-    })?;
-    Ok(Source { _cap: cap, stereo })
+    Ok(tx)
+}
+
+/// 外部送来的声音（第 106 项：手机共享屏幕时的手机声音——安卓的「播放内容录制」、iPhone 录屏扩展给的 App 声音）。
+/// 什么采样率、几个声道都行：这里转成 48 kHz 立体声、攒够 20 ms 一帧交给发送线程。drop 即停止
+pub struct External {
+    tx: std::sync::mpsc::SyncSender<Vec<f32>>,
+    resampler: Resampler,
+    buf: Vec<f32>,
+}
+
+impl External {
+    pub fn start(kind: u8, state: Arc<VoiceState>) -> Result<External, String> {
+        let tx = sender(kind, state, Arc::new(AtomicF32::new(1.0)), true)?;
+        Ok(External { tx, resampler: Resampler::default(), buf: Vec::with_capacity(loopback::FRAME * 4) })
+    }
+
+    /// data：16 位交错样本，channels 个声道（1 或 2，多于 2 只取前两个），rate 采样率
+    pub fn push_i16(&mut self, data: &[i16], channels: usize, rate: u32) {
+        if channels == 0 || rate == 0 {
+            return;
+        }
+        let frames = data.chunks_exact(channels).map(|f| {
+            let l = f[0] as f32 / 32768.0;
+            let r = if channels > 1 { f[1] as f32 / 32768.0 } else { l };
+            [l, r]
+        });
+        let frames: Vec<[f32; 2]> = frames.collect();
+        self.resampler.run(&frames, rate, &mut self.buf);
+        while self.buf.len() >= loopback::FRAME * 2 {
+            let frame: Vec<f32> = self.buf.drain(..loopback::FRAME * 2).collect();
+            // 发送线程跟不上就丢这一帧（和电脑的录音一样，不让送声音的一方等）
+            let _ = self.tx.try_send(frame);
+        }
+    }
+}
+
+/// 线性插值转 48 kHz（共享的是游戏 / 视频的声音，线性插值够用；44.1 kHz → 48 kHz 是最常见的情况）
+#[derive(Default)]
+struct Resampler {
+    rate: u32,
+    /// 下一个输出样本在输入里的位置：-1 = 上一批的最后一个样本（prev），0 = 这一批的第一个
+    t: f64,
+    prev: [f32; 2],
+}
+
+impl Resampler {
+    fn run(&mut self, input: &[[f32; 2]], rate: u32, out: &mut Vec<f32>) {
+        if rate != self.rate {
+            *self = Resampler { rate, t: -1.0, prev: [0.0; 2] };
+        }
+        if input.is_empty() {
+            return;
+        }
+        let step = rate as f64 / loopback::RATE as f64;
+        let n = input.len() as f64;
+        let at = |i: isize| if i < 0 { self.prev } else { input[i as usize] };
+        let mut t = self.t;
+        while t <= n - 1.0 {
+            let i = t.floor();
+            let frac = (t - i) as f32;
+            let a = at(i as isize);
+            // 正好落在这一批最后一个样本上：没有下一个，frac = 0 也用不到
+            let b = if (i as usize) + 1 < input.len() || i < 0.0 { at(i as isize + 1) } else { a };
+            out.push(a[0] + (b[0] - a[0]) * frac);
+            out.push(a[1] + (b[1] - a[1]) * frac);
+            t += step;
+        }
+        self.t = t - n;
+        self.prev = input[input.len() - 1];
+    }
 }
 
 #[cfg(test)]
@@ -184,6 +260,31 @@ mod tests {
         assert_eq!((pcm[0], pcm[1]), (16384, -16384));
         assert!((rms - 0.5).abs() < 1e-3);
         assert!(bitrate(true, false) > bitrate(false, false) && bitrate(false, true) < bitrate(false, false));
+    }
+
+    /// 第 106 项：44.1 kHz → 48 kHz 的样本数对得上，48 kHz 原样（只晚一个样本），分几批送和一次送结果一样
+    #[test]
+    fn resample_to_48k() {
+        let tone: Vec<[f32; 2]> = (0..44_100).map(|i| { let v = (i as f32 * 0.01).sin(); [v, -v] }).collect();
+        let mut r = Resampler::default();
+        let mut out = Vec::new();
+        r.run(&tone, 44_100, &mut out);
+        let frames = out.len() / 2;
+        assert!((47_995..=48_001).contains(&frames), "{frames}");
+        let mut r2 = Resampler::default();
+        let mut out2 = Vec::new();
+        for c in tone.chunks(441) {
+            r2.run(c, 44_100, &mut out2);
+        }
+        assert_eq!(out.len(), out2.len());
+        assert!(out.iter().zip(&out2).all(|(a, b)| (a - b).abs() < 1e-5));
+        let same: Vec<[f32; 2]> = (0..960).map(|i| [i as f32, -(i as f32)]).collect();
+        let mut r3 = Resampler::default();
+        let mut out3 = Vec::new();
+        r3.run(&same, 48_000, &mut out3);
+        assert_eq!(out3.len(), 961 * 2); // 开头多一个上一批的样本（第一次是静音）
+        assert_eq!((out3[2], out3[3]), (0.0, 0.0));
+        assert_eq!((out3[4], out3[5]), (1.0, -1.0));
     }
 
     /// 第 90 项：调大音量不再硬削平

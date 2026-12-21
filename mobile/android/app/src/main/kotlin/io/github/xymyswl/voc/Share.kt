@@ -35,6 +35,8 @@ data class ShareInfo(
     /** 摄像头出的原始尺寸（自己的小画面按它和传感器方向转） */
     val camWidth: Int = 0,
     val camHeight: Int = 0,
+    /** 共享屏幕时同时录到了手机的声音（第 106 项） */
+    val audio: Boolean = false,
 )
 
 /**
@@ -47,6 +49,8 @@ object ShareController {
     private var projection: MediaProjection? = null
     private var display: VirtualDisplay? = null
     private var camera: CameraShare? = null
+    private var audio: PlaybackAudio? = null
+    private var displays: DisplayManager.DisplayListener? = null
     private val main = Handler(Looper.getMainLooper())
 
     /** 开始了（或失败了：null + 原因） */
@@ -76,25 +80,48 @@ object ShareController {
                     }
                 }
             }, main)
-            // 屏幕按比例缩到长边不超过 1280，宽高取 16 的倍数（硬件编码器的要求）
-            val wm = ctx.getSystemService(WindowManager::class.java)
-            val (sw, sh) = if (Build.VERSION.SDK_INT >= 30) {
-                wm.currentWindowMetrics.bounds.let { it.width() to it.height() }
-            } else {
-                @Suppress("DEPRECATION")
-                val m = android.util.DisplayMetrics().also { wm.defaultDisplay.getRealMetrics(it) }
-                m.widthPixels to m.heightPixels
-            }
-            val scale = min(1f, 1280f / max(sw, sh))
-            val w = max(16, (sw * scale).toInt() / 16 * 16)
-            val h = max(16, (sh * scale).toInt() / 16 * 16)
+            val (w, h) = screenSize(ctx)
             val bps = bitrate(w, h)
             val enc = VideoEncoder(w, h, FPS, bps)
             val dpi = ctx.resources.displayMetrics.densityDpi
-            display = p.createVirtualDisplay("VOC", w, h, dpi, DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, enc.inputSurface, null, null)
+            val vd = p.createVirtualDisplay("VOC", w, h, dpi, DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, enc.inputSurface, null, null)
+                ?: throw IllegalStateException("no virtual display")
+            display = vd
             projection = p
             encoder = enc
-            onStarted?.invoke(ShareInfo(w, h, FPS, bps, false), null)
+            // 手机的声音（第 106 项）：Android 10 起才能录；没麦克风权限、系统不给就只共享画面
+            audio = try {
+                if (Build.VERSION.SDK_INT >= 29) PlaybackAudio.start(ctx, p) else null
+            } catch (e: Exception) {
+                Log.w("VOC", "share audio: $e")
+                null
+            }
+            // 共享中转了屏幕（横 / 竖切换）：换一个对应宽高的编码器，虚拟屏幕跟着改尺寸（第 106 项）
+            val dm = ctx.getSystemService(DisplayManager::class.java)
+            val l = object : DisplayManager.DisplayListener {
+                override fun onDisplayAdded(id: Int) {}
+                override fun onDisplayRemoved(id: Int) {}
+                override fun onDisplayChanged(id: Int) {
+                    if (id != android.view.Display.DEFAULT_DISPLAY || display !== vd) return
+                    val (nw, nh) = try { screenSize(ctx) } catch (_: Exception) { return }
+                    val old = encoder ?: return
+                    if (nw == old.width && nh == old.height) return
+                    try {
+                        val ne = VideoEncoder(nw, nh, FPS, bitrate(nw, nh))
+                        vd.resize(nw, nh, dpi)
+                        vd.surface = ne.inputSurface
+                        encoder = ne
+                        old.stop()
+                        Log.i("VOC", "screen share resized ${nw}x$nh")
+                    } catch (e: Exception) {
+                        Log.w("VOC", "screen share resize: $e")
+                    }
+                }
+            }
+            dm.registerDisplayListener(l, main)
+            displays = l
+            appContext = ctx.applicationContext
+            onStarted?.invoke(ShareInfo(w, h, FPS, bps, false, audio = audio != null), null)
         } catch (e: Exception) {
             Log.w("VOC", "screen share: $e")
             stop()
@@ -125,7 +152,27 @@ object ShareController {
         cs.flip(done)
     }
 
+    private var appContext: Context? = null
+
+    /** 屏幕按比例缩到长边不超过 1280，宽高取 16 的倍数（硬件编码器的要求） */
+    private fun screenSize(ctx: Context): Pair<Int, Int> {
+        val wm = ctx.getSystemService(WindowManager::class.java)
+        val (sw, sh) = if (Build.VERSION.SDK_INT >= 30) {
+            wm.currentWindowMetrics.bounds.let { it.width() to it.height() }
+        } else {
+            @Suppress("DEPRECATION")
+            val m = android.util.DisplayMetrics().also { wm.defaultDisplay.getRealMetrics(it) }
+            m.widthPixels to m.heightPixels
+        }
+        val scale = min(1f, 1280f / max(sw, sh))
+        return max(16, (sw * scale).toInt() / 16 * 16) to max(16, (sh * scale).toInt() / 16 * 16)
+    }
+
     fun stop() {
+        displays?.let { l -> appContext?.getSystemService(DisplayManager::class.java)?.unregisterDisplayListener(l) }
+        displays = null
+        audio?.stop()
+        audio = null
         display?.release()
         display = null
         camera?.stop()

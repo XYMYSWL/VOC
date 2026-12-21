@@ -38,7 +38,8 @@ class VocNativePlugin: NSObject, FlutterPlugin {
     self.channel = channel
     super.init()
     broadcast.onStart = { [weak self] w, h in
-      self?.channel.invokeMethod("screenShareStarted", arguments: ["width": w, "height": h])
+      // audio：录屏扩展会把 App 的声音一起转过来（第 106 项）
+      self?.channel.invokeMethod("screenShareStarted", arguments: ["width": w, "height": h, "audio": true])
     }
     broadcast.onStop = { [weak self] in
       self?.channel.invokeMethod("shareStopped", arguments: nil)
@@ -716,6 +717,13 @@ final class BroadcastServer {
       guard n > 0, n < 16 << 20 else { return }
       if buf.count < n { buf = [UInt8](repeating: 0, count: n) }
       guard BroadcastServer.readFull(c, &buf, n) else { return }
+      if hdr[4] == 2 {
+        // App 的声音（第 106 项）：宽 = 采样率，高 = 声道数，16 位小端交错样本
+        buf.withUnsafeBytes { p in
+          if let base = p.bindMemory(to: Int16.self).baseAddress { voc_share_audio_push(base, n / 2, UInt32(h), UInt32(w)) }
+        }
+        continue
+      }
       if !started {
         started = true
         DispatchQueue.main.async { self.onStart?(w, h) }

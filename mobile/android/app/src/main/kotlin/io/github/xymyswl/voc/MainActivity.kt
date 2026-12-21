@@ -28,6 +28,8 @@ object VocNative {
     @JvmStatic external fun videoFailed(peer: Int)
     /** 系统解码器的结果（第 105 项诊断）：0 = 解出一帧，其他 = 错误码 */
     @JvmStatic external fun videoStatus(peer: Int, code: Int)
+    /** 共享屏幕时的手机声音（第 106 项）：直接缓冲区里 bytes 字节的 16 位交错样本 */
+    @JvmStatic external fun shareAudioPush(buf: ByteBuffer, bytes: Int, channels: Int, rate: Int)
 
     fun load(context: Context) {
         if (loaded) return
@@ -206,7 +208,7 @@ class MainActivity : FlutterActivity() {
     private fun shareMap(info: ShareInfo) = mapOf(
         "width" to info.width, "height" to info.height, "fps" to info.fps, "bps" to info.bps, "camera" to info.camera,
         "preview" to (cameraPreview?.id() ?: -1L), "sensor" to info.sensor, "front" to info.front,
-        "cam_width" to info.camWidth, "cam_height" to info.camHeight,
+        "cam_width" to info.camWidth, "cam_height" to info.camHeight, "audio" to info.audio,
     )
 
     private fun finishShare(info: ShareInfo?, err: String?) {

@@ -46,7 +46,7 @@ fn main() {
     h.cmd(Cmd::Join { channel: ch }).unwrap();
     println!("BOT ready, me={} channel={ch}", snap(&h)["me"]);
     if share {
-        h.cmd(Cmd::ShareStart { camera: false, height: 360, fps: 15, bps: 800_000 }).unwrap();
+        h.cmd(Cmd::ShareStart { camera: false, height: 360, fps: 15, bps: 800_000, audio: false }).unwrap();
         std::thread::spawn(share_loop);
         println!("BOT sharing test pattern");
     }

@@ -1,3 +1,5 @@
+import AVFoundation
+import CoreMedia
 import Darwin
 import ReplayKit
 import VideoToolbox
@@ -6,6 +8,8 @@ import VideoToolbox
 /// 这里把屏幕画面用 VideoToolbox 硬件编码成 H.264，经本机回环连接（127.0.0.1:47878）交给 VOC 主程序，
 /// 由主程序的 Rust 层加密、发给观看者。主程序发回来的：1 = 要关键帧；2 + 4 字节 = 码率（bps）。
 /// 发过去的每一帧：长度（4 字节）| 关键帧（1）| 宽（2）| 高（2）| Annex B 码流（大端）。
+/// 第 106 项起也发 App 的声音：类型字节 = 2，宽 = 采样率，高 = 声道数，内容是 16 位小端交错样本；
+/// 手机横着时录屏给的画面还是竖的（带方向标记），这里转正再编码，观看的人看到的是横的。
 class SampleHandler: RPBroadcastSampleHandler {
   private static let port: UInt16 = 47878
   private var fd: Int32 = -1
@@ -16,6 +20,8 @@ class SampleHandler: RPBroadcastSampleHandler {
   private var forceKey = true
   private var pendingRate: UInt32 = 0
   private let sendQ = DispatchQueue(label: "voc.broadcast.send")
+  /// 转正用的 VTPixelRotationSession（iOS 16 起；更早的系统不转）
+  private var rotator: AnyObject?
 
   override func broadcastStarted(withSetupInfo setupInfo: [String: NSObject]?) {
     fd = SampleHandler.connectLocal()
@@ -63,7 +69,25 @@ class SampleHandler: RPBroadcastSampleHandler {
   }
 
   override func processSampleBuffer(_ sb: CMSampleBuffer, with type: RPSampleBufferType) {
-    guard type == .video, fd >= 0, let px = CMSampleBufferGetImageBuffer(sb) else { return }
+    if type == .audioApp {
+      sendAudio(sb)
+      return
+    }
+    guard type == .video, fd >= 0, var px = CMSampleBufferGetImageBuffer(sb) else { return }
+    // 方向标记（和 WebRTC / Jitsi / LiveKit 的处理一样）：left = 顺时针转 90°，right = 逆时针转 90°，down = 180°
+    if #available(iOS 16.0, *),
+       let n = CMGetAttachment(sb, key: RPVideoSampleOrientationKey as CFString, attachmentModeOut: nil) as? NSNumber,
+       let o = CGImagePropertyOrientation(rawValue: n.uint32Value), o != .up {
+      let angle: CFString? = o == .left ? kVTRotation_CW90 : o == .right ? kVTRotation_CCW90 : o == .down ? kVTRotation_180 : nil
+      if let angle {
+        var r = rotator as? Rotator
+        if r == nil || !r!.fits(px, angle) {
+          r = Rotator(px, angle)
+          rotator = r
+        }
+        if let out = r?.rotate(px) { px = out }
+      }
+    }
     let pw = Int32(CVPixelBufferGetWidth(px)) & ~1, ph = Int32(CVPixelBufferGetHeight(px)) & ~1
     if enc == nil || pw != w || ph != h { makeEncoder(pw, ph) }
     guard let e = enc else { return }
@@ -81,6 +105,74 @@ class SampleHandler: RPBroadcastSampleHandler {
       guard status == noErr, let out, let self else { return }
       self.emit(out, width: ew, height: eh)
     }
+  }
+
+  /// App 的声音（第 106 项）：不管系统给的是什么格式，转成 16 位小端交错（最多 2 个声道）发给主程序
+  private func sendAudio(_ sb: CMSampleBuffer) {
+    guard fd >= 0, let fmt = CMSampleBufferGetFormatDescription(sb),
+          let asbd = CMAudioFormatDescriptionGetStreamBasicDescription(fmt)?.pointee else { return }
+    let frames = CMSampleBufferGetNumSamples(sb)
+    let ch = Int(asbd.mChannelsPerFrame)
+    let rate = Int(asbd.mSampleRate)
+    let flags = asbd.mFormatFlags
+    let isFloat = flags & kAudioFormatFlagIsFloat != 0
+    let bigEndian = flags & kAudioFormatFlagIsBigEndian != 0
+    let planar = flags & kAudioFormatFlagIsNonInterleaved != 0
+    let bits = Int(asbd.mBitsPerChannel)
+    guard frames > 0, ch > 0, rate > 0, rate < 65_536, (isFloat && bits == 32) || (!isFloat && bits == 16) else { return }
+    var need = 0
+    CMSampleBufferGetAudioBufferListWithRetainedBlockBuffer(sb, bufferListSizeNeededOut: &need, bufferListOut: nil, bufferListSize: 0,
+                                                            blockBufferAllocator: nil, blockBufferMemoryAllocator: nil, flags: 0, blockBufferOut: nil)
+    guard need > 0 else { return }
+    let raw = UnsafeMutableRawPointer.allocate(byteCount: need, alignment: 16)
+    defer { raw.deallocate() }
+    let ablp = raw.bindMemory(to: AudioBufferList.self, capacity: 1)
+    var block: CMBlockBuffer?
+    guard CMSampleBufferGetAudioBufferListWithRetainedBlockBuffer(sb, bufferListSizeNeededOut: nil, bufferListOut: ablp, bufferListSize: need,
+                                                                  blockBufferAllocator: nil, blockBufferMemoryAllocator: nil,
+                                                                  flags: kCMSampleBufferFlag_AudioBufferList_Assure16ByteAlignment,
+                                                                  blockBufferOut: &block) == noErr else { return }
+    let list = UnsafeMutableAudioBufferListPointer(ablp)
+    let outCh = min(ch, 2)
+    let bytes = bits / 8
+    // 每个声道的数据在哪个缓冲区、隔几个样本：交错 = 一个缓冲区，平面 = 每个声道一个
+    guard list.count >= (planar ? outCh : 1) else { return }
+    for c in 0..<outCh {
+      let b = list[planar ? c : 0]
+      let per = planar ? 1 : ch
+      guard b.mData != nil, Int(b.mDataByteSize) >= frames * per * bytes else { return }
+    }
+    var out = [UInt8](repeating: 0, count: frames * outCh * 2)
+    for c in 0..<outCh {
+      let b = list[planar ? c : 0]
+      let stride = planar ? 1 : ch
+      let off = planar ? 0 : c
+      let d = b.mData!
+      for i in 0..<frames {
+        let idx = i * stride + off
+        var v: Int16
+        if isFloat {
+          var f = d.load(fromByteOffset: idx * 4, as: UInt32.self)
+          if bigEndian { f = UInt32(bigEndian: f) }
+          let x = max(-1, min(1, Float(bitPattern: f)))
+          v = Int16(x * 32767)
+        } else {
+          var u = d.load(fromByteOffset: idx * 2, as: UInt16.self)
+          if bigEndian { u = UInt16(bigEndian: u) }
+          v = Int16(bitPattern: u)
+        }
+        let u = UInt16(bitPattern: v)
+        let o = (i * outCh + c) * 2
+        out[o] = UInt8(u & 0xFF)
+        out[o + 1] = UInt8(u >> 8)
+      }
+    }
+    let n = UInt32(out.count)
+    var frame: [UInt8] = [UInt8(n >> 24), UInt8(n >> 16 & 0xFF), UInt8(n >> 8 & 0xFF), UInt8(n & 0xFF), 2,
+                          UInt8(rate >> 8 & 0xFF), UInt8(rate & 0xFF), 0, UInt8(outCh)]
+    frame += out
+    let sfd = fd
+    sendQ.async { _ = SampleHandler.writeFull(sfd, frame) }
   }
 
   private func makeEncoder(_ width: Int32, _ height: Int32) {
@@ -183,5 +275,51 @@ class SampleHandler: RPBroadcastSampleHandler {
       off += n
     }
     return true
+  }
+}
+
+/// 把录屏的画面转正（第 106 项，iOS 16 起有 VTPixelRotationSession）；尺寸 / 格式 / 角度变了就重建
+@available(iOS 16.0, *)
+final class Rotator {
+  private let session: VTPixelRotationSession
+  private let pool: CVPixelBufferPool
+  private let key: String
+
+  private static func key(_ px: CVPixelBuffer, _ angle: CFString) -> String {
+    "\(CVPixelBufferGetWidth(px))x\(CVPixelBufferGetHeight(px))-\(CVPixelBufferGetPixelFormatType(px))-\(angle)"
+  }
+
+  init?(_ px: CVPixelBuffer, _ angle: CFString) {
+    var s: VTPixelRotationSession?
+    guard VTPixelRotationSessionCreate(allocator: nil, pixelRotationSessionOut: &s) == noErr, let s else { return nil }
+    VTSessionSetProperty(s, key: kVTPixelRotationPropertyKey_Rotation, value: angle)
+    let w = CVPixelBufferGetWidth(px), h = CVPixelBufferGetHeight(px)
+    let swap = (angle as String) != (kVTRotation_180 as String)
+    let attrs: [CFString: Any] = [
+      kCVPixelBufferPixelFormatTypeKey: CVPixelBufferGetPixelFormatType(px),
+      kCVPixelBufferWidthKey: swap ? h : w,
+      kCVPixelBufferHeightKey: swap ? w : h,
+      kCVPixelBufferIOSurfacePropertiesKey: [String: Any](),
+    ]
+    var p: CVPixelBufferPool?
+    guard CVPixelBufferPoolCreate(nil, [kCVPixelBufferPoolMinimumBufferCountKey: 2] as CFDictionary, attrs as CFDictionary, &p) == kCVReturnSuccess,
+          let p else {
+      VTPixelRotationSessionInvalidate(s)
+      return nil
+    }
+    session = s
+    pool = p
+    key = Rotator.key(px, angle)
+  }
+
+  deinit { VTPixelRotationSessionInvalidate(session) }
+
+  func fits(_ px: CVPixelBuffer, _ angle: CFString) -> Bool { Rotator.key(px, angle) == key }
+
+  func rotate(_ px: CVPixelBuffer) -> CVPixelBuffer? {
+    var out: CVPixelBuffer?
+    guard CVPixelBufferPoolCreatePixelBuffer(nil, pool, &out) == kCVReturnSuccess, let out,
+          VTPixelRotationSessionRotateImage(session, from: px, to: out) == noErr else { return nil }
+    return out
   }
 }

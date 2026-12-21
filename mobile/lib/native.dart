@@ -357,7 +357,7 @@ class Voc extends ChangeNotifier {
         // iOS：系统的屏幕录制扩展连上来了，开始共享
         final a = call.arguments as Map;
         final w = a['width'] as int, h = a['height'] as int;
-        cmd('share_start', {'camera': false, 'height': w < h ? w : h, 'fps': 30, 'bps': 4000000});
+        cmd('share_start', {'camera': false, 'height': w < h ? w : h, 'fps': 30, 'bps': 4000000, 'audio': (a['audio'] as bool?) ?? false});
     }
   }
 
@@ -384,7 +384,14 @@ class Voc extends ChangeNotifier {
       final w = r['width'] as int, h = r['height'] as int;
       // 摄像头：自己的小画面（第 104 项）
       preview = _previewOf(r);
-      final e = cmd('share_start', {'camera': r['camera'] as bool, 'height': w < h ? w : h, 'fps': r['fps'] as int, 'bps': r['bps'] as int});
+      final e = cmd('share_start', {
+        'camera': r['camera'] as bool,
+        'height': w < h ? w : h,
+        'fps': r['fps'] as int,
+        'bps': r['bps'] as int,
+        // 共享屏幕时同时录到了手机的声音（第 106 项）
+        'audio': (r['audio'] as bool?) ?? false,
+      });
       if (e != null) {
         await _ch.invokeMethod('shareStop');
         return e;

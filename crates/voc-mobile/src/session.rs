@@ -21,6 +21,14 @@ use voc_proto::{ChannelInfo, ClientMsg, ServerMsg, UserInfo};
 
 /// 我在共享的画面（屏幕或摄像头）：手机端的编码线程把编好的帧推进来（lib.rs 的 voc_share_push）
 pub static SHARER: Mutex<Option<ExtSharer>> = Mutex::new(None);
+/// 共享屏幕时的手机声音（第 106 项）：系统那边录到的声音由 voc_share_audio_push 送进来
+pub static SHARE_AUDIO: Mutex<Option<voc_core::streams::External>> = Mutex::new(None);
+
+/// 停止共享：画面和声音一起停
+fn stop_sharer() -> bool {
+    SHARE_AUDIO.lock().unwrap().take();
+    SHARER.lock().unwrap().take().is_some()
+}
 /// 我在看的人的画面：手机端的解码线程从这里取帧（voc_video_pull）
 pub static VIEWS: Mutex<Option<HashMap<u32, Arc<View>>>> = Mutex::new(None);
 
@@ -163,6 +171,9 @@ pub enum Cmd {
         height: u32,
         fps: u32,
         bps: u32,
+        /// 同时共享手机的声音（第 106 项：安卓的播放内容录制 / iPhone 录屏扩展的 App 声音已经开始）
+        #[serde(default)]
+        audio: bool,
     },
     /// 第 104 项：P2P 直连开关、帮队友中转开关、共享画面只走 P2P
     SetP2p { on: bool },
@@ -710,7 +721,7 @@ impl Engine {
                 push(&mut self.chat, Line::system(voc_i18n::tr!("已信任 {name} 的新身份，恢复加密通信", "name" => name)));
                 self.dirty = true;
             }
-            Cmd::ShareStart { camera, height, fps, bps } => {
+            Cmd::ShareStart { camera, height, fps, bps, audio } => {
                 let mut desc = format!("{height}p{fps}");
                 if camera {
                     desc += video::CAMERA_TAG;
@@ -718,9 +729,26 @@ impl Engine {
                 // 只走 P2P（第 104 项）：画面、补发只发给直连打通的观看者（和电脑版同一个开关）
                 let p2p_only = self.saved.share_p2p_only;
                 voice::SHARE_P2P_ONLY.store(p2p_only, Ordering::Relaxed);
-                self.with_live(|s| s.send(ClientMsg::ShareStart { desc, audio: false, simulcast: false, rtx: true, bps, p2p_only }))?;
+                let audio = audio && !camera;
+                self.with_live(|s| s.send(ClientMsg::ShareStart { desc, audio, simulcast: false, rtx: true, bps, p2p_only }))?;
                 *SHARER.lock().unwrap() = Some(ExtSharer::new(self.voice.clone(), bps));
-                applog::log(format!("手机：开始共享{}（{height}p{fps}，{} kbps）", if camera { "摄像头" } else { "屏幕" }, bps / 1000));
+                *SHARE_AUDIO.lock().unwrap() = if audio {
+                    match voc_core::streams::External::start(voc_proto::udp::SHARE_AUDIO, self.voice.clone()) {
+                        Ok(a) => Some(a),
+                        Err(e) => {
+                            applog::log(format!("手机：共享声音开不了：{e}"));
+                            None
+                        }
+                    }
+                } else {
+                    None
+                };
+                applog::log(format!(
+                    "手机：开始共享{}（{height}p{fps}，{} kbps{}）",
+                    if camera { "摄像头" } else { "屏幕" },
+                    bps / 1000,
+                    if audio { "，带声音" } else { "" }
+                ));
             }
             Cmd::SetP2p { on } => {
                 self.saved.no_p2p = !on;
@@ -772,7 +800,7 @@ impl Engine {
                 self.dirty = true;
             }
             Cmd::ShareStop => {
-                if SHARER.lock().unwrap().take().is_some() {
+                if stop_sharer() {
                     applog::log("手机：停止共享");
                 }
                 let _ = self.with_live(|s| s.send(ClientMsg::ShareStop));
@@ -1006,7 +1034,7 @@ impl Engine {
 
     /// 离开主界面：关语音、关麦克风
     fn leave_main(&mut self) {
-        SHARER.lock().unwrap().take();
+        stop_sharer();
         if let Some(m) = VIEWS.lock().unwrap().as_mut() {
             m.clear();
         }
@@ -1252,7 +1280,7 @@ impl Engine {
                         }
                         // 离开频道：共享跟着停（服务器那边也停了）
                         if my_ch.is_none() {
-                            SHARER.lock().unwrap().take();
+                            stop_sharer();
                         }
                     }
                     ServerMsg::KeyframeRequest { .. } => {
