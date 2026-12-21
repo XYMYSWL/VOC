@@ -15,15 +15,14 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 /// GitHub 仓库（所有者/仓库名）。编译时可用环境变量 VOC_REPO 覆盖。
+const PUBLIC_REPO: &str = "XYMYSWL/VOC";
 pub const REPO: &str = match option_env!("VOC_REPO") {
     Some(r) => r,
-    None => "XYMYSWL/VOC",
+    None => PUBLIC_REPO,
 };
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// Release 里安装程序的文件名
 pub const SETUP_ASSET: &str = "VOC-Setup.exe";
-/// 绿色版压缩包
-pub const PORTABLE_ASSET: &str = "VOC-portable.zip";
 /// 国内的 GitHub 加速镜像（地址前缀，后面直接拼 https://github.com/... ）。下载时同时探，谁先应答用谁；
 /// 排在前面的在同时应答时优先。2026-12-21 在国内实测能下、内容核对得上的（第 107 项）；
 /// ghfast.top 有的地方 DNS 直接拒绝解析，放到后面备用。不同运营方的混着排，一家出问题还有别家
@@ -39,10 +38,14 @@ pub const MIRRORS: [&str; 9] = [
     "https://ghproxy.net/",
 ];
 
-/// 经第一个加速镜像下载最新版某个文件的链接（给手动下载用）
-pub fn accel_link(asset: &str) -> String {
-    format!("{}https://github.com/{REPO}/releases/latest/download/{asset}", MIRRORS[0])
-}
+/// 一个地址最多下多久、全部地址加起来最多多久。安装包约 35 MB，1 Mbps 的网也要将近 5 分钟
+const SOURCE_BUDGET: Duration = Duration::from_secs(360);
+const TOTAL_BUDGET: Duration = Duration::from_secs(900);
+/// 这么久一个字节都没收到就算断了，换下一个地址
+const STALL: Duration = Duration::from_secs(15);
+
+// 只转发公开 Release 资产。两个不同站点共用 Cloudflare 和 GitHub 上游。
+const EXTRA_DOWNLOADS: [&str; 2] = ["https://ghproxy.sectl.cn/", "https://gh-proxy.boiltask.com/"];
 
 /// 一个下载地址：经不经代理（系统代理 / 环境变量里的代理）
 #[derive(Clone, Debug, PartialEq)]
@@ -61,8 +64,14 @@ fn sources(asset: &SetupAsset, proxy: Option<ureq::Proxy>) -> Vec<Source> {
         v.push(Source { url: asset.url.clone(), proxy: Some(p), github: true });
     }
     v.push(Source { url: asset.url.clone(), proxy: None, github: true });
-    if asset.sha256.is_some() {
-        v.extend(MIRRORS.iter().map(|m| Source { url: format!("{m}{}", asset.url), proxy: None, github: false }));
+    if let Some(id) = asset.api_id {
+        v.push(Source {
+            url: format!("https://api.github.com/repos/{REPO}/releases/assets/{id}"),
+            proxy: None, github: true,
+        });
+    }
+    if asset.sha256.is_some() && REPO == PUBLIC_REPO {
+        v.extend(MIRRORS.iter().chain(EXTRA_DOWNLOADS.iter()).map(|m| Source { url: format!("{m}{}", asset.url), proxy: None, github: false }));
     }
     v
 }
@@ -120,13 +129,14 @@ fn short(s: &Source) -> String {
 fn probe(s: &Source) -> bool {
     let r = agent(Some(Duration::from_secs(6)), s.proxy.clone(), !s.github)
         .get(&s.url)
+        .header("Accept", "application/octet-stream")
         .header("User-Agent", "VOC-update-check")
         .header("Range", "bytes=0-1023")
         .call();
     match r {
         Ok(mut resp) => {
             let mut b = [0u8; 1024];
-            matches!(resp.body_mut().as_reader().read(&mut b), Ok(n) if n > 0)
+            resp.body_mut().as_reader().read_exact(&mut b[..2]).is_ok() && &b[..2] == b"MZ"
         }
         Err(e) => {
             if std::env::var_os("VOC_TEST_PROBE_LOG").is_some() {
@@ -210,6 +220,7 @@ pub struct SetupAsset {
     /// GitHub 给出的 SHA-256（十六进制小写），老的 Release 可能没有
     pub sha256: Option<String>,
     pub size: u64,
+    api_id: Option<u64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -248,9 +259,11 @@ fn agent(global_timeout: Option<Duration>, proxy: Option<ureq::Proxy>, mirror: b
     ureq::Agent::config_builder()
         .tls_config(TlsConfig::builder().provider(TlsProvider::NativeTls).root_certs(roots).build())
         .proxy(proxy)
+        .https_only(true)
         .timeout_global(global_timeout)
-        .timeout_connect(Some(Duration::from_secs(10)))
-        .timeout_recv_body(Some(Duration::from_secs(30)))
+        .timeout_connect(Some(Duration::from_secs(4)))
+        // 不能用 timeout_recv_body：那是整个文件的总时限（以前写 30 秒，网慢的人永远下不完安装包）
+        .timeout_per_read(Some(STALL))
         .build()
         .into()
 }
@@ -304,20 +317,17 @@ impl Updater {
                 ctx.request_repaint();
             };
             // 同时探所有地址，按应答先后下；一个不行（连不上、下载中断、校验不对）换下一个
+            let deadline = std::time::Instant::now() + TOTAL_BUDGET;
             let srcs = probe_order(&sources(&asset, user_proxy()), accel, Duration::from_secs(7));
-            let mut r = Err(tr("没有可用的下载地址").to_string());
-            for s in &srcs {
-                r = download_and_run(s, &asset, &version, &progress);
-                if r.is_ok() {
-                    break;
-                }
-                crate::applog::log(format!("更新下载（{}）失败：{}", short(s), r.as_ref().err().map(String::as_str).unwrap_or("")));
-            }
+            let r = try_sources(&srcs, deadline, |s, budget| {
+                progress(0);
+                download(s, &asset, &version, &progress, budget)
+            }).and_then(launch);
             *st.lock().unwrap() = match r {
                 Ok(()) => UpdateState::Launched,
                 Err(e) => {
                     crate::applog::log(format!("一键更新失败：{e}"));
-                    UpdateState::Failed(e)
+                    UpdateState::Failed(tr!("更新安装失败：{e}", "e" => e))
                 }
             };
             ctx.request_repaint();
@@ -347,102 +357,180 @@ fn get_text(url: &str, proxy: Option<ureq::Proxy>, mirror: bool) -> Result<Strin
         .map_err(|e| e.to_string())
 }
 
-fn fetch_latest(accel: bool) -> Result<Release, String> {
+// 官方网页只使用最新版本跳转，绝不从 HTML 提取可执行链接。
+fn web_latest() -> Result<Release, String> {
+    let response = agent(Some(Duration::from_secs(8)), None, false)
+        .get(format!("{}/latest", Updater::releases_page()))
+        .header("User-Agent", "VOC-update-check")
+        .config().max_redirects(0).max_redirects_will_error(false).build()
+        .call().map_err(|e| e.to_string())?;
+    let tag = response.headers().get("location").and_then(|h| h.to_str().ok())
+        .and_then(|url| url.strip_prefix(&format!("{}/tag/", Updater::releases_page())))
+        .filter(|_| response.status().is_redirection()).ok_or(tr("没有找到版本号"))?;
+    parse_release(&serde_json::json!({"tag_name": tag}).to_string())
+}
+
+fn fetch_latest(_accel: bool) -> Result<Release, String> {
     let url = format!("https://api.github.com/repos/{REPO}/releases/latest");
-    // 官方接口：有代理先经代理，不行再直连
     let proxy = user_proxy();
     let mut err = String::new();
+    // 官方说最新的比我还旧（新版撤下来了，或自己编的版本）：别处也没有更新的，就按它算「已是最新」
+    let mut older = None;
     for p in [proxy.clone(), None].into_iter().take(if proxy.is_some() { 2 } else { 1 }) {
         match get_text(&url, p, false).and_then(|b| parse_release(&b)) {
-            Ok(r) => return Ok(r),
+            Ok(r) if !is_newer(VERSION, &r.tag) => return Ok(r),
+            Ok(r) => older = Some(r),
             Err(e) => err = e,
         }
     }
-    let _ = accel;
-    // 官方接口连不上：同时经各个镜像问版本号，谁先回用谁（不管开没开加速）。版本信息没法核对，只提示、不给一键安装
-    let (tx, rx) = std::sync::mpsc::channel();
-    for m in MIRRORS {
-        let (tx, u) = (tx.clone(), format!("{m}{url}"));
-        std::thread::spawn(move || {
-            let _ = tx.send(get_text(&u, None, true).and_then(|b| parse_release(&b)).ok());
-        });
-    }
-    drop(tx);
-    let deadline = std::time::Instant::now() + Duration::from_secs(10);
-    while let Ok(r) = rx.recv_timeout(deadline.saturating_duration_since(std::time::Instant::now())) {
-        if let Some(mut r) = r {
-            r.setup = None;
-            return Ok(r);
+    // 加速开关影响下载排序。检查始终优先获取官方摘要。
+    let list = format!("https://api.github.com/repos/{REPO}/releases?per_page=5");
+    if let Ok(body) = get_text(&list, None, false) {
+        if let Ok(items) = serde_json::from_str::<Vec<serde_json::Value>>(&body) {
+            if let Some(r) = items.iter().filter_map(|v| parse_release(&v.to_string()).ok())
+                .filter(|r| !is_newer(VERSION, &r.tag)).max_by_key(|r| parse(&r.tag)) {
+                return Ok(r);
+            }
         }
     }
-    Err(tr!("检查更新失败：{err}", "err" => err))
+    let (tx, rx) = std::sync::mpsc::channel();
+    let web = tx.clone();
+    std::thread::spawn(move || { let _ = web.send((true, web_latest())); });
+    if REPO == PUBLIC_REPO {
+        for m in MIRRORS.into_iter().filter(|m| *m != "https://ghproxy.net/") {
+            let (tx, u) = (tx.clone(), format!("{m}{url}"));
+            std::thread::spawn(move || {
+                let _ = tx.send((false, get_text(&u, None, true).and_then(|b| parse_release(&b))));
+            });
+        }
+    }
+    drop(tx);
+    let deadline = std::time::Instant::now() + Duration::from_secs(9);
+    let mut notices = Vec::new();
+    while let Ok((official, result)) = rx.recv_timeout(deadline.saturating_duration_since(std::time::Instant::now())) {
+        if official {
+            if let Ok(r) = result {
+                if !is_newer(VERSION, &r.tag) { return Ok(r); }
+            }
+        } else {
+            notices.push(result);
+        }
+    }
+    select_notice(notices.into_iter())
+        .or(older)
+        .ok_or_else(|| tr!("检查更新失败：{err}", "err" => err))
+}
+
+fn select_notice(results: impl Iterator<Item = Result<Release, String>>) -> Option<Release> {
+    let mut r = results.flatten().filter(|r| !is_newer(VERSION, &r.tag))
+        .max_by_key(|r| parse(&r.tag))?;
+    r.setup = None;
+    Some(r)
 }
 
 fn parse_release(body: &str) -> Result<Release, String> {
     let v: serde_json::Value = serde_json::from_str(body).map_err(|e| e.to_string())?;
     let tag = v["tag_name"].as_str().ok_or(tr("没有找到版本号"))?.to_string();
-    let page = v["html_url"].as_str().map(String::from).unwrap_or_else(Updater::releases_page);
+    let digits = tag.strip_prefix('v').unwrap_or(&tag);
+    if digits.split('.').count() != 3 || digits.split('.').any(|n| !n.bytes().all(|b| b.is_ascii_digit()) || n.parse::<u64>().is_err())
+        || v["draft"] == true || v["prerelease"] == true {
+        return Err(tr("没有找到版本号").into());
+    }
+    let page = format!("{}/tag/{tag}", Updater::releases_page());
     let setup = v["assets"].as_array().and_then(|a| {
         a.iter().find(|x| x["name"].as_str() == Some(SETUP_ASSET)).and_then(|x| {
             let url = x["browser_download_url"].as_str()?;
             // 只接受 GitHub 自己的下载地址
-            if !url.starts_with(&format!("https://github.com/{REPO}/releases/download/")) {
+            if url != format!("https://github.com/{REPO}/releases/download/{tag}/{SETUP_ASSET}") {
+                return None;
+            }
+            let digest = x["digest"].as_str()?.strip_prefix("sha256:")?;
+            let size = x["size"].as_u64()?;
+            if digest.len() != 64 || !digest.bytes().all(|b| b.is_ascii_hexdigit()) || !(2..=512 << 20).contains(&size) {
                 return None;
             }
             Some(SetupAsset {
                 url: url.to_string(),
-                sha256: x["digest"].as_str().and_then(|d| d.strip_prefix("sha256:")).map(|d| d.to_ascii_lowercase()),
-                size: x["size"].as_u64().unwrap_or(0),
+                sha256: Some(digest.to_ascii_lowercase()),
+                size, api_id: x["id"].as_u64(),
             })
         })
     });
     Ok(Release { tag, page, setup })
 }
 
-fn download_and_run(src: &Source, asset: &SetupAsset, version: &str, progress: &impl Fn(u8)) -> Result<(), String> {
-    let path = download(src, asset, version, progress)?;
+fn try_sources<T>(srcs: &[Source], deadline: std::time::Instant, mut attempt: impl FnMut(&Source, Duration) -> Result<T, String>) -> Result<T, String> {
+    let mut err = tr("没有可用的下载地址").to_string();
+    for s in srcs {
+        let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+        if remaining.is_zero() { break; }
+        match attempt(s, remaining.min(SOURCE_BUDGET)) {
+            Ok(value) => return Ok(value),
+            Err(e) => err = format!("{}：{e}", short(s)),
+        }
+    }
+    Err(err)
+}
+
+fn launch(path: std::path::PathBuf) -> Result<(), String> {
     std::process::Command::new(&path).arg("--update").arg(format!("--lang={}", voc_i18n::current().code())).spawn().map_err(|e| tr!("无法启动安装程序：{e}", "e" => e))?;
     Ok(())
 }
 
 /// 下载安装程序到临时文件夹并核对 SHA-256，返回文件路径
-fn download(src: &Source, asset: &SetupAsset, version: &str, progress: &impl Fn(u8)) -> Result<std::path::PathBuf, String> {
-    use sha2::{Digest, Sha256};
-    let mut resp = agent(None, src.proxy.clone(), !src.github)
+fn download(src: &Source, asset: &SetupAsset, version: &str, progress: &impl Fn(u8), budget: Duration) -> Result<std::path::PathBuf, String> {
+    let mut resp = agent(Some(budget), src.proxy.clone(), !src.github)
         .get(&src.url)
+        .header("Accept", "application/octet-stream")
         .header("User-Agent", "VOC-update-check")
         .call()
         .map_err(|e| tr!("下载失败：{e}", "e" => e))?;
-    let total = resp.body().content_length().unwrap_or(asset.size).max(1);
-    let mut reader = resp.body_mut().with_config().limit(512 << 20).reader();
-
-    let path = std::env::temp_dir().join(format!("VOC-Setup-{version}.exe"));
-    let mut file = std::fs::File::create(&path).map_err(|e| tr!("无法写入临时文件：{e}", "e" => e))?;
-    let mut hasher = Sha256::new();
-    let (mut buf, mut done, mut last) = (vec![0u8; 64 * 1024], 0u64, 0u8);
-    loop {
-        let n = reader.read(&mut buf).map_err(|e| tr!("下载中断：{e}", "e" => e))?;
-        if n == 0 {
-            break;
-        }
-        hasher.update(&buf[..n]);
-        file.write_all(&buf[..n]).map_err(|e| tr!("无法写入临时文件：{e}", "e" => e))?;
-        done += n as u64;
-        let p = (done * 100 / total).min(100) as u8;
-        if p != last {
-            last = p;
-            progress(p);
-        }
+    if resp.status() != 200 || resp.body().content_length().is_some_and(|n| n != asset.size) {
+        return Err(tr("安装包响应无效").into());
     }
-    drop(file);
-    let got = hex(&hasher.finalize());
-    if let Some(want) = &asset.sha256 {
-        if &got != want {
-            let _ = std::fs::remove_file(&path);
+    let reader = resp.body_mut().with_config().limit(asset.size).reader();
+    save_verified(reader, asset, version, progress, &std::env::temp_dir())
+}
+
+fn save_verified(mut reader: impl Read, asset: &SetupAsset, version: &str, progress: &impl Fn(u8), dir: &std::path::Path) -> Result<std::path::PathBuf, String> {
+    use sha2::{Digest, Sha256};
+    let total = asset.size.max(1);
+
+    let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos();
+    let path = dir.join(format!("VOC-Setup-{version}-{nonce}.exe"));
+    let mut file = std::fs::File::create_new(&path).map_err(|e| tr!("无法写入临时文件：{e}", "e" => e))?;
+    let result = (move || {
+        let mut hasher = Sha256::new();
+        let (mut buf, mut done, mut last) = (vec![0u8; 64 * 1024], 0u64, 0u8);
+        loop {
+            let n = reader.read(&mut buf).map_err(|e| tr!("下载中断：{e}", "e" => e))?;
+            if n == 0 {
+                break;
+            }
+            hasher.update(&buf[..n]);
+            file.write_all(&buf[..n]).map_err(|e| tr!("无法写入临时文件：{e}", "e" => e))?;
+            done += n as u64;
+            let p = (done * 100 / total).min(100) as u8;
+            if p != last {
+                last = p;
+                progress(p);
+            }
+        }
+        drop(file);
+        let got = hex(&hasher.finalize());
+        if !verified(asset, done, &got) {
             return Err(tr("下载的安装程序校验失败（SHA-256 不一致），已删除。请稍后重试或到 GitHub 手动下载。").into());
         }
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(&path);
     }
-    Ok(path)
+    result.map(|_| path)
+}
+
+fn verified(asset: &SetupAsset, size: u64, digest: &str) -> bool {
+    size == asset.size && asset.sha256.as_deref() == Some(digest)
 }
 
 fn hex(b: &[u8]) -> String {
@@ -480,6 +568,82 @@ mod tests {
     use super::*;
 
     #[test]
+    fn fallback_notice_skips_invalid_and_stale() {
+        let bad = || [Err("timeout: connect".into()), Err("429".into()), parse_release("<html>"),
+            parse_release(r#"{"tag_name":"v0.0.0"}"#), parse_release(r#"{"tag_name":"../bad"}"#)];
+        assert!(select_notice(bad().into_iter()).is_none());
+        let mut valid = parse_release(r#"{"tag_name":"v99.0.0","html_url":"https://evil.example"}"#).unwrap();
+        valid.setup = Some(SetupAsset { url: String::new(), size: 2, api_id: None, sha256: None });
+        let r = select_notice(bad().into_iter().chain([Ok(valid)])).unwrap();
+        assert!(r.setup.is_none());
+        assert_eq!(r.page, format!("{}/tag/v99.0.0", Updater::releases_page()));
+    }
+
+    #[test]
+    fn serial_download_failover() {
+        let asset = SetupAsset { url: format!("https://github.com/{REPO}/releases/download/v9.0.0/{SETUP_ASSET}"),
+            size: 5, sha256: Some("ab".repeat(32)), api_id: Some(123) };
+        let candidates = sources(&asset, None);
+        assert!(candidates[1].url.ends_with("/releases/assets/123"));
+        let deadline = std::time::Instant::now() + Duration::from_secs(300);
+        assert!(try_sources::<()>(&candidates, std::time::Instant::now(), |_, _| panic!("expired")).is_err());
+        let mut calls = 0;
+        try_sources(&candidates, deadline, |_, budget| {
+            assert!(budget <= SOURCE_BUDGET);
+            calls += 1;
+            if calls == 1 { return Err("timeout: connect".into()); }
+            let hash = if calls == 2 { "cd".repeat(32) } else { "ab".repeat(32) };
+            verified(&asset, 5, &hash).then_some(()).ok_or("bad digest".into())
+        }).unwrap();
+        assert_eq!(calls, 3);
+        assert!(!verified(&asset, 4, &"ab".repeat(32)));
+        assert!(try_sources::<()>(&candidates, deadline, |_, _| Err("429".into())).is_err());
+    }
+
+    /// 网慢也要下得完：不能有整个文件的总时限，只看多久没收到数据（第 108-8 项）
+    #[test]
+    fn slow_downloads_are_not_cut_off() {
+        for mirror in [false, true] {
+            let a = agent(Some(SOURCE_BUDGET), None, mirror);
+            assert_eq!(a.config().timeouts().recv_body, None);
+            assert_eq!(a.config().timeout_per_read(), Some(STALL));
+        }
+        // 1 Mbps 下 35 MB
+        assert!(SOURCE_BUDGET.as_secs() * 125_000 > 35 << 20);
+        assert!(TOTAL_BUDGET >= SOURCE_BUDGET * 2);
+    }
+
+    #[test]
+    fn mirror_history() {
+        // raw.githubusercontent.com/XYMYSWL/VOC/v0.7.2/crates/voc-client/src/update.rs
+        let released = ["https://ghfast.top/", "https://gh-proxy.com/", "https://gh-proxy.org/"];
+        assert!(released.iter().all(|m| MIRRORS.contains(m)));
+        assert_eq!(MIRRORS.iter().filter(|m| !released.contains(m)).count(), 6);
+        let routes: std::collections::HashSet<_> = MIRRORS.into_iter().chain(EXTRA_DOWNLOADS).collect();
+        assert_eq!(routes.len(), 11);
+    }
+
+    #[test]
+    fn corrupt_downloads_are_removed_before_retry() {
+        use sha2::{Digest, Sha256};
+        let dir = std::env::temp_dir().join(format!("voc-check-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let good = b"MZvalid";
+        let asset = SetupAsset { url: String::new(), size: good.len() as u64,
+            sha256: Some(hex(&Sha256::digest(good))), api_id: Some(1) };
+        let mut bodies = [b"<html/>".as_slice(), b"MZ", b"MZwrong", good].into_iter();
+        let candidates = vec![Source { url: String::new(), proxy: None, github: true }; 4];
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        let path = try_sources(&candidates, deadline, |_, _| {
+            assert!(std::fs::read_dir(&dir).unwrap().next().is_none());
+            save_verified(bodies.next().unwrap(), &asset, "test", &|_| {}, &dir)
+        }).unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), good);
+        std::fs::remove_file(path).unwrap();
+        std::fs::remove_dir(dir).unwrap();
+    }
+
+    #[test]
     fn version_compare() {
         assert!(is_newer("v0.3.0", "0.2.0"));
         assert!(is_newer("v0.2.10", "0.2.9"));
@@ -493,13 +657,13 @@ mod tests {
         let ok = format!(
             r#"{{"tag_name":"v9.0.0","html_url":"https://github.com/{REPO}/releases/tag/v9.0.0","assets":[
                 {{"name":"VOC.cer","browser_download_url":"https://github.com/{REPO}/releases/download/v9.0.0/VOC.cer","size":1}},
-                {{"name":"VOC-Setup.exe","browser_download_url":"https://github.com/{REPO}/releases/download/v9.0.0/VOC-Setup.exe","size":123,"digest":"sha256:ABCD"}}]}}"#
+                {{"name":"VOC-Setup.exe","browser_download_url":"https://github.com/{REPO}/releases/download/v9.0.0/VOC-Setup.exe","size":123,"digest":"sha256:ABCDABCDABCDABCDABCDABCDABCDABCDABCDABCDABCDABCDABCDABCDABCDABCD"}}]}}"#
         );
         let r = parse_release(&ok).unwrap();
         assert_eq!(r.tag, "v9.0.0");
         let s = r.setup.unwrap();
         assert_eq!(s.size, 123);
-        assert_eq!(s.sha256.as_deref(), Some("abcd"));
+        assert_eq!(s.sha256.as_deref(), Some("abcd".repeat(16).as_str()));
 
         // 其它域名的下载地址不接受
         let bad = r#"{"tag_name":"v9.0.0","assets":[{"name":"VOC-Setup.exe","browser_download_url":"https://evil.example/VOC-Setup.exe"}]}"#;
@@ -511,21 +675,21 @@ mod tests {
     #[test]
     fn download_sources_and_order() {
         let url = format!("https://github.com/{REPO}/releases/download/v9.0.0/VOC-Setup.exe");
-        let with_hash = SetupAsset { url: url.clone(), sha256: Some("ab".into()), size: 1 };
+        let with_hash = SetupAsset { url: url.clone(), sha256: Some("ab".into()), size: 1, api_id: None };
         let v = sources(&with_hash, None);
-        assert_eq!(v.len(), MIRRORS.len() + 1);
+        assert_eq!(v.len(), MIRRORS.len() + EXTRA_DOWNLOADS.len() + 1);
         assert_eq!((v[0].url.as_str(), v[0].github), (url.as_str(), true));
         assert!(v[1..].iter().all(|s| !s.github && s.proxy.is_none() && s.url.ends_with(&url)));
         // 有代理：多一个「经代理连 GitHub」，排最前；镜像不经代理
         let p = ureq::Proxy::new("http://127.0.0.1:7890").unwrap();
         let v = sources(&with_hash, Some(p.clone()));
-        assert_eq!(v.len(), MIRRORS.len() + 2);
+        assert_eq!(v.len(), MIRRORS.len() + EXTRA_DOWNLOADS.len() + 2);
         assert_eq!(v[0].proxy, Some(p));
         assert!(v[1].proxy.is_none() && v[1].github);
         // 没有 SHA-256（镜像给的文件没法核对）：只有 GitHub
         let no_hash = SetupAsset { sha256: None, ..with_hash };
         assert!(sources(&no_hash, None).iter().all(|s| s.github));
-        assert!(accel_link(PORTABLE_ASSET).ends_with("/releases/latest/download/VOC-portable.zip"));
+
 
         // 排序：0 = GitHub，1..=3 镜像。镜像 2 先应答、GitHub 后应答、镜像 1 失败、镜像 3 没应答
         let res = [(2, true), (0, true), (1, false)];
@@ -551,6 +715,35 @@ mod tests {
         assert!(!is_packaged());
     }
 
+    // 只读公开发行数据，禁用系统代理，模拟主源超时后只下载，不启动。
+    #[test]
+    #[ignore]
+    fn live_public_failover() {
+        assert_eq!(REPO, PUBLIC_REPO);
+        let url = format!("https://api.github.com/repos/{REPO}/releases/tags/v0.7.2");
+        let release = parse_release(&get_text(&url, None, false).unwrap()).unwrap();
+        assert_eq!(release.tag, "v0.7.2");
+        let asset = release.setup.unwrap();
+        println!("official {} {:?}", asset.size, asset.sha256);
+        let mut failures = Vec::new();
+        for prefix in EXTRA_DOWNLOADS {
+            let direct = Source { url: asset.url.clone(), proxy: None, github: true };
+            let mirror = Source { url: format!("{prefix}{}", asset.url), proxy: None, github: false };
+            let result = try_sources(&[direct, mirror], std::time::Instant::now() + Duration::from_secs(60), |s, budget| {
+                if s.github { return Err("timeout: connect".into()); }
+                download(s, &asset, "test", &|_| {}, budget.min(Duration::from_secs(60)))
+            });
+            match result {
+                Ok(path) => {
+                    std::fs::remove_file(path).unwrap();
+                    println!("{prefix} verified");
+                }
+                Err(e) => { println!("{prefix} {e}"); failures.push(prefix); }
+            }
+        }
+        assert!(failures.is_empty(), "{failures:?}");
+    }
+
     /// 真实探各个镜像、按顺序下最新版的安装程序并核对 SHA-256（不运行）：
     /// cargo test -p voc-client live_mirrors -- --ignored --nocapture
     #[test]
@@ -566,14 +759,14 @@ mod tests {
             let order = probe_order(&sources(&asset, user_proxy()), accel, Duration::from_secs(7));
             println!("accel={accel}: {}", order.iter().map(short).collect::<Vec<_>>().join(" → "));
             let t = std::time::Instant::now();
-            let path = order.iter().find_map(|s| download(s, &asset, "live-test", &|_| {}).inspect_err(|e| println!("  {} failed: {e}", short(s))).ok()).unwrap();
+            let path = order.iter().find_map(|s| download(s, &asset, "live-test", &|_| {}, Duration::from_secs(120)).inspect_err(|e| println!("  {} failed: {e}", short(s))).ok()).unwrap();
             println!("  downloaded + sha256 ok in {} ms ({} bytes)", t.elapsed().as_millis(), std::fs::metadata(&path).unwrap().len());
             let _ = std::fs::remove_file(path);
         }
         // 经镜像下一次完整的（上面通常是 GitHub 最快）
         let m = sources(&asset, None).into_iter().find(|s| !s.github && probe(s)).expect("a working mirror");
         let t = std::time::Instant::now();
-        let path = download(&m, &asset, "live-test", &|_| {}).unwrap();
+        let path = download(&m, &asset, "live-test", &|_| {}, Duration::from_secs(120)).unwrap();
         println!("via {}: downloaded + sha256 ok in {} ms", short(&m), t.elapsed().as_millis());
         let _ = std::fs::remove_file(path);
     }

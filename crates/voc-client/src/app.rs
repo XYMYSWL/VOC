@@ -228,6 +228,12 @@ impl Persisted {
     }
 }
 
+#[test]
+fn update_legacy_config() {
+    let old: Persisted = serde_json::from_str(r#"{"auto_update":true}"#).unwrap();
+    assert!(old.auto_update && !old.update_accel);
+}
+
 impl Default for Persisted {
     fn default() -> Self {
         Self {

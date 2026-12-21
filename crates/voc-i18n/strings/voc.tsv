@@ -288,6 +288,8 @@ P2P 直连：语音不经过服务器	P2P direct: your voice doesn't go through 
 静音（不听也不说）	Deafen (no sound in or out)	スピーカーミュート（聞かない・話さない）
 退出 VOC	Quit VOC	VOC を終了
 没有可用的下载地址	No download URL available	利用できるダウンロード URL がありません
+安装包响应无效	Invalid installer response	インストーラーの応答が無効です
+更新安装失败：{e}	Update installation failed: {e}	更新のインストールに失敗しました：{e}
 检查更新失败：{err}	Couldn't check for updates: {err}	アップデートを確認できません：{err}
 没有找到版本号	Version number not found	バージョン番号が見つかりません
 下载失败：{e}	Download failed: {e}	ダウンロードに失敗しました：{e}
@@ -657,10 +659,7 @@ VOC 上行：当前 {now} kbps · 30 秒平均 {avg} · 峰值 {peak}（丢包�
 打开后一键更新优先从国内的 GitHub 加速镜像下载（一个不行自动换下一个），在中国大陆更快。\n不打开也会在连不上 GitHub 时自动改走镜像。\n版本号和 SHA-256 仍从 GitHub 官方取，下载的文件对不上就丢掉，镜像改不了安装包。	When on, one-click updates download from GitHub mirrors in mainland China first (trying the next one if one fails), which is faster there.\nEven when off, mirrors are used automatically if GitHub is unreachable.\nThe version number and SHA-256 still come from GitHub itself, and a mismatching download is discarded, so mirrors can't tamper with the installer.	オンにすると、ワンクリックアップデートで中国本土の GitHub ミラーを優先して使います（失敗したら次のミラーへ）。中国本土ではこちらが高速です。\nオフでも、GitHub に接続できない場合は自動でミラーを使います。\nバージョン番号と SHA-256 は GitHub 公式から取得し、一致しないファイルは破棄するため、ミラーがインストーラーを改ざんすることはできません。
 已是最新版本	You're up to date	最新バージョンです
 发现新版本 v{version}，点此下载	v{version} is available. Click to download	新しいバージョン v{version} があります。クリックしてダウンロード
-国内加速下载	Download via China mirror	中国ミラーからダウンロード
-经国内 GitHub 加速镜像下载（第三方镜像，手动下载时不会自动核对 SHA-256）	Download via a GitHub mirror in China (third-party mirror; SHA-256 isn't checked automatically for manual downloads)	中国の GitHub ミラーからダウンロード（サードパーティのミラーで、手動ダウンロードでは SHA-256 は自動照合されません）
 正在启动安装程序…	Starting the installer…	インストーラーを起動中…
-GitHub 和国内镜像都没连上，可以稍后再试	Couldn't reach GitHub or the China mirrors; try again later	GitHub にも中国のミラーにも接続できませんでした。後でもう一度お試しください
 检查更新只访问 GitHub 公开的版本信息，不上传任何本机数据。安装版可以一键更新（自动下载、校验 SHA-256、安装后重新打开）；绿色版请下载新的 zip。设置和身份密钥都会保留。	Checking for updates only reads GitHub's public release info and uploads nothing from this computer. The installed version updates in one click (downloads, verifies SHA-256, installs and reopens); for the portable version, download the new zip. Settings and identity keys are kept.	アップデートの確認では GitHub の公開リリース情報を読むだけで、この PC のデータは一切送信しません。インストール版はワンクリックでアップデートできます（ダウンロード、SHA-256 の検証、インストール後に再起動）。ポータブル版は新しい zip をダウンロードしてください。設定と ID の鍵は保持されます。
 屏幕共享编码器	Screen share encoder	画面共有のエンコーダー
 自动：按 AV1 > HEVC > H.264 挑所有观看者都能解码的最省带宽格式，优先用显卡硬件编码；AV1 同画质只要 H.264 约 60% 的码率。指定显卡后只用那块显卡；硬件编码出错会自动改用 CPU。	Auto: picks the most bandwidth-efficient format every viewer can decode, in the order AV1 > HEVC > H.264, preferring GPU hardware encoding; AV1 needs about 60% of H.264's bitrate for the same quality. Choosing a GPU uses only that GPU; if hardware encoding fails, VOC switches to the CPU automatically.	自動：AV1 > HEVC > H.264 の順で、全視聴者がデコードできる最も帯域効率の良い形式を選び、GPU のハードウェアエンコードを優先します。AV1 は同じ画質で H.264 の約 60% のビットレートで済みます。GPU を指定するとその GPU だけを使います。ハードウェアエンコードでエラーが出ると自動で CPU に切り替えます。

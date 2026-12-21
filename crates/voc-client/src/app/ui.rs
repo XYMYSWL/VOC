@@ -2880,9 +2880,6 @@ impl App {
                                 } else {
                                     ui.hyperlink_to(RichText::new(tr!("发现新版本 v{version}，点此下载", "version" => version)).color(th::ACCENT_HOVER()), url);
                                 }
-                                let asset = if crate::update::is_packaged() { crate::update::SETUP_ASSET } else { crate::update::PORTABLE_ASSET };
-                                ui.hyperlink_to(RichText::new(tr("国内加速下载")).size(12.0), crate::update::accel_link(asset))
-                                    .on_hover_text(tr("经国内 GitHub 加速镜像下载（第三方镜像，手动下载时不会自动核对 SHA-256）"));
                             }
                             crate::update::UpdateState::Downloading { percent, .. } => {
                                 ui.add(egui::ProgressBar::new(percent as f32 / 100.0).desired_width(160.0).show_percentage());
@@ -2892,7 +2889,6 @@ impl App {
                             }
                             crate::update::UpdateState::Failed(e) => {
                                 ui.label(RichText::new(e).size(12.0).color(th::RED()));
-                                ui.label(RichText::new(tr("GitHub 和国内镜像都没连上，可以稍后再试")).size(12.0).color(th::TEXT_DIM()));
                             }
                         }
                     });
