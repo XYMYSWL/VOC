@@ -1,5 +1,6 @@
 //! 测试机器人（第 100 项）：在电脑上用手机版的会话代码登录，当另一个成员，给手机版测试用。
-//! 进第一个频道；别人在频道里发消息、私聊它，它都回一句；加 `--share` 时共享一段程序画的测试画面（OpenH264 编的 H.264）；
+//! 进第一个频道；别人在频道里发消息、私聊它，它都回一句；加 `--share` 时共享一段程序画的测试画面（OpenH264 编的 H.264，
+//! 默认 640x360、15 帧，`--size 1920x1080 --fps 30` 可以改，大画面要用 --release 编）；
 //! 有人共享时自动去看，用 OpenH264 解出来，打印收到了多少帧、多大（验证手机发出来的画面能解）。
 //! 不开麦克风和扬声器。
 //!
@@ -46,8 +47,11 @@ fn main() {
     h.cmd(Cmd::Join { channel: ch }).unwrap();
     println!("BOT ready, me={} channel={ch}", snap(&h)["me"]);
     if share {
-        h.cmd(Cmd::ShareStart { camera: false, height: 360, fps: 15, bps: 800_000, audio: false }).unwrap();
-        std::thread::spawn(share_loop);
+        let (w, hh) = arg("--size").and_then(|v| v.split_once('x').and_then(|(a, b)| Some((a.parse().ok()?, b.parse().ok()?)))).unwrap_or((640, 360));
+        let fps = arg("--fps").and_then(|v| v.parse().ok()).unwrap_or(15u32);
+        let bps = (w * hh) as u32 * fps / 5;
+        h.cmd(Cmd::ShareStart { camera: false, height: hh as u32, fps, bps, audio: false }).unwrap();
+        std::thread::spawn(move || share_loop(w, hh, fps, bps));
         println!("BOT sharing test pattern");
     }
 
@@ -142,13 +146,12 @@ fn watch_loop(peer: u32) {
 }
 
 /// 共享一段测试画面：渐变底 + 移动的方块，640×360，15 帧
-fn share_loop() {
-    let (w, h) = (640usize, 360usize);
+fn share_loop(w: usize, h: usize, fps: u32, bps: u32) {
     let cfg = EncoderConfig::new()
         .usage_type(UsageType::CameraVideoRealTime)
         .rate_control_mode(RateControlMode::Bitrate)
-        .bitrate(BitRate::from_bps(800_000))
-        .max_frame_rate(FrameRate::from_hz(15.0));
+        .bitrate(BitRate::from_bps(bps))
+        .max_frame_rate(FrameRate::from_hz(fps as f32));
     let mut enc = Encoder::with_api_config(OpenH264API::from_source(), cfg).expect("openh264");
     let mut bgra = vec![0u8; w * h * 4];
     let mut yuv = Vec::new();
@@ -179,7 +182,7 @@ fn share_loop() {
             }
         }
         n += 1;
-        if let Some(rest) = Duration::from_millis(66).checked_sub(start.elapsed()) {
+        if let Some(rest) = Duration::from_millis(1000 / fps as u64).checked_sub(start.elapsed()) {
             std::thread::sleep(rest);
         }
     }

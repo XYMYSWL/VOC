@@ -722,10 +722,10 @@ impl App {
                 }
             }
             self.views.remove(&id);
-            crate::nv12view::forget(id);
             self.voice.video.watch(id, false);
             s.send(ClientMsg::Watch { target: id, on: false, low: false, route: 0, cursor: false });
         }
+        crate::nv12view::keep_only(&ctx.layer_painter(egui::LayerId::background()), |id| self.views.contains_key(&id));
         if let Some(id) = go_full {
             self.fullscreen = Some(id);
             self.fs_mouse_at = std::time::Instant::now();

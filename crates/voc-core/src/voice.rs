@@ -1135,6 +1135,7 @@ pub struct Link {
     mtu_seq: AtomicU64,
     /// 跨帧交错（第 34-5 项）：开着没有、先留着等下一帧的那一帧
     interleave: AtomicBool,
+    /// 拿着这把锁时不能去排队（pacer.q），反过来也不行（第 113 项）
     held_video: Mutex<Option<(Vec<Vec<u8>>, Instant)>>,
     /// 测试用的模拟路由器（第 60-4 项，VOC_TEST_NAT）
     pub nat_emu: Option<NatEmu>,
@@ -1890,7 +1891,9 @@ impl Link {
                 }
             }
         }
-        if let Some((p, _)) = self.held_video.lock().unwrap().take() {
+        // 先取出来、放掉锁再发：写成 if let … = lock().take() 会一直拿着锁到发完，和发送线程互相等死（第 113 项）
+        let held = self.held_video.lock().unwrap().take();
+        if let Some((p, _)) = held {
             self.dispatch_video(&p, buf, false);
         }
         self.record_video(frags);
@@ -1899,11 +1902,9 @@ impl Link {
 
     /// 留着等交错的那一帧太久没等到下一帧（画面不动了）：单独发出去
     pub fn flush_held_video(&self, max_age: Duration) {
-        let due = self.held_video.lock().unwrap().as_ref().is_some_and(|(_, t)| t.elapsed() >= max_age);
-        if due {
-            if let Some((p, _)) = self.held_video.lock().unwrap().take() {
-                self.dispatch_video(&p, &mut Vec::new(), false);
-            }
+        let due = self.held_video.lock().unwrap().take_if(|(_, t)| t.elapsed() >= max_age);
+        if let Some((p, _)) = due {
+            self.dispatch_video(&p, &mut Vec::new(), false);
         }
     }
 
@@ -4719,13 +4720,13 @@ fn spawn_pacer(link: Arc<Link>) {
         let mut last = Instant::now();
         let mut buf = Vec::with_capacity(1500);
         while !link.closed.load(Ordering::Relaxed) {
+            // 有交错留着的帧时醒得勤一点，画面不动了也能及时发出去。要在锁队列之前看（第 113 项：不能拿着队列等这把锁）
+            let wait = if link.held_video.lock().unwrap().is_some() { 20 } else { 200 };
             let next = {
                 let mut q = link.pacer.q.lock().unwrap();
                 let mut dropped = 0;
                 let mut got = q.pop(Instant::now(), &mut dropped);
                 if got.is_none() {
-                    // 有交错留着的帧时醒得勤一点，画面不动了也能及时发出去
-                    let wait = if link.held_video.lock().unwrap().is_some() { 20 } else { 200 };
                     q = link.pacer.wake.wait_timeout(q, Duration::from_millis(wait)).unwrap().0;
                     got = q.pop(Instant::now(), &mut dropped);
                 }
@@ -6479,6 +6480,39 @@ mod tests {
         }
         sa.disconnect();
         sb.disconnect();
+    }
+
+    /// 第 113 项：丢包高、开了跨帧交错时，编码线程在发「留着的那一帧」，匀速发送线程在看有没有留着的帧，不能互相等死
+    ///（0.6.2～0.7.2 会：共享屏幕时画面停住，收声音的线程也跟着卡死，要重新进频道）
+    #[test]
+    fn sending_a_held_frame_does_not_deadlock_with_the_pacer() {
+        let keys = test_keys();
+        let (ea, _) = e2e_pair(3, 7);
+        let sink = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let (tx, _rx) = std::sync::mpsc::channel::<Outgoing>();
+        let st = Arc::new(VoiceState::default());
+        connect(sink.local_addr().unwrap(), 0, None, &keys, 3, false, ea, tx, st.clone(), Arc::new(Mutex::new(Mixer::default()))).unwrap();
+        let l = st.current_link().unwrap();
+        l.last_pong_ms.store(now_millis(), Ordering::Relaxed);
+        l.udp_ok.store(true, Ordering::Relaxed);
+        l.set_watchers(vec![7, 8], vec![8]);
+        l.set_interleave(true);
+        let frags = vec![vec![0u8; 1100]; 40];
+        for _ in 0..3 {
+            l.send_video(&frags, &mut Vec::new(), false); // 原画层：前两帧排进发送队列（要发一百多毫秒），第三帧先留着
+        }
+        let (done, rx) = std::sync::mpsc::channel();
+        // 编码线程停在「拿到了留着的帧、还没排进发送队列」这一步；发送线程这时刚好把前两帧发完、队列空了
+        let stall = l.watchers.lock().unwrap();
+        let l2 = l.clone();
+        std::thread::spawn(move || {
+            l2.send_video(&frags, &mut Vec::new(), true); // 低画质层：先把留着的发掉
+            let _ = done.send(());
+        });
+        std::thread::sleep(Duration::from_millis(800));
+        drop(stall);
+        rx.recv_timeout(Duration::from_secs(5)).expect("deadlock between the encoder and the paced sender");
+        st.disconnect();
     }
 
     #[test]

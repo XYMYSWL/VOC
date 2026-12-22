@@ -11,6 +11,31 @@ pub struct CamDevice {
     pub id: String,
 }
 
+/// 测试用的假摄像头（VOC_TEST_SHARE_PATTERN）：程序自己画一个会动的画面，不碰真摄像头，也不录屏幕
+pub const TEST_PATTERN: &str = "test:pattern";
+
+#[cfg(windows)]
+fn pattern(want_h: u32, want_fps: u32, stop: &AtomicBool, mut on_frame: impl FnMut(usize, usize, &[u8])) {
+    let h = want_h.max(16) as usize & !1;
+    let w = (h * 16 / 9) & !1;
+    let mut px = vec![255u8; w * h * 4];
+    let gap = std::time::Duration::from_secs_f64(1.0 / want_fps.max(1) as f64);
+    let (mut n, mut next) = (0usize, std::time::Instant::now());
+    while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+        // 每帧只重画四分之一，画面一直在动、又不太费 CPU
+        for (y, row) in px.chunks_exact_mut(w * 4).enumerate().skip(n % 4).step_by(4) {
+            for (x, p) in row.chunks_exact_mut(4).enumerate() {
+                let (a, b) = ((x / 16 + n) as u8, (y / 8 + n / 2) as u8);
+                (p[0], p[1], p[2]) = (a, b, a ^ b);
+            }
+        }
+        on_frame(w, h, &px);
+        n += 1;
+        next += gap;
+        std::thread::sleep(next.saturating_duration_since(std::time::Instant::now()));
+    }
+}
+
 #[cfg(windows)]
 mod win {
     use super::*;
@@ -75,6 +100,10 @@ mod win {
 
     /// 打开摄像头，挑最接近 want_h（且帧率够）的分辨率，一直读到 stop；每一帧交给 on_frame(宽, 高, BGRA)
     pub fn run(id: &str, want_h: u32, want_fps: u32, stop: Arc<AtomicBool>, mut on_frame: impl FnMut(usize, usize, &[u8])) -> Result<(), String> {
+        if id == super::TEST_PATTERN {
+            super::pattern(want_h, want_fps, &stop, on_frame);
+            return Ok(());
+        }
         let act = activates().into_iter().find(|a| string(a, &MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_SYMBOLIC_LINK) == id).ok_or_else(|| voc_i18n::tr("找不到这个摄像头（拔掉了？）").to_string())?;
         unsafe {
             let src: IMFMediaSource = act.ActivateObject().map_err(|e| voc_i18n::tr!("摄像头打不开：{e}（被别的程序占用了，或在 Windows 设置里关了摄像头权限）", "e" => e))?;

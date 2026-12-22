@@ -171,6 +171,14 @@ fn main() -> eframe::Result {
         if eframe::egui_wgpu::wgpu::Backends::from_env().is_none() {
             c.instance_descriptor.backends = eframe::egui_wgpu::wgpu::Backends::DX12 | eframe::egui_wgpu::wgpu::Backends::GL;
         }
+        // 少占显存（第 113 项）：默认一次预留 128～256 MB 一大块，刚打开就占 300 多 MB；改成按需要一小块一小块地要，
+        // 显存小的显卡打游戏时更不容易被挤爆
+        let base = c.device_descriptor.clone();
+        c.device_descriptor = std::sync::Arc::new(move |a| {
+            let mut d = base(a);
+            d.memory_hints = eframe::egui_wgpu::wgpu::MemoryHints::MemoryUsage;
+            d
+        });
     }
     let options = eframe::NativeOptions { viewport, persist_window, persistence_path, wgpu_options, ..Default::default() };
     applog::step("建窗口、初始化显卡");

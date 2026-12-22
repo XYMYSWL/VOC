@@ -9,8 +9,8 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 
 pub use crate::video::GPU_NV12;
-/// 关掉的观看窗口：下一帧释放它的贴图
-static FORGET: Mutex<Vec<u32>> = Mutex::new(Vec::new());
+/// 显卡上现在有谁的画面贴图
+static HELD: Mutex<Vec<u32>> = Mutex::new(Vec::new());
 
 const SHADER: &str = r#"
 struct VOut { @builtin(position) pos: vec4<f32>, @location(0) uv: vec2<f32> };
@@ -125,9 +125,33 @@ fn build(device: &wgpu::Device, format: wgpu::TextureFormat) -> Resources {
     Resources { pipeline, layout, sampler, texs: HashMap::new() }
 }
 
-/// 观看窗口关了：释放它的贴图
-pub fn forget(id: u32) {
-    FORGET.lock().unwrap().push(id);
+/// 每一帧调一次：已经不看的（自己关的、对方停了共享或掉线了）马上释放贴图
+pub fn keep_only(painter: &egui::Painter, watching: impl Fn(u32) -> bool) {
+    let gone: Vec<u32> = HELD.lock().unwrap().iter().copied().filter(|id| !watching(*id)).collect();
+    if !gone.is_empty() {
+        painter.add(egui_wgpu::Callback::new_paint_callback(painter.clip_rect(), Free(gone)));
+    }
+}
+
+/// 什么都不画，只释放这些人的贴图
+struct Free(Vec<u32>);
+
+impl Free {
+    fn run(&self, r: &mut Resources) {
+        r.texs.retain(|id, _| !self.0.contains(id));
+        HELD.lock().unwrap().retain(|id| !self.0.contains(id));
+    }
+}
+
+impl CallbackTrait for Free {
+    fn prepare(&self, _: &wgpu::Device, _: &wgpu::Queue, _: &ScreenDescriptor, _: &mut wgpu::CommandEncoder, res: &mut CallbackResources) -> Vec<wgpu::CommandBuffer> {
+        if let Some(r) = res.get_mut::<Resources>() {
+            self.run(r);
+        }
+        Vec::new()
+    }
+
+    fn paint(&self, _: egui::PaintCallbackInfo, _: &mut wgpu::RenderPass<'static>, _: &CallbackResources) {}
 }
 
 /// 一帧 NV12（宽高都是偶数，Y 平面 w×h 紧接 UV 平面 w×h/2）
@@ -179,6 +203,10 @@ fn ensure_tex(device: &wgpu::Device, r: &mut Resources, id: u32, w: u32, h: u32)
         ],
     });
     r.texs.insert(id, Tex { size: (w, h), y, uv, bind, seq: u64::MAX });
+    let mut held = HELD.lock().unwrap();
+    if !held.contains(&id) {
+        held.push(id);
+    }
 }
 
 /// 把一帧 NV12 传到显卡（Y 平面 + 交错的 UV 平面）
@@ -207,9 +235,6 @@ impl CallbackTrait for Draw {
         res: &mut CallbackResources,
     ) -> Vec<wgpu::CommandBuffer> {
         let Some(r) = res.get_mut::<Resources>() else { return Vec::new() };
-        for id in FORGET.lock().unwrap().drain(..) {
-            r.texs.remove(&id);
-        }
         let (w, h) = (self.frame.width, self.frame.height);
         if w == 0 || h == 0 || self.frame.data.len() < (w * h * 3 / 2) as usize {
             return Vec::new();
@@ -261,6 +286,12 @@ mod tests {
                 c[1] = v;
             }
             ensure_tex(&device, &mut r, 1, w, h);
+            // 不看的那个释放掉，正在看的不受影响
+            ensure_tex(&device, &mut r, 2, w, h);
+            assert_eq!(*HELD.lock().unwrap(), [1, 2]);
+            Free(vec![2]).run(&mut r);
+            assert!(r.texs.contains_key(&1) && r.texs.len() == 1);
+            assert_eq!(*HELD.lock().unwrap(), [1]);
             upload(&queue, &r.texs[&1], &nv12);
             let target = device.create_texture(&wgpu::TextureDescriptor {
                 label: None,

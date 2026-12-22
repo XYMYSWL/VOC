@@ -1117,6 +1117,7 @@ pub struct App {
     test_image_sent: bool,
     /// 测试模式：VOC_TEST_SHARE 已经开始过共享；VOC_TEST_LOG 上次写日志的时间
     test_share_started: bool,
+    test_share_at: std::time::Instant,
     test_music_started: bool,
     test_speed_started: bool,
     test_speed_logged: bool,
@@ -1505,6 +1506,7 @@ impl App {
             image_view: None,
             test_image_sent: false,
             test_share_started: false,
+            test_share_at: std::time::Instant::now(),
             test_music_started: false,
             test_speed_started: false,
             test_speed_logged: false,
@@ -2044,8 +2046,20 @@ impl App {
                 crate::applog::log(format!("测速：平均 {:?} Mbps", st.chosen));
             }
         }
+        // VOC_TEST_SHARE_CYCLE=秒：共享这么久就停，停这么久再开，一直循环（看停了以后资源放没放掉、反复开关会不会卡）
+        if let Some(c) = std::env::var("VOC_TEST_SHARE_CYCLE").ok().and_then(|v| v.parse().ok()).map(Duration::from_secs) {
+            if self.test_share_started && self.test_share_at.elapsed() >= c {
+                self.test_share_at = std::time::Instant::now();
+                if self.sharer.take().is_some() {
+                    s.send(ClientMsg::ShareStop);
+                } else {
+                    self.test_share_started = false;
+                }
+            }
+        }
         if let (Ok(h), false) = (std::env::var("VOC_TEST_SHARE"), self.test_share_started) {
             self.test_share_started = true;
+            self.test_share_at = std::time::Instant::now();
             let mut cfg = self.cfg.share.clone();
             cfg.height = h.parse().unwrap_or(720);
             // VOC_TEST_FPS / VOC_TEST_QUALITY（0 标准 1 高 2 极高）；VOC_TEST_RTX=0 模拟不支持补发的旧版共享者
@@ -2062,6 +2076,10 @@ impl App {
             if let Ok(t) = std::env::var("VOC_TEST_SHARE_WINDOW") {
                 cfg.window = video::window_list().into_iter().find(|w| w.title.contains(&t));
                 eprintln!("VOC_TEST_SHARE_WINDOW：{:?}", cfg.window.as_ref().map(|w| (&w.title, &w.exe)));
+            }
+            // VOC_TEST_SHARE_PATTERN=1：不录屏幕，共享程序自己画的测试画面
+            if env("VOC_TEST_SHARE_PATTERN") == Some(1) {
+                cfg.camera = Some(voc_core::camera::CamDevice { name: "test".into(), id: voc_core::camera::TEST_PATTERN.into() });
             }
             let rtx = env("VOC_TEST_RTX") != Some(0);
             // VOC_TEST_SHARE_AUDIO=1 同时共享电脑声音；VOC_TEST_SHARE_AUDIO_ROUTE=0/1/2；VOC_TEST_STEREO=0/1
@@ -2168,9 +2186,11 @@ impl App {
         );
         line += &chat_extra;
         if let Some(l) = self.voice.current_link() {
+            // 先抄出来：写在 format! 里会一直拿着这把锁去问别的（要锁 peers），和别处的顺序相反（第 113 项）
+            let nat = *l.nat.lock().unwrap();
             line += &format!(
                 "NAT {:?} 第二探测点 {:?} 线路最大包 {:?} 模拟路由器拦掉 {} 生日攻击 {:?} 候选 {:?} ",
-                *l.nat.lock().unwrap(),
+                nat,
                 l.nat_detail(),
                 l.path_mtu(),
                 l.nat_emu.as_ref().map(|e| e.dropped.load(Ordering::Relaxed)).unwrap_or(0),
@@ -2242,6 +2262,8 @@ impl App {
             );
             // 0.6.2：显卡转颜色、共享者状态、共享声音播放情况
             let sid = crate::audio::stream_mixer_id(voc_proto::udp::SHARE_AUDIO, *id);
+            let sharer_info = v.view.sharer_info.lock().unwrap().map(|(i, _)| i);
+            let audio = self.mixer.lock().unwrap().stream_stats(sid);
             line += &format!(
                 "实际显示 {} fps 间隔抖动 {:.1} ms 等着画上屏幕 {:.1} ms 弹出 {} 要补发 {} 片 显卡转颜色 {} 收到 {} fps 显示耗时 {} ms 每帧解码 {} us 共享者 {:?} 共享声音 {:?} ",
                 v.shown_stats().0,
@@ -2253,8 +2275,8 @@ impl App {
                 v.view.rx_fps.load(Ordering::Relaxed),
                 v.view.show_ms.load(Ordering::Relaxed),
                 v.view.decode_us.load(Ordering::Relaxed),
-                v.view.sharer_info.lock().unwrap().map(|(i, _)| i),
-                self.mixer.lock().unwrap().stream_stats(sid)
+                sharer_info,
+                audio
             );
             // 0.6.6 第 78 项：观看缓冲
             line += &format!(
@@ -2287,6 +2309,10 @@ impl App {
             if let Some(l) = self.voice.current_link() {
                 line += &format!("| 冗余计划 {:?} ", l.fec_plan_debug());
             }
+        }
+        // VOC_TEST_DIAG=1：每 5 秒生成一次网络诊断（设置里「复制诊断信息」的那一份），看会不会卡住
+        if self.test_ticks % 5 == 0 && std::env::var_os("VOC_TEST_DIAG").is_some() {
+            line += &format!("| 诊断 {} 字 ", self.diagnostics().chars().count());
         }
         if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
             let _ = writeln!(f, "{line}");
@@ -2471,7 +2497,12 @@ impl App {
                 }
                 for id in self.views.keys() {
                     let sid = crate::audio::stream_mixer_id(voc_proto::udp::SHARE_AUDIO, *id);
-                    if let Some(a) = self.mixer.lock().unwrap().stream_stats(sid) {
+                    // 两样一次取出来：写在 if let 里会一直拿着混音的锁，里面再锁一次就把自己锁死了（第 113 项）
+                    let (stats, volume) = {
+                        let m = self.mixer.lock().unwrap();
+                        (m.stream_stats(sid), m.volume(sid))
+                    };
+                    if let Some(a) = stats {
                         let _ = writeln!(
                             d,
                             "  #{id} 的共享声音：缓冲 {} ms（目标 {}）· 丢包补音 {} 帧 · 播空 {} 次 · 积压丢弃 {} 次 · 播放速度 {:+.1}% · 音量 {:.0}% · 峰值被压低 {} 次",
@@ -2481,7 +2512,7 @@ impl App {
                             a.underruns,
                             a.drops,
                             a.rate_permille as f32 / 10.0,
-                            self.mixer.lock().unwrap().volume(sid) * 100.0,
+                            volume * 100.0,
                             a.limited
                         );
                     }
