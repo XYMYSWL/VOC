@@ -1293,6 +1293,21 @@ pub struct Sharer {
 }
 
 impl Sharer {
+    /// 截图演示用（VOC_DEMO_SHARING）：看起来在共享，但不采集、不编码、不发送
+    pub fn demo(cfg: ShareConfig, state: Arc<VoiceState>) -> Self {
+        Sharer {
+            cfg,
+            state,
+            stop: Arc::default(),
+            force_key: Arc::default(),
+            key_requests: Arc::default(),
+            stats: Arc::default(),
+            started: std::time::Instant::now(),
+            thumb: Arc::default(),
+            area: CursorArea::Monitor(String::new()),
+        }
+    }
+
     pub fn start(cfg: ShareConfig, state: Arc<VoiceState>) -> Result<Self, String> {
         if cfg.camera.is_some() {
             return Self::start_camera(cfg, state);

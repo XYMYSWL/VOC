@@ -1,6 +1,7 @@
 import AVFoundation
 import CoreMedia
 import Darwin
+import ImageIO
 import ReplayKit
 import VideoToolbox
 
@@ -132,6 +133,8 @@ class SampleHandler: RPBroadcastSampleHandler {
                                                                   blockBufferAllocator: nil, blockBufferMemoryAllocator: nil,
                                                                   flags: kCMSampleBufferFlag_AudioBufferList_Assure16ByteAlignment,
                                                                   blockBufferOut: &block) == noErr else { return }
+    // list 里的指针指着 block 的内存：读完之前不能让它提前释放
+    defer { withExtendedLifetime(block) {} }
     let list = UnsafeMutableAudioBufferListPointer(ablp)
     let outCh = min(ch, 2)
     let bytes = bits / 8
@@ -150,7 +153,7 @@ class SampleHandler: RPBroadcastSampleHandler {
       let d = b.mData!
       for i in 0..<frames {
         let idx = i * stride + off
-        var v: Int16
+        let v: Int16
         if isFloat {
           var f = d.load(fromByteOffset: idx * 4, as: UInt32.self)
           if bigEndian { f = UInt32(bigEndian: f) }
@@ -290,8 +293,8 @@ final class Rotator {
   }
 
   init?(_ px: CVPixelBuffer, _ angle: CFString) {
-    var s: VTPixelRotationSession?
-    guard VTPixelRotationSessionCreate(allocator: nil, pixelRotationSessionOut: &s) == noErr, let s else { return nil }
+    var made: VTPixelRotationSession?
+    guard VTPixelRotationSessionCreate(nil, &made) == noErr, let s = made else { return nil }
     VTSessionSetProperty(s, key: kVTPixelRotationPropertyKey_Rotation, value: angle)
     let w = CVPixelBufferGetWidth(px), h = CVPixelBufferGetHeight(px)
     let swap = (angle as String) != (kVTRotation_180 as String)
@@ -301,9 +304,9 @@ final class Rotator {
       kCVPixelBufferHeightKey: swap ? w : h,
       kCVPixelBufferIOSurfacePropertiesKey: [String: Any](),
     ]
-    var p: CVPixelBufferPool?
-    guard CVPixelBufferPoolCreate(nil, [kCVPixelBufferPoolMinimumBufferCountKey: 2] as CFDictionary, attrs as CFDictionary, &p) == kCVReturnSuccess,
-          let p else {
+    var madePool: CVPixelBufferPool?
+    guard CVPixelBufferPoolCreate(nil, [kCVPixelBufferPoolMinimumBufferCountKey: 2] as CFDictionary, attrs as CFDictionary, &madePool) == kCVReturnSuccess,
+          let p = madePool else {
       VTPixelRotationSessionInvalidate(s)
       return nil
     }
@@ -317,9 +320,9 @@ final class Rotator {
   func fits(_ px: CVPixelBuffer, _ angle: CFString) -> Bool { Rotator.key(px, angle) == key }
 
   func rotate(_ px: CVPixelBuffer) -> CVPixelBuffer? {
-    var out: CVPixelBuffer?
-    guard CVPixelBufferPoolCreatePixelBuffer(nil, pool, &out) == kCVReturnSuccess, let out,
-          VTPixelRotationSessionRotateImage(session, from: px, to: out) == noErr else { return nil }
+    var made: CVPixelBuffer?
+    guard CVPixelBufferPoolCreatePixelBuffer(nil, pool, &made) == kCVReturnSuccess, let out = made,
+          VTPixelRotationSessionRotateImage(session, px, out) == noErr else { return nil }
     return out
   }
 }

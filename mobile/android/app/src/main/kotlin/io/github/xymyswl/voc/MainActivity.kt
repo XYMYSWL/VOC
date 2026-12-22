@@ -7,6 +7,8 @@ import android.content.pm.PackageManager
 import android.media.AudioManager
 import android.media.projection.MediaProjectionManager
 import android.os.Build
+import android.os.Bundle
+import android.view.View
 import android.view.WindowManager
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
@@ -52,6 +54,12 @@ class MainActivity : FlutterActivity() {
     private val players = HashMap<Int, VideoPlayer>()
     private var voiceTitle = "VOC"
     private var voiceText = ""
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        // 接了键盘时，安卓会给有焦点的整个界面描一圈绿边；界面里的按钮自己有焦点样式，不要这一圈
+        findViewById<View>(FLUTTER_VIEW_ID)?.defaultFocusHighlightEnabled = false
+    }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)

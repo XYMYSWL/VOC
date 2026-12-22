@@ -8,7 +8,7 @@ pub fn name_hue(name: &str) -> u8 {
 }
 
 /// 头像上写哪个字：中日韩名字写最后一个汉字 / 假名 / 谚文（小明、小鱼、小林分得清；后面的数字不算），英文写第一个字母。
-/// 手机版 `mobile/lib/themes.dart` 的 avatarLetter 是同一条规则
+/// 手机版 `mobile/lib/look.dart` 的 avatarLetter 是同一条规则
 pub fn avatar_letter(name: &str) -> String {
     let cjk = |c: &char| matches!(*c as u32, 0x3040..=0x30FF | 0x3400..=0x4DBF | 0x4E00..=0x9FFF | 0xAC00..=0xD7AF | 0xF900..=0xFAFF);
     let pick = name.chars().filter(cjk).last().or_else(|| name.chars().find(|c| c.is_alphanumeric()));

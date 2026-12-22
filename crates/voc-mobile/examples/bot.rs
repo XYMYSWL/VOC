@@ -77,11 +77,18 @@ fn main() {
             println!("BOT users: {users}");
             last_users = users;
         }
-        for l in s["chat"].as_array().unwrap() {
-            let key = format!("c{}{}{}", l["from_id"], l["ts"], l["text"]);
-            if l["kind"] == "user" && l["mine"] == false && seen.insert(key) {
-                println!("BOT chat from {}: {}", l["from"], l["text"]);
-                let _ = h.cmd(Cmd::Chat { text: format!("bot got: {}", l["text"].as_str().unwrap_or("")), reply: None });
+        // 本频道、大家：在哪发的就在哪回
+        for (place, all) in [("room", false), ("chat", true)] {
+            for l in s[place].as_array().unwrap() {
+                let key = format!("{place}{}{}{}", l["from_id"], l["ts"], l["text"]);
+                if l["kind"] == "user" && l["mine"] == false && seen.insert(key) {
+                    println!("BOT {place} from {}: {}", l["from"], l["text"]);
+                    // 频道里有两个机器人时，别互相回来回去
+                    if l["text"].as_str().is_some_and(|t| t.starts_with("bot got: ")) {
+                        continue;
+                    }
+                    let _ = h.cmd(Cmd::Chat { text: format!("bot got: {}", l["text"].as_str().unwrap_or("")), reply: None, all });
+                }
             }
         }
         for d in s["dms"].as_array().unwrap() {

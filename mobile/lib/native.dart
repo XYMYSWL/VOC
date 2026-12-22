@@ -53,6 +53,9 @@ class Member {
   late final int status = (_j['status'] as int?) ?? 0;
   late final String? statusText = _j['status_text'] as String?;
   late final int? color = _j['color'] as int?;
+
+  /// 字母头像用第几种底色（同一个频道里尽量不重复，引擎分好的）
+  late final int? hue = _j['hue'] as int?;
   late final String? title = _j['title'] as String?;
   late final String? avatar = _j['avatar'] as String?;
 
@@ -168,11 +171,25 @@ class Voc extends ChangeNotifier {
   Map<String, dynamic> _s = {};
   Set<int> speaking = {};
   bool meTalking = false;
+
+  /// 闭着麦在说话（第 110-C-6 条）
+  bool mutedTalk = false;
+
   /// 麦克风实时电平和「算在说话」的那条线（dBFS，设置里的电平条用，第 109 项）
   final ValueNotifier<(double, double)> level = ValueNotifier((-90, -45));
   bool _voiceOn = false;
 
+  /// login / connecting / main / reconnecting
   String get screen => (_s['screen'] as String?) ?? 'login';
+
+  /// 在服务器里（断线重连时也算：界面照旧显示断线前的样子，只在上面提示，第 110-C-15 条）
+  bool get inside => screen == 'main' || screen == 'reconnecting';
+  bool get lost => screen == 'reconnecting';
+
+  /// 第 110 项：第几套主题；0 跟系统 / 1 浅色 / 2 深色
+  int get theme => (_s['theme'] as int?) ?? 2;
+  int get mode => (_s['mode'] as int?) ?? 0;
+  String get version => (_s['version'] as String?) ?? '';
   String? get error => _s['error'] as String?;
   List? get alreadyOnline => _s['already_online'] as List?;
   String get savedServer => (_s['saved_server'] as String?) ?? '';
@@ -184,22 +201,36 @@ class Voc extends ChangeNotifier {
   bool get muted => (_s['muted'] as bool?) ?? false;
   bool get deafened => (_s['deafened'] as bool?) ?? false;
   String? get audioError => _s['audio_error'] as String?;
+
   /// 设置没保存成功的原因（第 108-3 项）
   String? get saveError => _s['save_error'] as String?;
   String get reconnectReason => (_s['reconnect_reason'] as String?) ?? '';
-  List<Channel> get channels => ((_s['channels'] as List?) ?? []).map((e) => Channel(e as Map<String, dynamic>)).toList();
-  List<Member> get users => ((_s['users'] as List?) ?? []).map((e) => Member(e as Map<String, dynamic>)).toList();
-  List<ChatLine> get chat => ((_s['chat'] as List?) ?? []).map((e) => ChatLine(e as Map<String, dynamic>)).toList();
-  List<DmThread> get dms => ((_s['dms'] as List?) ?? []).map((e) => DmThread(e as Map<String, dynamic>)).toList();
 
-  Member? get myself {
-    for (final u in users) {
-      if (u.id == me) return u;
-    }
-    return null;
-  }
+  // 每份状态只解一次，界面一帧里要取很多次
+  final Map<String, List<Object>> _lists = {};
+  List<T> _list<T extends Object>(String key, T Function(Map<String, dynamic>) make) =>
+      (_lists[key] ??= ((_s[key] as List?) ?? []).map((e) => make(e as Map<String, dynamic>)).toList()) as List<T>;
+  List<Channel> get channels => _list('channels', Channel.new);
+  List<Member> get users => _list('users', Member.new);
 
+  /// 大家（服务器上所有人都看得到）、本频道（第 110-C-16 条）、私聊
+  List<ChatLine> get chat => _list('chat', ChatLine.new);
+  List<ChatLine> get room => _list('room', ChatLine.new);
+  List<DmThread> get dms => _list('dms', DmThread.new);
+  int get unreadAll => (_s['unread_all'] as int?) ?? 0;
+  int get unreadRoom => (_s['unread_room'] as int?) ?? 0;
+  int get unread => unreadAll + unreadRoom + dms.fold(0, (a, d) => a + d.unread);
+
+  Member? user(int id) => users.where((u) => u.id == id).firstOrNull;
+
+  Member? get myself => user(me);
   int? get myChannel => myself?.channel;
+  Channel? get myRoom => channels.where((c) => c.id == myChannel).firstOrNull;
+
+  /// 在某个频道里的人
+  List<Member> inChannel(int? id) => id == null ? const [] : users.where((u) => u.channel == id).toList();
+
+  bool isSpeaking(Member u) => !u.muted && (u.id == me ? meTalking : speaking.contains(u.id));
 
   /// 我在看的人
   List<int> get watching => ((_s['watching'] as List?) ?? []).map((e) => e as int).toList();
@@ -229,10 +260,21 @@ class Voc extends ChangeNotifier {
     final k = '${key[0]}:${key[1]}';
     final c = _images[k];
     if (c != null) return c;
-    final r = cmdRaw({'op': 'image', 'from': key[0], 'id': key[1]});
-    final b64 = r['b64'] as String?;
+    final b = _bytes({'op': 'image', 'key': key});
+    return b == null ? null : _images[k] = b;
+  }
+
+  /// 取一份数据（图片、头像）。画界面的时候会调：不顺便刷新状态（不然是在画的过程中又要求重画），
+  /// 数据坏了就当没有。引擎给的 base64 不带末尾的「=」，Dart 要有才肯解——0.7.2 没补，
+  /// 三张图里有两张一显示就报错，界面越来越卡直到「未响应」（第 112 项）
+  Uint8List? _bytes(Map<String, dynamic> op) {
+    final b64 = cmdRaw(op, poll: false)['b64'] as String?;
     if (b64 == null) return null;
-    return _images[k] = base64Decode(b64);
+    try {
+      return base64Decode(b64.padRight((b64.length + 3) ~/ 4 * 4, '='));
+    } on FormatException {
+      return null;
+    }
   }
 
   /// 某人的头像（指纹变了才重新取）
@@ -241,11 +283,8 @@ class Voc extends ChangeNotifier {
     if (fp == null) return null;
     final c = _avatars[u.id];
     if (c != null && c.$1 == fp) return c.$2;
-    final r = cmdRaw({'op': 'avatar', 'user': u.id});
-    final b64 = r['b64'] as String?;
-    if (b64 == null) return null;
-    final b = base64Decode(b64);
-    _avatars[u.id] = (fp, b);
+    final b = _bytes({'op': 'avatar', 'user': u.id});
+    if (b != null) _avatars[u.id] = (fp, b);
     return b;
   }
 
@@ -277,10 +316,10 @@ class Voc extends ChangeNotifier {
   final Map<int, Size> videoSizes = {};
 
   /// 摄像头、看别人的画面：Android 和 iOS 都有
-  bool get canVideo => Platform.isAndroid || Platform.isIOS;
+  bool get canVideo => defaultTargetPlatform == TargetPlatform.android || defaultTargetPlatform == TargetPlatform.iOS;
 
   /// 共享屏幕：Android 用系统录屏；iOS 用 ReplayKit 扩展（弹系统的「屏幕录制」框）
-  bool get canShareScreen => Platform.isAndroid || Platform.isIOS;
+  bool get canShareScreen => canVideo;
 
   /// 启动 Rust 层。lang：zh / en / ja
   Future<void> start(String lang) async {
@@ -314,13 +353,35 @@ class Voc extends ChangeNotifier {
   }
 
   void _pollState() {
+    if (!ready) return;
     final s = _take(_poll(_v));
     if (s == null) return;
     _s = jsonDecode(s) as Map<String, dynamic>;
+    _lists.clear();
     _v = _s['v'] as int;
     _syncVoiceService();
+    _syncWatch();
+    syncShare();
     notifyListeners();
   }
+
+  /// 界面测试用：直接放一份状态进来（不连 Rust 层），记下界面发了哪些操作
+  @visibleForTesting
+  void fake(Map<String, dynamic> state, {Set<int> speaking = const {}, bool meTalking = false, bool mutedTalk = false}) {
+    _s = jsonDecode(jsonEncode(state)) as Map<String, dynamic>; // 和引擎给的一样，走一遍 JSON
+    _lists.clear();
+    this.speaking = speaking;
+    this.meTalking = meTalking;
+    this.mutedTalk = mutedTalk;
+    notifyListeners();
+  }
+
+  @visibleForTesting
+  final List<Map<String, dynamic>> sent = [];
+
+  /// 界面测试用：某个操作引擎回什么（图片、头像的数据）
+  @visibleForTesting
+  Map<String, dynamic>? Function(Map<String, dynamic> op)? fakeReply;
 
   void _pollLive() {
     final s = _take(_live());
@@ -330,20 +391,26 @@ class Voc extends ChangeNotifier {
     final talking = j['me_talking'] as bool;
     double db(String k, double or) => (((j[k] as num?)?.toDouble() ?? or) * 2).round() / 2; // 取到 0.5 dB，没变化就不重画
     level.value = (max(db('level_db', -80), -80), db('line_db', -45));
-    if (!setEquals(sp, speaking) || talking != meTalking) {
+    final hint = (j['muted_talk'] as bool?) ?? false;
+    if (!setEquals(sp, speaking) || talking != meTalking || hint != mutedTalk) {
       speaking = sp;
       meTalking = talking;
+      mutedTalk = hint;
       notifyListeners();
     }
   }
 
   /// 发操作；返回 null = 成功，否则是错误说明
-  Map<String, dynamic> cmdRaw(Map<String, dynamic> c) {
+  Map<String, dynamic> cmdRaw(Map<String, dynamic> c, {bool poll = true}) {
+    if (!ready) {
+      sent.add(c);
+      return fakeReply?.call(c) ?? {'ok': true};
+    }
     final p = jsonEncode(c).toNativeUtf8();
     final r = _take(_cmd(p));
     malloc.free(p);
     final j = jsonDecode(r ?? '{"error":"?"}') as Map<String, dynamic>;
-    _pollState();
+    if (poll) _pollState();
     return j;
   }
 
@@ -369,23 +436,121 @@ class Voc extends ChangeNotifier {
         notifyListeners();
       case 'shareStopped':
         cmd('share_stop');
+        _capturing = false;
         preview = null;
       case 'screenShareStarted':
         // iOS：系统的屏幕录制扩展连上来了，开始共享
         final a = call.arguments as Map;
         final w = a['width'] as int, h = a['height'] as int;
-        cmd('share_start', {'camera': false, 'height': w < h ? w : h, 'fps': 30, 'bps': 4000000, 'audio': (a['audio'] as bool?) ?? false});
+        final e = cmd('share_start', {'camera': false, 'height': w < h ? w : h, 'fps': 30, 'bps': 4000000, 'audio': (a['audio'] as bool?) ?? false});
+        if (e != null) {
+          await _ch.invokeMethod('shareStop'); // 没连着服务器：别让系统白录
+        } else {
+          _startedCapture();
+        }
+    }
+  }
+
+  // ---- 系统的录屏 / 摄像头和引擎那边的共享要一起停（第 110 项） ----
+  bool _capturing = false, _shareSeen = false;
+  DateTime _shareAt = DateTime(0);
+  String? _lastShare;
+
+  /// 断线时停掉的共享：screen / camera。重新连上后页面顶上可以一键再共享
+  String? shareDropped;
+  bool cameraFront = true;
+
+  void _startedCapture() {
+    _capturing = true;
+    _shareSeen = false;
+    _shareAt = DateTime.now();
+    shareDropped = null;
+  }
+
+  void dismissShareDropped() {
+    shareDropped = null;
+    notifyListeners();
+  }
+
+  /// 断线、离开频道、退出登录时引擎已经停了共享：系统那边也停下来。
+  /// 以前没停：手机一直显示正在录屏，VOC 里却没有停止的按钮
+  void syncShare() {
+    if (shareDropped != null && !lost && myChannel == null) shareDropped = null; // 没回到频道
+    if (!_capturing) return;
+    if (myShare != null) {
+      _shareSeen = true;
+      _lastShare = myShare;
+      return;
+    }
+    if (!_shareSeen && DateTime.now().difference(_shareAt) < const Duration(seconds: 3)) return; // 刚开始，状态还没到
+    _capturing = false;
+    preview = null;
+    if (lost) shareDropped = _lastShare;
+    _ch.invokeMethod('shareStop');
+    notifyListeners();
+  }
+
+  // ---- 看共享（第 110 项）：房间页里的画面和全屏页用同一个纹理，一次看一个人 ----
+  int? watchPeer, watchTexture;
+  bool watchFailed = false;
+  int _watchSeq = 0;
+
+  /// 断线前在看谁：重新连上、他还在共享就接着看
+  int? _watchAgain;
+
+  bool _canWatch(int peer) => screen == 'main' && myChannel != null && users.any((u) => u.id == peer && u.sharing && u.channel == myChannel);
+
+  Future<void> openWatch(int peer) async {
+    if (watchPeer == peer) return;
+    if (watchPeer != null) await closeWatch();
+    final seq = ++_watchSeq;
+    watchPeer = peer;
+    watchTexture = null;
+    watchFailed = false;
+    keepAwake(true); // 看的时候屏幕不自动熄灭
+    notifyListeners();
+    final tex = await _watchStart(peer);
+    if (seq != _watchSeq) {
+      if (watchPeer != peer) await _watchStop(peer); // 打开的时候已经关掉了
+      return;
+    }
+    watchTexture = tex;
+    watchFailed = tex == null;
+    notifyListeners();
+  }
+
+  Future<void> closeWatch() async {
+    _watchAgain = null;
+    final p = watchPeer;
+    if (p == null) return;
+    _watchSeq++;
+    watchPeer = watchTexture = null;
+    watchFailed = false;
+    keepAwake(false);
+    notifyListeners();
+    await _watchStop(p);
+  }
+
+  /// 他停了共享、有人离开了频道、断线了：关掉画面
+  void _syncWatch() {
+    final p = watchPeer, again = _watchAgain;
+    if (p != null && !_canWatch(p)) {
+      closeWatch();
+      if (lost) _watchAgain = p;
+    } else if (again != null && screen == 'main') {
+      _watchAgain = null;
+      if (_canWatch(again)) openWatch(again);
     }
   }
 
   /// 开始看某人：返回 Flutter 纹理编号
-  Future<int?> watchStart(int peer) async {
+  Future<int?> _watchStart(int peer) async {
     final e = cmd('watch', {'user': peer, 'on': true});
     if (e != null) return null;
     return await _ch.invokeMethod<int>('watchStart', {'peer': peer});
   }
 
-  Future<void> watchStop(int peer) async {
+  Future<void> _watchStop(int peer) async {
     await _ch.invokeMethod('watchStop', {'peer': peer});
     cmd('watch', {'user': peer, 'on': false});
     videoSizes.remove(peer);
@@ -410,9 +575,12 @@ class Voc extends ChangeNotifier {
         'audio': (r['audio'] as bool?) ?? false,
       });
       if (e != null) {
+        preview = null;
         await _ch.invokeMethod('shareStop');
         return e;
       }
+      if (cameraFront != null) this.cameraFront = cameraFront;
+      _startedCapture();
       return null;
     } on PlatformException catch (e) {
       return e.message ?? e.code;
@@ -434,6 +602,7 @@ class Voc extends ChangeNotifier {
       final r = await _ch.invokeMapMethod<String, dynamic>('flipCamera');
       if (r == null) return 'failed';
       preview = _previewOf(r) ?? preview;
+      cameraFront = (r['front'] as bool?) ?? cameraFront;
       notifyListeners();
       return r['error'] as String?;
     } on PlatformException catch (e) {
@@ -443,6 +612,7 @@ class Voc extends ChangeNotifier {
 
   Future<void> shareStop() async {
     cmd('share_stop');
+    _capturing = false;
     preview = null;
     await _ch.invokeMethod('shareStop');
   }
@@ -470,7 +640,7 @@ class Voc extends ChangeNotifier {
 
   /// 在语音频道里：开前台服务（后台不断）
   void _syncVoiceService() {
-    final on = screen == 'main' && myChannel != null;
+    final on = inside && myChannel != null;
     if (on == _voiceOn) return;
     _voiceOn = on;
     _ch.invokeMethod('voice', {'on': on, 'title': voiceTitle, 'text': voiceText, 'speaker': speakerOn});

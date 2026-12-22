@@ -9,6 +9,7 @@
 //!
 //! 语音、网络、加密都在 voc-core 的线程里跑，界面卡住或切到后台也不影响通话。
 
+pub mod chats;
 pub mod session;
 
 use std::ffi::{c_char, CStr, CString};

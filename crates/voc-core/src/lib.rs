@@ -25,6 +25,7 @@ pub mod portmap;
 pub mod safefile;
 pub mod secret;
 pub mod streams;
+pub mod sysmsg;
 pub mod traffic;
 pub mod video;
 pub mod voice;

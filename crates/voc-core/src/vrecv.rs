@@ -416,11 +416,11 @@ impl Assembler {
         let mut out = Output::default();
         let Some(mut next) = self.next else { return out };
         if restart != 0 {
-            let span = self.newest.wrapping_sub(next);
-            if let Some(k) = (0..=span)
-                .map(|d| next.wrapping_add(d))
-                .find(|n| self.pending.get(n).is_some_and(|p| p.complete() && p.flags & restart != 0))
-            {
+            // 只在手上有的帧里找，不能从 next 一个个数到 newest：没有帧在等时 newest = next - 1，会数 42 亿次。
+            // 0.5.0～0.7.2 就是这样：等关键帧时占着锁好几秒（手机更久），语音和画面一起停（第 111 项）
+            let ahead = self.pending.iter().filter(|(_, p)| p.complete() && p.flags & restart != 0).map(|(n, _)| n.wrapping_sub(next));
+            if let Some(d) = ahead.filter(|d| *d <= MAX_AHEAD).min() {
+                let k = next.wrapping_add(d);
                 while next != k {
                     self.pending.remove(&next);
                     next = next.wrapping_add(1);
@@ -555,6 +555,52 @@ mod tests {
             let asked = out.nacks.iter().any(|(n, _)| *n == 1);
             assert_eq!(asked, !il, "交错 = {il}");
         }
+    }
+
+    /// 第 111 项：等关键帧时手上一帧都没有（刚点「观看」先收到普通帧、丢帧后剩下的都交出去了）。
+    /// 以前会从 next 数满一圈 u32：正式版卡 3.6 秒，手机更久，期间语音和画面都停
+    #[test]
+    fn waiting_for_key_frame_with_nothing_pending_does_not_stall() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mut a = Assembler::default();
+            let t = Instant::now();
+            let ms = Duration::from_millis;
+            // 半路开始看：先到的是普通帧，交出去以后就空了
+            let (_, f7) = frame(7, false, 2500);
+            for p in &f7 {
+                feed(&mut a, p, t);
+            }
+            assert_eq!(a.poll(t, VIDEO_KEY, true).frames.len(), 1);
+            for i in 1..200 {
+                assert!(a.poll(t + ms(i), VIDEO_KEY, true).frames.is_empty());
+            }
+            // 迟到的重复包
+            feed(&mut a, &f7[0], t + ms(200));
+            assert!(a.poll(t + ms(200), VIDEO_KEY, true).frames.is_empty());
+            // 关键帧到了：前面缺的帧直接跳过，从它接上
+            let (d10, f10) = frame(10, true, 3000);
+            for p in &f10 {
+                feed(&mut a, p, t + ms(210));
+            }
+            let o = a.poll(t + ms(210), VIDEO_KEY, true);
+            assert_eq!(o.frames.iter().map(|f| f.0).collect::<Vec<_>>(), vec![10]);
+            assert_eq!(o.frames[0].2, d10);
+            // 帧号绕回 0 的地方也一样
+            let mut b = Assembler::default();
+            let (_, last) = frame(u32::MAX, false, 1000);
+            for p in &last {
+                feed(&mut b, p, t);
+            }
+            assert_eq!(b.poll(t, VIDEO_KEY, true).frames.len(), 1);
+            let (_, f1) = frame(1, true, 1000);
+            for p in &f1 {
+                feed(&mut b, p, t + ms(20));
+            }
+            assert_eq!(b.poll(t + ms(20), VIDEO_KEY, true).frames.iter().map(|f| f.0).collect::<Vec<_>>(), vec![1]);
+            tx.send(()).unwrap();
+        });
+        assert!(rx.recv_timeout(Duration::from_secs(5)).is_ok(), "等关键帧时卡住了（或者上面的检查没通过）");
     }
 
     #[test]

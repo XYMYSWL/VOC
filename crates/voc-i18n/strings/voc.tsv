@@ -473,6 +473,7 @@ P2P：延迟 {0} ms · 丢包 {1}% · 抖动 {2} ms	P2P: latency {0} ms · loss 
 {0} 的屏幕	{0}'s screen	{0} の画面
 观看中	Watching	視聴中
 观看	Watch	視聴
+观看@@人数	Viewers	視聴者
 到服务器 {ping} ms	{ping} ms to server	サーバーまで {ping} ms
 经服务器	via server	サーバー経由
 {0}（我）	{0} (me)	{0}（自分）
@@ -524,7 +525,8 @@ P2P：延迟 {0} ms · 丢包 {1}% · 抖动 {2} ms	P2P: latency {0} ms · loss 
 灵敏度阈值	Sensitivity threshold	感度のしきい値
 声卡低延迟模式（实验）	Low-latency sound card mode (experimental)	サウンドカード低遅延モード（試験的）
 低延迟语音（10 ms 一包）	Low-latency voice (10 ms packets)	低遅延音声（10 ms パケット）
-关闭	Off	オフ
+关闭	Close	閉じる
+关闭@@降噪	Off	オフ
 RNNoise 新版	RNNoise v2	RNNoise 新版
 RNNoise 旧版	RNNoise v1	RNNoise 旧版
 Krisp / 插件	Krisp / plugin	Krisp / プラグイン
@@ -909,7 +911,7 @@ IP 或域名，例如 voc.example.com；也可以粘贴邀请码	IP or domain, e
 {name} 的加密身份变了：可能是换了设备（比如用手机登录），也可能有人冒充。	{name}'s encryption identity changed. They may have switched devices (for example, signed in on a phone), or someone may be impersonating them.	{name} の暗号化 ID が変わりました。端末を変えた（スマホでログインしたなど）か、誰かがなりすましている可能性があります。
 请通过电话、当面或别的可靠方式，和 {name} 核对下面的数字：两边看到的一致，就是本人。	Compare the numbers below with {name} by phone, in person or another way you trust. If you both see the same numbers, it's really them.	電話や対面など信頼できる方法で、下の数字を {name} と照合してください。両方で同じなら本人です。
 {name} 的安全码	{name}'s safety code	{name} の安全コード
-{name} 可以在 VOC 的设置里看到自己的安全码（电脑：设置 → 加密；手机：设置 → 我的安全码）。	{name} can find their own code in VOC settings (computer: Settings → Encryption; phone: Settings → My safety code).	{name} は VOC の設定で自分のコードを確認できます（PC：設定 → 暗号化、スマホ：設定 → 自分の安全コード）。
+{name} 可以在 VOC 里看到自己的安全码（电脑：设置 → 加密；手机：我 → 我的安全码）。	{name} can find their own code in VOC (computer: Settings → Encryption; phone: Me → My safety code).	{name} は VOC で自分のコードを確認できます（PC：設定 → 暗号化、スマホ：マイページ → 自分の安全コード）。
 一致，信任	They match, trust	一致したので信頼する
 以后再说	Not now	後で
 和 {name} 的加密通信已暂停（加密身份变了），核对安全码并信任后才能看到画面	Encrypted communication with {name} is paused (their encryption identity changed). Verify the safety code and trust them to see the video.	{name} との暗号化通信を停止中です（暗号化 ID が変わりました）。安全コードを照合して信頼すると映像が見られます。
@@ -1358,4 +1360,5 @@ Windows 通知	Windows notifications	Windows 通知
 端到端加密已建立@@名片	Encrypted	暗号化済み
 正在建立端到端加密…@@名片	Encrypting…	暗号化を準備中…
 已结束	Ended	終了
+找不到这条消息	This message can't be found	このメッセージが見つかりません
 服务器只知道你是「成员-XXXX」，真名经端到端加密发给大家；旧版本 VOC 的人也只看得到「成员-XXXX」。重新连接后生效	The server only knows you as "成员-XXXX"; your real name reaches others end-to-end encrypted. People on old VOC versions also only see "成员-XXXX". Takes effect after reconnecting	サーバーには「成员-XXXX」とだけ伝わり、本当の名前はエンドツーエンド暗号化で全員に送られます。古いバージョンの人にも「成员-XXXX」としか見えません。再接続後に有効です

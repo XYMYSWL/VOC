@@ -6,6 +6,7 @@ use super::*;
 use crate::icons::Icon;
 use crate::theme::{self as th, BoldText};
 use eframe::egui::{pos2, vec2, Align, Align2, Color32, CornerRadius, Layout, Margin, Rect, RichText, Sense, Stroke, UiBuilder, Vec2};
+use voc_core::sysmsg;
 use voc_i18n::{tr, trc};
 use voc_proto::e2e::MsgCtl;
 
@@ -68,12 +69,6 @@ impl ChatLog {
 
 /// 每个列表最多留这么多条
 const MAX_LINES: usize = 1000;
-
-/// 成员变化的提示：「小鱼、Mia 进来了」
-const CAME: &str = voc_i18n::tn!("{name} 进来了");
-const LEFT: &str = voc_i18n::tn!("{name} 走了");
-/// 服务器广播的、连着来几条时可以合成一行的
-const MERGE: [&str; 3] = [" 加入了服务器", " 离开了服务器", " 进来了"];
 
 impl Session {
     pub(super) fn my_ch(&self) -> Option<u32> {
@@ -223,13 +218,13 @@ impl Session {
         let Some(c) = self.my_ch() else { return };
         for id in now.iter().filter(|i| !prev.contains(i)) {
             let n = self.name_of(*id);
-            self.moved(&Where::Ch(c), &n, " 进来了");
+            self.moved(&Where::Ch(c), &n, sysmsg::CAME);
         }
         for id in prev.iter().filter(|i| !now.contains(i)) {
             // 已经离开服务器的人，成员列表里没有了：用记着的名字
             let n = self.users.iter().find(|u| u.id == *id).map(|u| u.name.clone()).or_else(|| self.gone_names.get(id).cloned());
             if let Some(n) = n {
-                self.moved(&Where::Ch(c), &n, " 走了");
+                self.moved(&Where::Ch(c), &n, sysmsg::LEFT);
             }
         }
     }
@@ -237,26 +232,14 @@ impl Session {
     /// 服务器广播的提示：和本频道有关的放「本频道」，其他放「大家」
     pub(super) fn on_system(&mut self, raw: &str) {
         let ch = self.my_ch();
-        let my_name = ch.and_then(|c| self.channels.iter().find(|x| x.id == c)).map(|c| format!("「{}」", c.name));
-        if let Some(n) = &my_name {
-            // 进了我在的频道：上面 on_members 自己写「小鱼 进来了」，不重复
-            if raw.contains(" 进入了语音频道「") && raw.ends_with(n.as_str()) {
-                return;
-            }
-            let commander = raw.ends_with("的指挥") && raw.contains(n.as_str());
-            let sharing = raw.strip_suffix(" 开始了屏幕共享").is_some_and(|x| {
-                self.users.iter().any(|u| u.channel_id == ch && (u.name == x || self.server_names.get(&u.id).is_some_and(|sn| sn == x)))
-            });
-            if commander || sharing {
-                self.rooms.entry(ch.unwrap_or_default()).or_default().push(ChatLine::System(voc_i18n::tr_dyn(raw)));
-                return;
-            }
+        let name = ch.and_then(|c| self.channels.iter().find(|x| x.id == c)).map(|c| c.name.as_str());
+        let in_mine = |n: &str| self.users.iter().any(|u| u.channel_id == ch && (u.name == n || self.server_names.get(&u.id).is_some_and(|sn| sn == n)));
+        match sysmsg::place(raw, name, in_mine) {
+            sysmsg::Put::Skip => {}
+            sysmsg::Put::Here => self.rooms.entry(ch.unwrap_or_default()).or_default().push(ChatLine::System(voc_i18n::tr_dyn(raw))),
+            sysmsg::Put::Moves { who, tail } => self.moved(&Where::All, &who, tail),
+            sysmsg::Put::All => self.push_in(Where::All, ChatLine::System(voc_i18n::tr_dyn(raw))),
         }
-        if let Some(tail) = MERGE.iter().find(|t| raw.ends_with(**t)) {
-            let who = raw.strip_suffix(*tail).unwrap_or(raw).to_string();
-            return self.moved(&Where::All, &who, tail);
-        }
-        self.push_in(Where::All, ChatLine::System(voc_i18n::tr_dyn(raw)));
     }
 
     /// 编辑 / 撤回 / 投票 / 表情要通知的人。mine = 自己发的那条：当时收到的人（后来走了的也要收到撤回）
@@ -332,16 +315,7 @@ impl Session {
 
 /// 系统提示里一行「小鱼、Mia 进来了」
 fn moves_text(s: &Session, who: &[String], tail: &str) -> String {
-    let who: Vec<String> = who.iter().map(|n| s.real_names_in(n)).collect();
-    let names = match who.len() {
-        n if n > 4 => tr!("{names} 等 {n} 人", "names" => who[..3].join(tr("、")), "n" => n),
-        _ => who.join(tr("、")),
-    };
-    match tail {
-        " 进来了" => voc_i18n::fill(tr(CAME), &[("name", names)]),
-        " 走了" => voc_i18n::fill(tr(LEFT), &[("name", names)]),
-        t => voc_i18n::tr_dyn(&format!("{names}{t}")),
-    }
+    sysmsg::moves_text(&who.iter().map(|n| s.real_names_in(n)).collect::<Vec<_>>(), tail)
 }
 
 /// 在一条消息上点了什么

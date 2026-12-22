@@ -16,7 +16,8 @@ pub struct Thumb {
     pub rgba: Vec<u8>,
 }
 
-/// 按比例缩到 max 里面，不放大
+/// 按比例缩到 max 里面，不放大（只有 Windows 上截图用得到）
+#[cfg_attr(not(windows), allow(dead_code))]
 pub fn fit_size(w: i32, h: i32, max: (i32, i32)) -> (i32, i32) {
     let k = (max.0 as f32 / w.max(1) as f32).min(max.1 as f32 / h.max(1) as f32).min(1.0);
     (((w as f32 * k).round() as i32).max(1), ((h as f32 * k).round() as i32).max(1))

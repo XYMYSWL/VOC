@@ -539,7 +539,7 @@ impl App {
             let Some(sh) = &self.sharer else { return };
             let st = &sh.stats;
             let get = |a: &std::sync::atomic::AtomicU32| a.load(Ordering::Relaxed);
-            let watchers = self.voice.current_link().map(|l| l.watcher_count()).unwrap_or(0);
+            let watchers = self.my_watchers();
             let val = |ui: &mut egui::Ui, label: &str, v: String, warn: bool, tip: &str| {
                 th::row(ui, label, "", |ui| {
                     let r = ui.label(RichText::new(v).color(if warn { th::YELLOW() } else { th::TEXT() }));
@@ -551,10 +551,10 @@ impl App {
             th::group(ui, |ui| {
                 val(ui, tr("共享的是"), video::localize_desc(&sh.cfg.desc()), false, "");
                 if watchers == 0 {
-                    val(ui, tr("观看"), tr("还没有人在看（没人看时不编码，不占流量）").into(), false, "");
+                    val(ui, voc_i18n::trc("观看@@人数"), tr("还没有人在看（没人看时不编码，不占流量）").into(), false, "");
                     return;
                 }
-                val(ui, tr("观看"), tr!("{watchers} 人", "watchers" => watchers), false, "");
+                val(ui, voc_i18n::trc("观看@@人数"), tr!("{watchers} 人", "watchers" => watchers), false, "");
                 val(ui, tr("分辨率"), format!("{} × {}", get(&st.width), get(&st.height)), false, "");
                 val(ui, tr("帧率"), tr!("{0} fps（采集 {1}）", "0" => get(&st.fps), "1" => get(&st.capture_fps)), false, &tr!("系统这一秒给了 {0} 帧画面。系统只在屏幕内容变化时给帧：比所选帧率低，说明屏幕 / 游戏本身就没那么多帧，不是 VOC 丢的", "0" => get(&st.source_fps)));
                 let mbps = format!("{:.1}", get(&st.kbps) as f32 / 1000.0);

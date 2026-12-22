@@ -1364,7 +1364,7 @@ fn cmd_gen(path: &std::path::Path, args: &[String]) {
     for c in &codes {
         let inv = voc_proto::Invite { addr: addr.clone(), code: c.display(), note: note.clone() }.encode();
         println!();
-        println!("邀请码（在 VOC 登录页的「服务器地址」里粘贴，地址和授权码会自动填好）：");
+        println!("邀请码（在 VOC 登录页的「粘贴邀请码」里粘贴，地址和授权码会自动填好）：");
         println!("{inv}");
         if n == 1 {
             print_qr(&inv);

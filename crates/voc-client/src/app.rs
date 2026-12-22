@@ -2705,7 +2705,7 @@ impl App {
             };
             voice::STREAM_RED_OK.store(stream_red, Ordering::Relaxed);
         }
-        let want_share_audio = self.sharer.is_some() && self.cfg.share_audio && crate::loopback::supported();
+        let want_share_audio = self.sharer.is_some() && self.cfg.share_audio && !self.demo.active && crate::loopback::supported();
         // 改了立体声 / 单声道：重新开一路
         if self.share_audio_src.as_ref().is_some_and(|s| s.stereo != self.cfg.stream_stereo) {
             self.share_audio_src = None;
@@ -4069,6 +4069,19 @@ impl App {
             }
         }
         self.show_share = kind == "share";
+        // VOC_DEMO_SHARING=screen / camera：看起来正在共享（不采集、不发送）
+        if let Ok(what) = std::env::var("VOC_DEMO_SHARING") {
+            let mut c = self.cfg.share.clone();
+            (c.annot, c.camera) = (true, (what == "camera").then(|| voc_core::camera::CamDevice { id: String::new(), name: "USB Camera".into() }));
+            let sh = video::Sharer::demo(c, self.voice.clone());
+            let st = &sh.stats;
+            for (a, v) in [(&st.width, 1920), (&st.height, 1080), (&st.fps, 60), (&st.capture_fps, 60), (&st.source_fps, 60), (&st.kbps, 6200), (&st.encode_ms, 3), (&st.rate_pct, 100), (&st.static_skipped, 12)] {
+                a.store(v, Ordering::Relaxed);
+            }
+            *st.encoder.lock().unwrap() = "HEVC · NVIDIA".into();
+            *st.pipeline.lock().unwrap() = tr("显卡直通").into();
+            self.sharer = Some(sh);
+        }
         // VOC_DEMO_DLG=名字：打开某一个弹窗（第 110-B 项截图）
         match std::env::var("VOC_DEMO_DLG").as_deref() {
             Ok("rename") => self.rename_channel = Some((2, "开黑一号".into())),
@@ -4081,6 +4094,7 @@ impl App {
                 self.poll_draft = Some(d);
             }
             Ok("graph") => self.net_graph_for = Some(4),
+            Ok("sharing") => self.show_share = true,
             Ok("violent") => self.show_violent = true,
             _ => {}
         }

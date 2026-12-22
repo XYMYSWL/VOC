@@ -515,7 +515,7 @@ impl App {
                 (DenoiseMode::Dfn3, "DeepFilterNet3", tr("压得更干净，多占一些 CPU、多约 20 ms 延迟；电脑跑不过来时自动退回 RNNoise")),
                 (DenoiseMode::Rnnoise, tr("RNNoise 旧版"), tr("0.6.5 以前用的那一种")),
                 (DenoiseMode::Plugin, tr("Krisp / 插件"), tr("要向 Krisp 申请 SDK 授权后编译插件")),
-                (DenoiseMode::Off, tr("关闭"), tr("原样发出去")),
+                (DenoiseMode::Off, voc_i18n::trc("关闭@@降噪"), tr("原样发出去")),
             ];
             for (m, name, desc) in opts {
                 if choice_row(ui, self.cfg.denoise == m, name, desc).clicked() && self.cfg.denoise != m {

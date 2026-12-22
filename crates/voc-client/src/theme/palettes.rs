@@ -1,5 +1,6 @@
 //! 8 套主题的颜色和形状（第 110 项）。每套都有浅色和深色；形状（圆角、卡片画法、头像形状、说话提示、图标样式）两种明暗共用。
-//! 手机版用同一组颜色：`mobile/lib/themes.dart`。改颜色时两边一起改，`contrast` 测试会查文字看不看得清。
+//! 手机版用同一组颜色：改了以后跑一次 `python mobile/tool/gen_look.py`，重新生成 `mobile/lib/themes.dart`。
+//! `contrast` 测试会查文字看不看得清。
 
 use eframe::egui::Color32;
 use voc_i18n::tn;

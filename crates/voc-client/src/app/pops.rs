@@ -97,7 +97,7 @@ impl App {
         // 人走了、不在共享了：收起
         let gone = match pop {
             Pop::Card(id) => !s.users.iter().any(|u| u.id == id),
-            Pop::Share => self.sharer.is_none() && !self.demo.active,
+            Pop::Share => self.sharer.is_none(),
             _ => false,
         };
         if gone || !cx.live() && !matches!(pop, Pop::Server | Pop::Mic | Pop::Speaker) {
@@ -584,6 +584,14 @@ impl App {
 
     // ============================================================ 正在共享
 
+    /// 几个人在看我的共享
+    pub(super) fn my_watchers(&self) -> usize {
+        match self.demo.active {
+            true => 2,
+            false => self.voice.current_link().map(|l| l.watcher_count()).unwrap_or(0),
+        }
+    }
+
     fn pop_share(&mut self, ui: &mut egui::Ui, s: &Session, cx: &Cx, a: &mut Acts) -> bool {
         let (cam, win) = self.sharer.as_ref().map(|x| (x.cfg.camera.is_some(), x.cfg.window.is_some())).unwrap_or_default();
         let mut close = head(ui, if cam { tr("你开着摄像头") } else if win { tr("你在共享窗口") } else { tr("你在共享屏幕") });
@@ -602,7 +610,7 @@ impl App {
         let line = match &self.sharer {
             Some(sh) => {
                 let st = &sh.stats;
-                let n = self.voice.current_link().map(|l| l.watcher_count()).unwrap_or(0);
+                let n = self.my_watchers();
                 let mbps = st.kbps.load(Ordering::Relaxed) as f32 / 1000.0;
                 let auto_h = st.auto_height.load(Ordering::Relaxed);
                 let pct = st.rate_pct.load(Ordering::Relaxed);
@@ -622,7 +630,7 @@ impl App {
                     tr!("{0} 人在看，{1}p，{2} 帧，上行 {3} Mbps", "0" => n, "1" => st.height.load(Ordering::Relaxed), "2" => st.fps.load(Ordering::Relaxed), "3" => format!("{mbps:.1}"))
                 }
             }
-            None => tr!("{0} 人在看，{1}p，{2} 帧，上行 {3} Mbps", "0" => 2, "1" => 1080, "2" => 60, "3" => "6.2"),
+            None => String::new(),
         };
         ui.label(RichText::new(line).size(th::SMALL).color(th::TEXT_DIM()));
         if let Some(w) = self.share_bw_warn.clone().or(warn) {
@@ -769,7 +777,7 @@ impl App {
                     ui.label(RichText::new(code).monospace().size(th::H3));
                 });
             }
-            ui.label(RichText::new(tr!("{name} 可以在 VOC 的设置里看到自己的安全码（电脑：设置 → 加密；手机：设置 → 我的安全码）。", "name" => name)).size(th::SMALL).color(th::TEXT_FAINT()));
+            ui.label(RichText::new(tr!("{name} 可以在 VOC 里看到自己的安全码（电脑：设置 → 加密；手机：我 → 我的安全码）。", "name" => name)).size(th::SMALL).color(th::TEXT_FAINT()));
             ui.add_space(4.0);
             ui.horizontal(|ui| {
                 if changed {

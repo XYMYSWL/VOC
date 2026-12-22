@@ -10,6 +10,7 @@ import android.media.AudioPlaybackCaptureConfiguration
 import android.media.AudioRecord
 import android.media.projection.MediaProjection
 import android.os.Build
+import android.os.Process
 import android.util.Log
 import androidx.annotation.RequiresApi
 import androidx.core.content.ContextCompat
@@ -18,7 +19,8 @@ import kotlin.math.max
 
 /**
  * 共享屏幕时录手机正在放的声音（第 106 项，Android 10 起，用录屏同一个授权）。
- * 只录媒体、游戏这类声音；通话声音（VOC 自己放的语音）系统本来就不让录，不会把大家的说话声又发回去。
+ * 只录媒体、游戏这类声音，而且不录 VOC 自己放的（excludeUid）：VOC 放语音走的也是「媒体」，
+ * 不排除的话，大家会在共享的声音里听到自己的回声（在模拟器上查出来的）。
  * 有的 App 自己声明了不让录（系统规定），那它的声音就录不到。
  */
 @RequiresApi(29)
@@ -65,6 +67,7 @@ class PlaybackAudio private constructor(private val rec: AudioRecord) {
                 .addMatchingUsage(AudioAttributes.USAGE_MEDIA)
                 .addMatchingUsage(AudioAttributes.USAGE_GAME)
                 .addMatchingUsage(AudioAttributes.USAGE_UNKNOWN)
+                .excludeUid(Process.myUid())
                 .build()
             val fmt = AudioFormat.Builder()
                 .setEncoding(AudioFormat.ENCODING_PCM_16BIT)

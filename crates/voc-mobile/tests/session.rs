@@ -6,6 +6,7 @@ use serde_json::Value;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
+use voc_mobile::chats::Key;
 use voc_mobile::session::{self, Cmd, Handle};
 
 struct Server {
@@ -65,6 +66,20 @@ fn start_server(tag: &str) -> Option<Server> {
 }
 
 impl Server {
+    /// 停掉再在同一个端口开（模拟服务器重启 / 断线）
+    fn stop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+    fn start_again(&mut self) {
+        self.child = Command::new(&self.exe)
+            .args(["--bind", &format!("127.0.0.1:{}", self.port), "--codes"])
+            .arg(&self.codes)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+    }
     fn gen_codes(&self, n: usize) -> Vec<String> {
         let out = Command::new(&self.exe).args(["gen-code", "-n", &n.to_string(), "--note", "mobile-test", "--codes"]).arg(&self.codes).output().unwrap();
         assert!(out.status.success());
@@ -100,7 +115,7 @@ fn wait_on(hs: &[&Handle], what: &str, mut f: impl FnMut() -> bool) {
         if t.elapsed() >= Duration::from_secs(15) {
             for (i, h) in hs.iter().enumerate() {
                 let s = snap(h);
-                eprintln!("phone {i}: screen={} error={} users={}\nchat={:#}", s["screen"], s["error"], s["users"], s["chat"]);
+                eprintln!("phone {i}: screen={} error={} users={}\nroom={:#}\nchat={:#}", s["screen"], s["error"], s["users"], s["room"], s["chat"]);
             }
             panic!("timed out waiting for {what}");
         }
@@ -159,8 +174,8 @@ fn two_phones_login_join_and_chat() {
     b.cmd(Cmd::SetShareP2pOnly { on: false }).unwrap();
 
     // 频道消息：加密通道建立前会报「还没准备好」，重试到能发
-    wait("channel chat sent", || a.cmd(Cmd::Chat { text: "你好，乙".into(), reply: None }).is_ok());
-    wait("channel chat received", || snap(&b)["chat"].as_array().unwrap().iter().any(|l| l["text"] == "你好，乙" && l["from"] == "手机甲" && l["mine"] == false));
+    wait("channel chat sent", || a.cmd(Cmd::Chat { text: "你好，乙".into(), reply: None, all: false }).is_ok());
+    wait("channel chat received", || snap(&b)["room"].as_array().unwrap().iter().any(|l| l["text"] == "你好，乙" && l["from"] == "手机甲" && l["mine"] == false));
 
     // 私聊
     wait("dm sent", || b.cmd(Cmd::Dm { to: ida as u32, text: "收到".into(), reply: None }).is_ok());
@@ -260,8 +275,8 @@ fn switching_devices_needs_trust_once() {
     };
     // 加密通道刚（重新）建立时也只发一次，必须到（第 108-1 项）
     let chat_arrives = |a: &Handle, text: &str| {
-        a.cmd(Cmd::Chat { text: text.into(), reply: None }).unwrap();
-        wait(text, || snap(&b)["chat"].as_array().unwrap().iter().any(|l| l["text"] == text && l["from"] == "甲"));
+        a.cmd(Cmd::Chat { text: text.into(), reply: None, all: false }).unwrap();
+        wait(text, || snap(&b)["room"].as_array().unwrap().iter().any(|l| l["text"] == text && l["from"] == "甲"));
     };
     let changed = |id: u64| snap(&b)["users"].as_array().unwrap().iter().any(|u| u["id"].as_u64() == Some(id) && u["changed"] == true);
     let sign_out = |a: Handle| {
@@ -281,8 +296,8 @@ fn switching_devices_needs_trust_once() {
     let u = snap(&b)["users"].as_array().unwrap().iter().find(|u| u["id"].as_u64() == Some(id)).cloned().unwrap();
     assert_eq!(u["safety"].as_str().unwrap().len(), 30 + 5, "safety code shown");
     assert!(!snap(&b)["my_safety"].as_str().unwrap().is_empty());
-    phone.cmd(Cmd::Chat { text: "暂停时发的".into(), reply: None }).unwrap();
-    let seen = |text: &str| snap(&b)["chat"].as_array().unwrap().iter().any(|l| l["text"] == text);
+    phone.cmd(Cmd::Chat { text: "暂停时发的".into(), reply: None, all: false }).unwrap();
+    let seen = |text: &str| snap(&b)["room"].as_array().unwrap().iter().any(|l| l["text"] == text);
     std::thread::sleep(Duration::from_millis(500));
     assert!(!seen("暂停时发的"), "nothing decrypted while paused");
     b.cmd(Cmd::Trust { user: id as u32 }).unwrap();
@@ -312,7 +327,7 @@ fn first_messages_are_not_lost() {
     let codes = srv.gen_codes(2);
     let addr = format!("127.0.0.1:{}", srv.port);
     let base = std::env::temp_dir().join(format!("voc-mobile-first-dirs-{}", std::process::id()));
-    let texts = |h: &Handle| -> Vec<String> { snap(h)["chat"].as_array().unwrap().iter().filter(|l| l["mine"] == false && l["kind"] == "user").map(|l| l["text"].as_str().unwrap_or("").to_string()).collect() };
+    let texts = |h: &Handle| -> Vec<String> { snap(h)["room"].as_array().unwrap().iter().filter(|l| l["mine"] == false && l["kind"] == "user").map(|l| l["text"].as_str().unwrap_or("").to_string()).collect() };
     let a = session::start(base.join("a"), "zh");
     let mut b = session::start(base.join("b"), "zh");
     let login = |h: &Handle, name: &str, code: &str| h.cmd(Cmd::Login { server: addr.clone(), name: name.into(), code: code.into(), takeover: true }).unwrap();
@@ -325,7 +340,7 @@ fn first_messages_are_not_lost() {
     // 进频道之前发会被拒绝；被接受的那一刻起就必须送到
     let send_now = |h: &Handle, text: String| {
         let t = Instant::now();
-        while let Err(e) = h.cmd(Cmd::Chat { text: text.clone(), reply: None }) {
+        while let Err(e) = h.cmd(Cmd::Chat { text: text.clone(), reply: None, all: false }) {
             assert!(t.elapsed() < Duration::from_secs(15), "chat never accepted: {e} (screen {}, error {})", snap(h)["screen"], snap(h)["error"]);
             std::thread::sleep(Duration::from_millis(2));
         }
@@ -335,13 +350,15 @@ fn first_messages_are_not_lost() {
     login(&b, "乙", &codes[1]);
     join(&a);
     join(&b);
-    wait("a sees b", || snap(&a)["users"].as_array().unwrap().len() == 2);
+    // 「本频道」只发给那时已经在频道里的人：互相看得到对方进来了再开始
+    let sees = |h: &Handle, name: &str| snap(h)["users"].as_array().unwrap().iter().any(|u| u["name"] == name && u["channel"].is_u64());
+    wait_on(&[&a, &b], "both in the channel", || sees(&b, "甲") && sees(&a, "乙"));
     for k in 1..=8 {
         send_now(&a, format!("甲 {k}"));
         send_now(&b, format!("乙 {k}"));
     }
     let want = |n: &str| (1..=8).map(|k| format!("{n} {k}")).collect::<Vec<_>>();
-    wait("all of the first messages", || texts(&a).len() >= 8 && texts(&b).len() >= 8);
+    wait_on(&[&a, &b], "all of the first messages", || texts(&a).len() >= 8 && texts(&b).len() >= 8);
     assert_eq!((texts(&a), texts(&b)), (want("乙"), want("甲")));
 
     // 新会话立即发第一条，连做 5 次
@@ -354,7 +371,7 @@ fn first_messages_are_not_lost() {
         send_now(&b, format!("重连 {k}"));
         wait("first message of a new session", || texts(&a).last().map(String::as_str) == Some(format!("重连 {k}").as_str()));
         assert_eq!(texts(&a).len(), 8 + k);
-        assert!(!snap(&b)["chat"].as_array().unwrap().iter().any(|l| l["text"].as_str().is_some_and(|t| t.contains("没有送到"))));
+        assert!(!snap(&b)["room"].as_array().unwrap().iter().any(|l| l["text"].as_str().is_some_and(|t| t.contains("没有送到"))));
     }
     let _ = std::fs::remove_dir_all(&base);
 }
@@ -382,18 +399,21 @@ fn chat_features_between_phones() {
     let idb = snap(&b)["me"].as_u64().unwrap();
     a.cmd(Cmd::Join { channel: ch }).unwrap();
     b.cmd(Cmd::Join { channel: ch }).unwrap();
-    wait_on(&[&a, &b], "names", || snap(&b)["users"].as_array().unwrap().iter().any(|u| u["name"] == "甲") && snap(&a)["users"].as_array().unwrap().iter().any(|u| u["name"] == "乙"));
+    // 互相看得到对方在频道里才算数：「本频道」只发给那时已经在频道里的人
+    let sees = |h: &Handle, name: &str| snap(h)["users"].as_array().unwrap().iter().any(|u| u["name"] == name && u["channel"] == ch);
+    wait_on(&[&a, &b], "both in the channel", || sees(&b, "甲") && sees(&a, "乙"));
 
-    let line = |h: &Handle, pred: &dyn Fn(&Value) -> bool| snap(h)["chat"].as_array().unwrap().iter().find(|l| pred(l)).cloned();
-    let key = |l: &Value| (l["key"][0].as_u64().unwrap() as u32, l["key"][1].as_u64().unwrap());
+    let line = |h: &Handle, pred: &dyn Fn(&Value) -> bool| snap(h)["room"].as_array().unwrap().iter().find(|l| pred(l)).cloned();
+    // 和界面一样：从 JSON 里取出来，原样传回去
+    let key = |l: &Value| serde_json::from_value::<Key>(l["key"].clone()).unwrap();
 
     // 第一条：加密通道可能还没建好，也只发一次，必须到，而且带编号（第 108-1 项）
-    a.cmd(Cmd::Chat { text: "第一条".into(), reply: None }).unwrap();
+    a.cmd(Cmd::Chat { text: "第一条".into(), reply: None, all: false }).unwrap();
     wait_on(&[&a, &b], "first message", || line(&b, &|l| l["text"] == "第一条" && l["key"].is_array()).is_some());
     let first = key(&line(&b, &|l| l["text"] == "第一条" && l["key"].is_array()).unwrap());
 
     // 回复
-    b.cmd(Cmd::Chat { text: "收到".into(), reply: Some(first) }).unwrap();
+    b.cmd(Cmd::Chat { text: "收到".into(), reply: Some(first), all: false }).unwrap();
     wait_on(&[&a, &b], "reply", || line(&a, &|l| l["text"] == "收到").is_some_and(|l| l["reply"]["name"] == "甲" && l["reply"]["text"] == "第一条"));
 
     // 编辑
@@ -405,7 +425,7 @@ fn chat_features_between_phones() {
     wait_on(&[&a, &b], "reaction", || line(&a, &|l| l["text"] == "第一条（改）").is_some_and(|l| l["reactions"][0][0] == "👍" && l["reactions"][0][1][0].as_u64() == Some(idb)));
 
     // 投票：乙投第 2 项，甲结束
-    a.cmd(Cmd::Poll { question: "今晚打哪个".into(), options: vec!["甲图".into(), "乙图".into()], multi: false, to: None }).unwrap();
+    a.cmd(Cmd::Poll { question: "今晚打哪个".into(), options: vec!["甲图".into(), "乙图".into()], multi: false, to: None, all: false }).unwrap();
     wait_on(&[&a, &b], "poll", || line(&b, &|l| l["poll"]["question"] == "今晚打哪个").is_some());
     let poll = key(&line(&b, &|l| l["poll"]["question"] == "今晚打哪个").unwrap());
     b.cmd(Cmd::Vote { key: poll, choices: vec![1], to: None }).unwrap();
@@ -414,9 +434,9 @@ fn chat_features_between_phones() {
     wait_on(&[&a, &b], "poll closed", || line(&b, &|l| l["key"][1].as_u64() == Some(poll.1)).is_some_and(|l| l["poll"]["closed"] == true));
 
     // 小命令
-    a.cmd(Cmd::Chat { text: "/roll 2d6".into(), reply: None }).unwrap();
+    a.cmd(Cmd::Chat { text: "/roll 2d6".into(), reply: None, all: false }).unwrap();
     wait_on(&[&a, &b], "roll", || line(&b, &|l| l["text"].as_str().is_some_and(|t| t.contains("🎲") && t.contains("2d6"))).is_some());
-    assert!(a.cmd(Cmd::Chat { text: "/nope".into(), reply: None }).is_err(), "unknown command is not sent");
+    assert!(a.cmd(Cmd::Chat { text: "/nope".into(), reply: None, all: false }).is_err(), "unknown command is not sent");
 
     // 撤回
     a.cmd(Cmd::Recall { key: first, to: None }).unwrap();
@@ -437,7 +457,7 @@ fn chat_features_between_phones() {
     assert!(!pick.exists(), "temporary file removed after reading");
     wait_on(&[&a, &b], "image received", || line(&b, &|l| l["kind"] == "image").is_some_and(|l| l["image"]["state"] == "ready" && l["image"]["width"] == 64));
     let img = key(&line(&b, &|l| l["kind"] == "image").unwrap());
-    let got = b.cmd(Cmd::Image { from: img.0, id: img.1 }).unwrap();
+    let got = b.cmd(Cmd::Image { key: img }).unwrap();
     assert_eq!(voc_proto::e2e::unb64(got["b64"].as_str().unwrap()).unwrap(), png, "image bytes match end to end");
     wait_on(&[&a, &b], "sender sees sent", || line(&a, &|l| l["kind"] == "image").is_some_and(|l| l["image"]["state"] == "ready"));
 
@@ -570,5 +590,132 @@ fn settings_survive_damage_and_report_failed_saves() {
     assert!(s["error"].is_string(), "the user is told");
     assert!(std::fs::read_dir(dir.join("VOC")).unwrap().flatten().any(|e| e.file_name().to_string_lossy().contains(".broken-")));
     drop(h);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// 第 110-C-16 条：「本频道」只有频道里的人收得到，「大家」所有人都收得到；未读、主题、头像颜色、谁进来了
+#[test]
+fn channel_chat_stays_in_the_channel() {
+    let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    std::env::set_var("VOC_TEST_NO_AUDIO", "1");
+    std::env::set_var("VOC_NO_LOG", "1");
+    let Some(srv) = start_server("rooms") else {
+        eprintln!("skip: voc-server not built");
+        return;
+    };
+    let codes = srv.gen_codes(3);
+    let addr = format!("127.0.0.1:{}", srv.port);
+    let base = std::env::temp_dir().join(format!("voc-mobile-rooms-dirs-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let hs: Vec<Handle> = ["a", "b", "c"].iter().map(|d| session::start(base.join(d), "zh")).collect();
+    for (h, (name, code)) in hs.iter().zip(["甲", "乙", "丙"].iter().zip(&codes)) {
+        h.cmd(Cmd::Login { server: addr.clone(), name: name.to_string(), code: code.clone(), takeover: false }).unwrap();
+    }
+    let (a, b, c) = (&hs[0], &hs[1], &hs[2]);
+    let all = [a, b, c];
+    let names = |h: &Handle| -> Vec<String> { snap(h)["users"].as_array().unwrap().iter().map(|u| u["name"].as_str().unwrap().to_string()).collect() };
+    wait_on(&all, "everyone knows everyone", || all.iter().all(|h| ["甲", "乙", "丙"].iter().all(|n| names(h).iter().any(|x| x == n))));
+    assert!(a.cmd(Cmd::Chat { text: "没进频道".into(), reply: None, all: false }).is_err(), "no channel to send to");
+    let chans = snap(a)["channels"].as_array().unwrap().iter().map(|c| c["id"].as_u64().unwrap() as u32).collect::<Vec<_>>();
+    a.cmd(Cmd::Join { channel: chans[0] }).unwrap();
+    wait_on(&all, "a joined", || !snap(a)["users"].as_array().unwrap().iter().find(|u| u["id"] == snap(a)["me"]).unwrap()["channel"].is_null());
+    b.cmd(Cmd::Join { channel: chans[0] }).unwrap();
+
+    let has = |h: &Handle, place: &str, text: &str| snap(h)[place].as_array().unwrap().iter().any(|l| l["text"] == text);
+    wait_on(&all, "a is told that b came in", || has(a, "room", "乙 进来了"));
+    assert!(!has(b, "room", "甲 进来了"), "people already there are not announced");
+
+    wait_on(&all, "channel message", || a.cmd(Cmd::Chat { text: "只给频道".into(), reply: None, all: false }).is_ok());
+    wait_on(&all, "b gets it", || has(b, "room", "只给频道"));
+    // 大家：没进频道的丙也能发、能收
+    c.cmd(Cmd::Chat { text: "给大家".into(), reply: None, all: true }).unwrap();
+    wait_on(&all, "everyone gets it", || [a, b].iter().all(|h| has(h, "chat", "给大家")));
+    assert!(!has(a, "room", "给大家") && !has(b, "chat", "只给频道"));
+    assert!(!snap(c).to_string().contains("只给频道"), "outside the channel: not delivered at all");
+    assert!(snap(c)["room"].as_array().unwrap().is_empty());
+    let unread = |h: &Handle| (snap(h)["unread_room"].as_u64().unwrap(), snap(h)["unread_all"].as_u64().unwrap());
+    assert_eq!(unread(b), (1, 1));
+    b.cmd(Cmd::ReadChat { all: false }).unwrap();
+    assert_eq!(unread(b), (0, 1));
+    b.cmd(Cmd::ReadChat { all: true }).unwrap();
+    assert_eq!((unread(b), unread(c)), ((0, 0), (0, 0)), "my own message is not unread");
+
+    // 在「大家」里回应丙的消息：按编号找得到在哪段聊天
+    let key = |h: &Handle, place: &str, text: &str| {
+        let s = snap(h);
+        let l = s[place].as_array().unwrap().iter().find(|l| l["text"] == text).cloned().unwrap();
+        serde_json::from_value::<Key>(l["key"].clone()).unwrap()
+    };
+    a.cmd(Cmd::React { key: key(a, "chat", "给大家"), emoji: "👍".into(), on: true, to: None }).unwrap();
+    wait_on(&all, "reaction in everyone", || snap(c)["chat"].as_array().unwrap().iter().any(|l| l["text"] == "给大家" && l["reactions"][0][0] == "👍"));
+
+    // 乙走了：甲看到一行提示，还能撤回发给他的那条
+    b.cmd(Cmd::Leave).unwrap();
+    wait_on(&all, "a is told that b left", || has(a, "room", "乙 走了"));
+    a.cmd(Cmd::Recall { key: key(a, "room", "只给频道"), to: None }).unwrap();
+    b.cmd(Cmd::Join { channel: chans[0] }).unwrap();
+    wait_on(&all, "recalled for someone who left", || has(b, "room", "甲 撤回了一条消息"));
+    assert!(!has(b, "room", "只给频道"));
+
+    // 头像颜色：同一个频道里不重复；三个人在每台手机上都有颜色
+    let hue = |h: &Handle, n: &str| snap(h)["users"].as_array().unwrap().iter().find(|u| u["name"] == n).unwrap()["hue"].as_u64().unwrap();
+    assert_ne!(hue(a, "甲"), hue(a, "乙"));
+
+    // 主题：默认黑白、跟系统；选过的重开还在；乱写的回到默认
+    assert_eq!((snap(a)["theme"].clone(), snap(a)["mode"].clone()), (serde_json::json!(2), serde_json::json!(0)));
+    a.cmd(Cmd::Theme { id: 7, mode: 2 }).unwrap();
+    b.cmd(Cmd::Theme { id: 99, mode: 9 }).unwrap();
+    assert_eq!((snap(b)["theme"].clone(), snap(b)["mode"].clone()), (serde_json::json!(2), serde_json::json!(2)));
+    drop(hs);
+    let a = session::start(base.join("a"), "zh");
+    assert_eq!((snap(&a)["theme"].clone(), snap(&a)["mode"].clone()), (serde_json::json!(7), serde_json::json!(2)));
+    drop(a);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+/// 第 110-C-15 条：断线时频道和人照旧显示，连上后自动回到原来的频道；断线时点了离开就不再回去
+#[test]
+fn the_screen_stays_while_reconnecting() {
+    let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    std::env::set_var("VOC_TEST_NO_AUDIO", "1");
+    std::env::set_var("VOC_NO_LOG", "1");
+    let Some(mut srv) = start_server("again") else {
+        eprintln!("skip: voc-server not built");
+        return;
+    };
+    let codes = srv.gen_codes(1);
+    let base = std::env::temp_dir().join(format!("voc-mobile-again-dirs-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let a = session::start(base.join("a"), "zh");
+    a.cmd(Cmd::Login { server: format!("127.0.0.1:{}", srv.port), name: "甲".into(), code: codes[0].clone(), takeover: false }).unwrap();
+    wait("signed in", || snap(&a)["screen"] == "main" && !snap(&a)["channels"].as_array().unwrap().is_empty());
+    let ch = snap(&a)["channels"][0]["id"].as_u64().unwrap();
+    a.cmd(Cmd::Join { channel: ch as u32 }).unwrap();
+    let mine = || {
+        let s = snap(&a);
+        s["users"].as_array().unwrap().iter().find(|u| u["id"] == s["me"]).and_then(|u| u["channel"].as_u64())
+    };
+    wait("in the channel", || mine() == Some(ch));
+    for leave in [false, true] {
+        srv.stop();
+        wait("connection lost", || snap(&a)["screen"] == "reconnecting");
+        assert_eq!(mine(), Some(ch), "still shown in the channel");
+        assert!(!snap(&a)["channels"].as_array().unwrap().is_empty() && !snap(&a)["server_name"].as_str().unwrap().is_empty());
+        if leave {
+            a.cmd(Cmd::Leave).unwrap();
+            assert_eq!(mine(), None);
+        }
+        srv.start_again();
+        wait("connected again", || snap(&a)["screen"] == "main");
+        if !leave {
+            assert_eq!(mine(), Some(ch), "never shown outside the channel in between");
+            assert!(snap(&a)["room"].as_array().unwrap().iter().any(|l| l["text"] == "已重新连接"));
+        } else {
+            std::thread::sleep(Duration::from_millis(400));
+            assert_eq!(mine(), None, "does not go back after leaving");
+        }
+    }
+    a.cmd(Cmd::Logout).unwrap();
+    drop(a);
     let _ = std::fs::remove_dir_all(&base);
 }
