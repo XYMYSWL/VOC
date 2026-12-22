@@ -18,7 +18,7 @@ publish_to: 'none' # Remove this line if you wish to publish to pub.dev
 # of the product and file versions while build-number is used as the build suffix.
 # versionCode / iOS build 号 = 100000 + 主×10000 + 次×100 + 修订（第 102 项：版本从 7.x 改回 0.7.x 后保证一直变大；
 # 安卓按 ABI 分包时 Flutter 再加 ABI×1000，arm64 是 +2000）
-version: 0.7.2+100702
+version: 0.7.3+100703
 
 environment:
   sdk: ^3.14.3

@@ -5,7 +5,7 @@ members = ["crates/voc-i18n", "crates/voc-proto", "crates/voc-server", "crates/v
 exclude = ["crates/deep_filter"]
 
 [workspace.package]
-version = "0.7.2"
+version = "0.7.3"
 edition = "2021"
 license = "MIT"
 repository = "https://github.com/XYMYSWL/VOC"

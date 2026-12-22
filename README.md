@@ -17,16 +17,16 @@
 - 🎵 **Music**: stream one app's audio (a music player, for example) to the channel; everyone sets their own volume. Lost music and voice packets are resent by the server, and the playback buffer adapts to the network and stretches audio without changing pitch when it runs low, so it doesn't stutter
 - 📷 **Camera · drawing · remote control**: share your camera, or overlay it in a corner of your screen share (picture in picture); viewers can circle, draw arrows or use a laser pointer on a shared screen (shown only on the sharer's screen, not recorded into the video); with the sharer's approval a viewer can control the mouse and keyboard (Ctrl+Alt+Esc takes it back at any time); people who aren't watching see a thumbnail on the card
 - 🎙 **Audio processing**: AI noise suppression (RNNoise), echo cancellation (works with speakers), keyboard / mouse click suppression; auto sensitivity (no threshold to tune) or push to talk; stereo microphone (singing, instruments; noise suppression and echo cancellation optional)
-- 💬 **Chat**: edit (marked "edited"), reply, unsend, reactions, polls, /roll /coin /pick; avatars, online / away / do-not-disturb, name colors and titles (all sent only end-to-end encrypted)
-- 🎮 **Gaming**: automatic game mode when a fullscreen game is in front (uses less GPU); shotcaller mode turns everyone else down while the shotcaller talks; signal bars and a 10-minute network graph show who's lagging
+- 💬 **Chat**: "Channel" is only for people in your voice channel, "Everyone" goes to all people on the server, and direct messages stay between two people; edit (marked "edited"), reply, unsend, reactions, polls, /roll /coin /pick; avatars, online / away / do-not-disturb, name colors and titles (all sent only end-to-end encrypted)
+- 🎮 **Gaming**: automatic game mode when a fullscreen game is in front (uses less GPU); shotcaller mode turns everyone else down while the shotcaller talks; signal bars on each person's card and a 10-minute network graph show who's lagging
 - 🛡 **Censorship resistant**: traffic looks like random bytes and probes get no response; falls back to TCP when UDP is blocked
 - 📶 **Made for weak connections**: low bandwidth mode (works on a phone hotspot) and a network check that tells you where the problem is and how to fix it
 - 🔑 **Access codes**: only people with a code can join, and codes can be revoked at any time; invites / QR codes fill everything in; signing in with the same code on a second device asks first
 - 🛠 **Channel management**: admins and channel creators can rename, delete and reorder channels (kept across restarts)
-- 📱 **Android and iPhone (beta)**: voice, chat and DMs (replies, reactions, photos, polls), screen and camera sharing, and watching shares from your phone, with direct (P2P) connections like on a computer; voice keeps going with the screen off ([details](#phones-beta))
+- 📱 **Android and iPhone (beta)**: voice, chat and DMs (replies, reactions, photos, polls), sharing your screen (with the phone's own sound) and camera, and watching shares (zoom, landscape full screen), with direct (P2P) connections like on a computer; voice keeps going with the screen off ([details](#phones-beta))
 - ⬆ **One-click install and one-click updates**; the server can update itself daily, or run in Docker
 - 🌐 **English / 中文 / 日本語 interface**: follows the Windows display language by default; switch any time in Settings → Appearance (or at the top right of the sign-in screen)
-- 🎨 **Make it yours**: VOC's own icon set in 4 styles (outline, duotone, solid, tiles) × 6 color schemes (match theme, colorful, neon, sunset, mono, custom); 4 color themes in light and dark; compact density, icons-only buttons; a voice ring around whoever is talking
+- 🎨 **Make it yours**: 8 themes (Mono, Pine, Mist, Cobalt, Terminal, Studio, Plum, Frost), each in light and dark, following Windows by default; people, the shared picture and chat are visible at the same time, the main buttons always sit in one row at the bottom, and both side columns can be resized or collapsed; VOC's own icon set comes in other styles (outline, duotone, solid, tiles) and 6 color schemes; interface size, chat font size and list density are adjustable
 
 ## Quick start
 
@@ -70,7 +70,13 @@ Download [**`VOC-Setup.exe`**](https://github.com/XYMYSWL/VOC/releases/latest) a
 
 #### Phones (beta)
 
-The Android and iPhone apps can join voice channels, chat in channels and DMs (reply, edit, unsend, reactions, photos, polls, /roll), share the screen or camera (with a preview of yourself), watch someone's share, and choose direct (P2P) connections per person. They are still in beta and mostly tested in emulators, so expect rough edges. Music, drawing, remote control and most settings are desktop-only for now.
+The Android and iPhone apps have three tabs at the bottom:
+
+- **Channels**: join a voice channel. Inside, share your screen (with the phone's own sound) or camera (you see yourself, and can flip between front and back), or watch someone's share (pinch to zoom, landscape full screen). Tap an avatar to set that person's volume, pick a route or send a DM.
+- **Messages**: channel chat, Everyone and DMs, with replies, editing, unsend, reactions, photos, polls and /roll.
+- **Me**: the 8 themes, language, input mode, noise suppression, sensitivity, direct (P2P) connections and your safety code.
+
+They are still in **beta** and mostly tested in emulators, so expect rough edges. Playing music, drawing, remote control, sending files and managing channels are desktop-only for now.
 
 - **Android**: download `VOC-Android.apk` from [Releases](https://github.com/XYMYSWL/VOC/releases/latest), open it and allow installing apps from that source. Needs Android 8.0 or later on a 64-bit ARM phone.
 - **iPhone**: VOC isn't on the App Store. Download `VOC-iOS-unsigned.ipa` and install it with [AltStore](https://altstore.io) or [Sideloadly](https://sideloadly.io) using your own Apple ID. With a free Apple ID the app has to be re-signed every 7 days. Needs iOS 15 or later.
@@ -78,47 +84,54 @@ The Android and iPhone apps can join voice channels, chat in channels and DMs (r
 
 ### 3. Join a channel
 
-Enter the **server address**, a **nickname** and your **access code** (if you got an invite, just paste it into "Server address" and everything is filled in) → sign in → click a voice channel on the left to start talking.
+Open VOC, enter a **nickname**, paste the **invite code** your friend sent you and click **Join**. Then click a voice channel on the left to start talking.
 
-New installs use "Auto sensitivity", so there's nothing to tune; to set it by hand, switch to "Manual threshold" under **⚙ Settings → Audio**.
+- No invite code? Click "No invite code? Enter the address and access code" and fill in the **server address** and **access code**.
+- Servers you've joined stay under "My servers"; next time just click **Connect**.
+- Sensitivity is automatic by default, so there's nothing to tune; to set it by hand, use **Settings → Audio → Sensitivity**.
 
 ## Common tasks
 
+The window has three parts: channels and people online on the left, the room in the middle (everyone's avatars and the shared picture), and chat on the right. The main buttons are in one row at the bottom.
+
 | To do this | Do this |
 | --- | --- |
-| Mute / deafen | `Ctrl+M` / `Ctrl+D` (global shortcuts that also work in games and play a tone), or the buttons at the bottom left. Change them under Settings → Keys |
-| Change one person's volume | Right-click their name |
-| Share your screen | **🖥 Share screen** at the bottom left. Pick resolution, frame rate and quality (Standard / High / Ultra), and optionally "Also share computer audio", "Send fewer frames when little changes", "Lower resolution automatically on poor networks", "Lower bitrate early when latency rises" and "Send over P2P direct only" |
-| Watch someone's share | Click **📺 Watch** next to their name. Double-click the picture for full screen, Esc to exit. Switch between "Smoothness first / Latency first" at the top |
-| Play music | **🎵** at the bottom left, then pick an app that's playing sound |
-| Send an image | The image button to the left of the chat box, Ctrl+V to paste a screenshot, or drag it into the window (only people in your channel get it, max 20 MB) |
-| Direct message | Right-click a name → **💬 Direct message**. A tab appears above the chat; click its ✕ to close and wipe it |
-| @mention someone | Type `@` in the chat box and click a name. They get a Windows notification if VOC isn't in front |
-| React to a message | Right-click a message and pick an emoji; pick it again to remove it |
-| Save data while watching | Click **Smooth** (360p) at the top of the viewer, **Original** to switch back |
+| Mute / deafen | **Mute** and **Deafen** at the bottom, or `Ctrl+M` / `Ctrl+D` (global shortcuts that also work in games and play a tone). Change the keys under Settings → Keys |
+| Change volumes | Click someone's avatar: their voice, shared audio and music are separate sliders at the top of their card. Scrolling the mouse wheel over an avatar works too. Everyone at once: the small arrow next to **Deafen**; your own microphone: the small arrow next to **Mute** |
+| Share your screen | **Share screen**: pick a screen or window, pick a quality (Gaming / Web and documents / Save data) and click "Start sharing". Resolution, frame rate, encoding, the route for shared audio, "Send over P2P direct only" and more are under "More options" |
+| Watch someone's share | Click **Watch** on their picture. Double-click the picture for full screen, Esc to exit. Volume, quality and route, pop out into its own window, and full screen are at the bottom right of the picture |
+| Share your camera | **Camera**. To put it on top of your shared screen: Share screen → More options → Add your camera |
+| Play music | **Music**, then pick an app that's playing sound |
+| Chat | Three tabs on the right: **Channel** (only people in this voice channel), **Everyone** (all people on the server) and **DMs**. The **Chat** button at the bottom shows or hides this column |
+| React / reply / edit / unsend | Buttons appear when you point at a message, or right-click it; press ↑ in an empty input box to edit your last message |
+| Send an image | The image button at the right of the input box, Ctrl+V to paste a screenshot, or drag it into the window (only sent to people in your channel or that DM, max 20 MB) |
+| Polls and dice | The poll button at the right of the input box; type `/roll`, `/coin` or `/pick` |
+| DM someone / send a file | Click their avatar → **Direct message** / **Send file**. Closing the DM or VOC wipes it |
+| @mention someone | Type `@` in the input box and click a name. They get a Windows notification if VOC isn't in front |
+| Avatar, status, name color | Click your own avatar at the bottom left to switch online / away / do not disturb; avatar, title and name color are under Settings → Profile |
+| Draw on someone's screen | The pen at the bottom right of the picture: pen, arrow or laser pointer (the sharer must turn on "Let them draw on the picture" under More options) |
+| Remote control | The sharer turns on "Allow remote control" when sharing; the viewer asks with the remote control button at the bottom right of the picture; once approved it works, and Ctrl+Alt+Esc takes it back |
+| Create / rename / delete / reorder channels | The + next to "Voice channels" creates one; right-click a channel to rename, move or delete it (admins or the channel's creator) |
+| Shotcaller | Click the avatar of someone in the channel → **Make shotcaller** |
+| Big channels | Switch the room to a list at its top right: one person per row, with volume sliders |
+| Theme, light / dark, language | Settings → Appearance; the language can also be changed at the top right of the sign-in screen |
+| Save data while watching | Settings button at the bottom right of the picture → Quality → **Smooth** (360p), **Original** to switch back |
 | Slow network / limited data | Settings → Network → **Low bandwidth mode** |
 | Troubleshoot the network | Settings → Network → **Network check** (UDP reachability, latency and loss, NAT type, NAT probe port, router port mapping, with suggestions). Exported diagnostics include video loss recovery stats and recent logs (teammates appear only as numbers, with an optional number ↔ nickname list) |
-| Find the log file | Settings → About → Diagnostics shows the path, with "Open log folder" and "Copy log path". Portable version: the `logs` folder next to the program. Installed version: `%LOCALAPPDATA%\Packages\VOC.VoiceChat_v6je519s3qkf6\LocalCache\Local\VOC` |
-| See how much data you've used | Settings → Network: data sent / received this session (since sign-in) |
-| Server status | `sudo voc status` on the server: who's online, who's sharing, forwarding bandwidth, NAT probe port |
-| Push to talk | Settings → Keys → Input mode → Push to talk (a keyboard key or mouse side button; works in games too) |
+| Network graph | Settings → Network (to the server); click someone's avatar → Route → Network graph, last 10 minutes (between you) |
+| See how much data you've used | Settings → Network → Advanced → Data this session (since sign-in: voice, screen sharing and images, sent / received) |
+| Push to talk | Settings → Audio → Input mode → Push to talk; choose the key under Settings → Keys (a keyboard key or mouse side button; works in games too) |
 | Pick a GPU / hardware or software decoding | Settings → Video |
-| Hide your IP | Settings → Network → turn off "P2P direct connection", or right-click someone and check "Never reveal IP" to hide it from just them |
-| Route to one person | Right-click their name: choose the voice route (Auto / Force direct / Via server / relayed by a teammate; applies in both directions) and the video route separately. Changing one doesn't affect anyone else |
+| Hide your IP | Settings → Network → turn off "P2P direct connection". To hide it from one person only: click their avatar → Route → "Never reveal IP" |
+| Route to one person | Click their avatar → **Route**: choose the voice route (Auto / Force direct / Via server / relayed by a teammate; applies in both directions) and the video route separately. Changing one doesn't affect anyone else |
+| Switch servers / disconnect | Click the server name at the top left |
 | Close the window but stay in voice | ✕ minimizes to the system tray; right-click the tray icon to mute, deafen or quit |
 | Start with Windows | Settings → About → Start with Windows (signs in and rejoins your last channel) |
-| Change the language | Settings → Appearance → Language, or the selector at the top right of the sign-in screen |
-| Edit / poll / dice | Right-click your message → ✏ Edit (or press ↑ in an empty input box); 📊 to the left of the chat box starts a poll; type `/roll`, `/coin` or `/pick` |
-| Avatar, status, name color | Settings → Profile; click your own avatar at the bottom left to switch online / away / do not disturb |
-| Share your camera | 🖥 Share screen → What to share → Camera |
-| Draw on someone's screen | ✏ at the top of the viewer, then pen / arrow / laser pointer (the sharer must allow it in the Share window) |
-| Remote control | The sharer turns on "Let viewers request remote control" in the Share window; the viewer clicks 🕹 at the top of the viewer to ask; once approved it works, and Ctrl+Alt+Esc takes it back |
-| Rename / delete channels, shotcaller | Right-click a channel (admins or the channel's creator); right-click someone in the channel → Make shotcaller |
-| Big channels | Switch the voice room to "List" at the top right |
-| Network graph | Settings → Network (to the server); right-click someone → 📈 Network graph (between you) |
-| Update | Click **⬆ New** in the top bar when it appears. If GitHub is unreachable, mirrors in mainland China are used automatically; check Settings → About → "Faster updates in mainland China" to always prefer them |
+| Find the log file | Settings → About → Log file: "Open folder" and "Copy path". Portable version: the `logs` folder next to the program. Installed version: `%LOCALAPPDATA%\Packages\VOC.VoiceChat_v6je519s3qkf6\LocalCache\Local\VOC` |
+| Server status | `sudo voc status` on the server: who's online, who's sharing, forwarding bandwidth, NAT probe port |
+| Update | Click "Update to …" when it appears at the top of the left column. If GitHub is unreachable, mirrors are used automatically; turn on Settings → About → "Faster updates in mainland China" to always prefer them |
 
-Status under a name: **⇄ 23 ms** direct · **⇄ punching 3s** / **no direct link · via server** / other hole punching states · **↪ via someone 62 ms** relayed by that teammate (hover to compare with the server route) · **🔁 relaying A ↔ B** you're relaying for teammates · **⇄ Voice temporarily via server** they didn't hear you, so voice goes through the server for now · **🎵 app name** playing music. Right-click a name to see how long it takes to hear them.
+The signal bars at the top right of a person's card show the connection between you and them. You can ignore them most of the time; when it gets bad, the latency or loss is written next to them. Point at them to see which way the voice goes: direct, relayed by a teammate, or via the server.
 
 ## Requirements
 
