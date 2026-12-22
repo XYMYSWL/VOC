@@ -190,6 +190,9 @@ pub struct Chat2 {
     /// 投票 / 小命令的结果（第 98-55 / 98-56 项）。旧版本不认识，只显示 text 里的文字说明
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub special: Option<Special>,
+    /// 只发给这个语音频道里的人（第 110-C-16 条）；没有 = 发给服务器上所有人。旧版本不认识，照常显示在一起
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ch: Option<u32>,
 }
 
 /// 特殊消息（第 98-55 / 98-56 项）
@@ -263,6 +266,9 @@ pub enum MsgCtl {
         upto: u64,
         #[serde(default)]
         dm: bool,
+        /// 看的是哪里：[`READ_ALL`] = 大家，其他 = 那个语音频道；没有 = 旧版本（两处在一起显示，都算看过）
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        ch: Option<u32>,
     },
     /// 发送者改了自己的消息 (我, id)，显示「已编辑」（第 98-43 项）。只发给公告过 [`FEATURE_MSG3`] 的人
     Edit {
@@ -286,6 +292,9 @@ pub enum MsgCtl {
         dm: bool,
     },
 }
+
+/// [`MsgCtl::Read`] 的 ch：看的是「大家」（频道编号从 1 开始）
+pub const READ_ALL: u32 = 0;
 
 impl MsgCtl {
     /// 私聊里的
@@ -741,11 +750,13 @@ mod tests {
             dm: true,
             reply: Some(super::ReplyRef { from: 2, id: 5, name: "a\nb".into(), text: "x".repeat(100) }),
             special: None,
+            ch: Some(3),
         };
         let json = serde_json::to_string(&new).unwrap();
         let o: OldChat2 = serde_json::from_str(&json).unwrap();
         assert_eq!((o.id, o.text.as_str()), (6, "ok"));
         let back: super::Chat2 = serde_json::from_str(&json).unwrap();
+        assert_eq!((back.ch, old.ch), (Some(3), None), "只发给本频道的标记；旧消息没有");
         let r = back.reply.unwrap().sanitized();
         assert_eq!(r.name, "a b");
         assert_eq!(r.text.chars().count(), super::REPLY_SNIPPET);
@@ -755,7 +766,7 @@ mod tests {
     #[test]
     fn special_messages_sanitize_and_fall_back() {
         let poll = super::Special::Poll { question: "今晚\n打哪个图".into(), options: vec!["A".into(), " ".into(), "B".into()], multi: true };
-        let msg = super::Chat2 { id: 1, text: "📊 投票".into(), dm: false, reply: None, special: Some(poll) };
+        let msg = super::Chat2 { id: 1, text: "📊 投票".into(), dm: false, reply: None, special: Some(poll), ch: None };
         let json = serde_json::to_string(&msg).unwrap();
         #[derive(serde::Deserialize)]
         struct Old {
@@ -783,11 +794,11 @@ mod tests {
 
     #[test]
     fn msg_ctl_json() {
-        for c in [super::MsgCtl::Recall { id: 7, dm: true }, super::MsgCtl::Read { upto: 9, dm: false }] {
+        for c in [super::MsgCtl::Recall { id: 7, dm: true }, super::MsgCtl::Read { upto: 9, dm: false, ch: Some(3) }] {
             let j = serde_json::to_string(&c).unwrap();
             assert_eq!(serde_json::from_str::<super::MsgCtl>(&j).unwrap(), c);
         }
-        assert_eq!(serde_json::from_str::<super::MsgCtl>(r#"{"t":"Read","upto":3}"#).unwrap(), super::MsgCtl::Read { upto: 3, dm: false });
+        assert_eq!(serde_json::from_str::<super::MsgCtl>(r#"{"t":"Read","upto":3}"#).unwrap(), super::MsgCtl::Read { upto: 3, dm: false, ch: None });
     }
     use super::*;
 

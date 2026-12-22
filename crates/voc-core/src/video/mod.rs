@@ -25,6 +25,8 @@ mod share;
 #[cfg(windows)]
 pub use share::*;
 mod ext;
+mod srcthumb;
+pub use srcthumb::{source_thumb, Thumb, ThumbSource};
 pub use ext::ExtSharer;
 
 /// 手机版能解的格式（第 100 项）：手机端启动时按系统的硬件解码器设好；没设就只有 H.264

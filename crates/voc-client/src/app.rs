@@ -6,7 +6,7 @@ use crate::net::{self, Conn, NetEvent};
 use crate::video::{self, ShareConfig, Sharer, View};
 use crate::voice::{self, PeerQuality, VoiceState};
 use eframe::egui;
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use voc_proto::e2e::Identity;
 use voc_proto::{ChannelInfo, ClientMsg, E2eEntry, ServerMsg, UserInfo};
 use serde::{Deserialize, Serialize};
@@ -19,10 +19,20 @@ mod chanadmin;
 mod chatx;
 pub(crate) mod cfgstore;
 mod nethist;
+mod pops;
 mod profile;
 mod remote;
+mod room;
+mod settings;
+mod sharedlg;
 mod sharex;
+mod shell;
+mod login;
+mod talk;
 mod ui;
+mod viewer;
+
+use talk::{ChatLog, LastMsg, Tab, Where};
 
 #[derive(Serialize, Deserialize)]
 #[serde(default)]
@@ -91,8 +101,17 @@ struct Persisted {
     read_receipts: bool,
     /// 外观（第 59 项）：0 跟随系统，1 浅色，2 深色
     theme: u8,
-    /// 配色风格（第 63 项）：theme::STYLES 的下标
+    /// 0.7.2 及以前的 4 套配色：只用来换算成 skin（见 migrate_skin），新版本不再改它
     palette: u8,
+    /// 主题（第 110 项）：theme::THEMES 的下标；None = 从旧版本升级上来，还没换算过
+    skin: Option<u8>,
+    /// 左栏、聊天栏的宽度（用户拖过才有；双击分隔线恢复自动，第 110-D-27 项）
+    side_w: Option<f32>,
+    chat_w: Option<f32>,
+    /// 左栏收成窄条
+    side_strip: bool,
+    /// 聊天栏开着（第 110 项：语音房间和聊天同时看得到）
+    chat_open: bool,
     /// 毛玻璃效果（第 59 项，默认关）：窗口背景用 Windows 11 的云母，弹框后面的画面模糊
     glass: bool,
     /// 全局快捷键：闭麦 / 静音（游戏里也有效）
@@ -167,7 +186,7 @@ struct Persisted {
     device_name: String,
     /// 指挥说话时，其他人的声音压低多少 dB（第 98-26 项；0 = 不压）
     commander_duck_db: f32,
-    /// 图标样式（第 99-2 项）：0 线条，1 双色（默认），2 实心，3 磁贴
+    /// 图标样式（第 99-2 项）：0 线条，1 双色，2 实心，3 磁贴，4 跟着主题走（默认）
     icon_style: u8,
     /// 图标配色：0 跟随主题（默认），1 多彩，2 霓虹，3 晚霞，4 单色，5 自定义
     icon_pal: u8,
@@ -198,6 +217,19 @@ struct SavedServer {
 }
 
 impl Persisted {
+    /// 从旧版本升级：4 套旧配色换成最接近的新主题；图标样式还是旧默认（双色）的改成跟着主题走（第 110 项）
+    pub(crate) fn migrate_skin(&mut self) {
+        if self.skin.is_none() {
+            self.skin = Some(crate::theme::from_old_palette(self.palette));
+            if self.icon_style == 1 {
+                self.icon_style = crate::icons::FOLLOW;
+            }
+        }
+    }
+    pub(crate) fn skin(&self) -> u8 {
+        self.skin.unwrap_or(crate::theme::DEFAULT)
+    }
+
     /// 按键页上每个动作现在的按键（顺序见 hotkey::ACTIONS）
     pub(crate) fn keys(&self) -> [crate::hotkey::Hotkey; 5] {
         [self.ptt_key, self.mute_key, self.deafen_key, self.share_key, self.pop_key]
@@ -275,6 +307,11 @@ impl Default for Persisted {
             voice_kbps: 96,
             theme: 0,
             palette: 2,
+            skin: None,
+            side_w: None,
+            chat_w: None,
+            side_strip: false,
+            chat_open: true,
             glass: false,
             mute_key: crate::hotkey::default_key(crate::hotkey::MUTE),
             deafen_key: crate::hotkey::default_key(crate::hotkey::DEAFEN),
@@ -316,7 +353,7 @@ impl Default for Persisted {
             game_mode_auto: true,
             device_name: String::new(),
             commander_duck_db: 10.0,
-            icon_style: 1,
+            icon_style: crate::icons::FOLLOW,
             icon_pal: 0,
             icon_custom: [0xFF, 0x8F, 0xB1],
             console_icons_only: false,
@@ -333,6 +370,8 @@ enum ChatLine {
     /// id = (发送者, 编号)，对方是旧版本时没有（不能回应）；reactions = 表情 → 回应的人
     User { from: String, text: String, ts: u64, mine: bool, id: Option<(u32, u64)>, reactions: Vec<(String, Vec<u32>)>, ext: MsgExt },
     System(String),
+    /// 谁进来了 / 走了：连着的几条合成一行（第 110-C-17 条）。tail = 名字后面的话（中文原文，显示时翻译）
+    Moves { who: Vec<String>, tail: String },
     Image(Box<ImageLine>),
     /// 文件传输卡片（第 92 项，只在私聊里）
     File(Box<FileLine>),
@@ -579,7 +618,8 @@ fn apply_image_events(s: &mut Session, events: Vec<crate::images::ImageEvent>, c
         let key = match &ev {
             E::Progress { key, .. } | E::Ready { key, .. } | E::Failed { key, .. } => *key,
         };
-        let mut lines = s.chat.iter_mut().rev().chain(s.dms.iter_mut().flat_map(|t| t.lines.iter_mut().rev()));
+        let rooms = s.rooms.values_mut().flat_map(|l| l.iter_mut().rev());
+        let mut lines = s.chat.iter_mut().rev().chain(rooms).chain(s.dms.iter_mut().flat_map(|t| t.lines.iter_mut().rev()));
         let Some(line) = lines.find_map(|l| match l {
             ChatLine::Image(i) if i.key == key => Some(i),
             _ => None,
@@ -600,7 +640,7 @@ fn apply_image_events(s: &mut Session, events: Vec<crate::images::ImageEvent>, c
     }
 }
 
-struct Session {
+pub(crate) struct Session {
     /// 服务器给的名字（隐藏昵称的人是占位名「成员-XXXX」），按编号；显示用的真名套在 users 里（第 60-6 项）
     server_names: HashMap<u32, String>,
     /// 演示模式下为 None
@@ -618,12 +658,24 @@ struct Session {
     server_name: String,
     channels: Vec<ChannelInfo>,
     users: Vec<UserInfo>,
+    /// 「大家」：服务器上所有人都看得到的聊天
     chat: Vec<ChatLine>,
+    /// 「本频道」：每个语音频道自己的聊天（第 110-C-16 条）
+    rooms: HashMap<u32, Vec<ChatLine>>,
     /// 私聊（按对方昵称）
     dms: Vec<DmThread>,
-    /// 正在看的私聊；None = 频道聊天
-    chat_tab: Option<String>,
+    /// 聊天栏开着哪一页；这一帧看得见的是哪个聊天（收起来、最小化时 None）
+    tab: Tab,
+    viewing: Option<Where>,
+    /// 「本频道」「大家」的未读（私聊的在 DmThread 里）
+    unread: HashMap<Where, u32>,
+    last_msg: Option<LastMsg>,
     chat_input: String,
+    /// 输入框里的字是给哪个聊天写的；别的聊天没发出去的字
+    input_at: Option<Where>,
+    drafts: HashMap<Where, String>,
+    /// 刚走的人叫什么（成员列表里已经没有他了，写「小鱼 走了」要用）
+    gone_names: HashMap<u32, String>,
     new_channel: String,
     /// 用于记住身份的服务器标识（登录时填的地址）
     server_key: String,
@@ -633,6 +685,37 @@ struct Session {
 }
 
 impl Session {
+    fn empty(server_key: String) -> Self {
+        Session {
+            conn: None,
+            server_names: HashMap::new(),
+            restarting: None,
+            resume: None,
+            resuming: None,
+            last_members: None,
+            events: mpsc::channel().1,
+            user_id: 0,
+            server_name: String::new(),
+            channels: Vec::new(),
+            users: Vec::new(),
+            chat: Vec::new(),
+            rooms: HashMap::new(),
+            dms: Vec::new(),
+            tab: Tab::Ch,
+            viewing: None,
+            unread: HashMap::new(),
+            last_msg: None,
+            chat_input: String::new(),
+            input_at: None,
+            drafts: HashMap::new(),
+            gone_names: HashMap::new(),
+            new_channel: String::new(),
+            server_key,
+            e2e: None,
+            features: Vec::new(),
+        }
+    }
+
     fn send(&self, m: ClientMsg) {
         if let Some(c) = &self.conn {
             c.send(m);
@@ -668,17 +751,7 @@ impl Session {
                 let peer = self.users.iter().find(|x| x.id == *id).map(|x| x.name.clone()).unwrap_or_else(|| name.clone());
                 self.dm(&peer).lines.push(line);
             }
-            _ => self.chat.push(line),
-        }
-    }
-
-    /// 收到私聊：没在看这段对话就记一条未读
-    fn push_dm(&mut self, peer: &str, line: ChatLine) {
-        let viewing = self.chat_tab.as_deref() == Some(peer);
-        let t = self.dm(peer);
-        t.lines.push(line);
-        if !viewing {
-            t.unread += 1;
+            _ => self.lines_at(&u.ch.map_or(Where::All, Where::Ch)).push(line),
         }
     }
 
@@ -692,14 +765,6 @@ impl Session {
             return Some(NetEvent::Msg(ServerMsg::E2eBlob { from, blob, ts }));
         }
         self.events.try_recv().ok()
-    }
-
-    /// 频道聊天（None）或某段私聊的消息列表
-    fn lines_for(&mut self, peer: Option<&str>) -> &mut Vec<ChatLine> {
-        match peer {
-            Some(p) => &mut self.dm(p).lines,
-            None => &mut self.chat,
-        }
     }
 
     /// 系统消息里服务器写的占位名换成真名（第 60-6 项；显示时换，真名后到的也能换上）
@@ -722,9 +787,10 @@ impl Session {
     fn on_e2e_entry(&mut self, entry: E2eEntry) {
         let Some(e2e) = &self.e2e else { return };
         let name = entry.name.clone();
-        match e2e.lock().unwrap().on_entry(entry) {
-            Err(why) => self.chat.push(ChatLine::System(format!("⚠ {why}"))),
-            Ok(Trust::Changed) => self.chat.push(ChatLine::System(tr!("⚠ {name} 的加密身份变了：可能换了设备（比如用手机登录），也可能有人冒充。已暂停与其加密通信。点名字旁的 ⚠ 核对安全码，一致后点「信任」。", "name" => name))),
+        let r = e2e.lock().unwrap().on_entry(entry);
+        match r {
+            Err(why) => self.note_here(format!("⚠ {why}")),
+            Ok(Trust::Changed) => self.note_here(tr!("⚠ {name} 的加密身份变了：可能换了设备（比如用手机登录），也可能有人冒充。已暂停与其加密通信。点名字旁的 ⚠ 核对安全码，一致后点「信任」。", "name" => name)),
             Ok(_) => {}
         }
     }
@@ -782,6 +848,8 @@ struct Reconnect {
     pending: Option<Receiver<ConnectResult>>,
     /// 是服务器重启造成的断开（服务器事先通知了）
     server_restart: bool,
+    /// 断线前的界面：连不上的时候照样显示，只在上面提示（第 110-C-15 条）
+    old: Option<Box<Session>>,
 }
 
 /// 第 n 次失败后等多久再试：1、2、5、10、20、30 秒，之后一直 30 秒
@@ -874,6 +942,7 @@ fn wipe_chat(lines: &mut Vec<ChatLine>) {
                 wipe(text);
             }
             ChatLine::System(t) => wipe(t),
+            ChatLine::Moves { who, .. } => who.iter_mut().for_each(wipe),
             ChatLine::Image(i) => {
                 wipe(&mut i.from);
                 i.tex = None; // 释放贴图
@@ -923,6 +992,18 @@ pub struct App {
     verify_id: Option<u32>,
     adding_channel: bool,
     settings_tab: u8,
+    /// 上一帧设置页开着吗（关掉时要收尾）
+    settings_was: bool,
+    /// 每一页的「高级」是不是展开着（按页的编号一位一个）
+    settings_adv: u16,
+    /// 登录页自己的状态
+    login: login::LoginUi,
+    /// 共享窗口里来源的预览图
+    sources: sharedlg::Sources,
+    /// 迷你小窗放在所有窗口上面
+    mini_top: bool,
+    /// 标题栏现在是什么颜色
+    caption: Option<(egui::Color32, egui::Color32)>,
     sfx_seq: u16,
     updater: crate::update::Updater,
     /// 要用这个凭证做断线恢复（下一帧开始，第 37-2 项）
@@ -935,7 +1016,7 @@ pub struct App {
     diag_names: bool,
     log_path_copied: Option<std::time::Instant>,
     /// 断开后保留的聊天（按服务器），只在内存里，关闭 VOC 时清空
-    chat_store: HashMap<String, (Vec<ChatLine>, Vec<DmThread>)>,
+    chat_store: HashMap<String, ChatLog>,
     /// 重连成功后要回到的语音频道
     rejoin: Option<u32>,
     egui_ctx: egui::Context,
@@ -957,8 +1038,17 @@ pub struct App {
     key_edit: Option<KeyEdit>,
     /// 按键页上的一行提示（例如恢复默认时撞了别的键）
     key_note: Option<String>,
-    /// 中间显示语音房间（否则显示文字聊天，第 59 项）；上次看到的语音频道（换频道时自动打开语音房间）
-    room_view: bool,
+    /// 从按钮上方弹出来的小窗：哪一个、按钮在哪（第 110-C-9 条）
+    pop: Option<(shell::Pop, egui::Rect)>,
+    /// 窄窗口：左栏抽屉开着、中间换成了聊天（第 110-C-13 条）
+    drawer: bool,
+    swap_chat: bool,
+    /// 中间放大看谁的共享；是不是因为开始看共享才自动收窄了左栏（第 110-D-24 条）
+    stage: Option<u32>,
+    side_open_watch: bool,
+    /// 没有头像的人用什么颜色（同频道不重复，第 110-C-1 条）
+    ava_colors: profile::AvaColors,
+    /// 上次看到的语音频道（换频道时回到「本频道」）
     room_seen_ch: Option<u32>,
     /// 120 帧共享时上行 / 编码跟不上（第 64 项）：从什么时候开始不够、提醒文字、通知弹过没有
     share_bw_low_since: Option<std::time::Instant>,
@@ -973,8 +1063,12 @@ pub struct App {
     chat_search: String,
     chat_search_hit: usize,
     chat_search_jump: bool,
-    /// 正在回复的消息（第 93-11 项）：(哪个聊天标签：None = 频道, 引用)
-    reply_to: Option<(Option<String>, voc_proto::e2e::ReplyRef)>,
+    /// 搜索框开着；下一帧把光标放进搜索框 / 聊天输入框
+    chat_search_open: bool,
+    chat_search_focus: bool,
+    chat_focus: bool,
+    /// 正在回复的消息（第 93-11 项）：(在哪个聊天, 引用)
+    reply_to: Option<(Where, voc_proto::e2e::ReplyRef)>,
     /// 点了引用：滚到这条消息（发送者, 编号）
     jump_to_msg: Option<((u32, u64), std::time::Instant)>,
     /// 点了聊天里的链接，等确认打开（第 93-9 项）
@@ -985,10 +1079,8 @@ pub struct App {
     notices: Vec<String>,
     /// 用户先收起了的「没保存成功」提示
     save_error_hidden: Option<String>,
-    /// 单栏排版（窗口窄）时频道栏打开着（第 93-5 项）
-    narrow_channels: bool,
-    /// 已读回执（第 93-15 项）：(发送者, 是不是私聊) → 已经告诉他读到哪条了
-    read_sent: HashMap<(u32, bool), u64>,
+    /// 已读回执（第 93-15 项）：(发送者, 哪个聊天) → 已经告诉他读到哪条了
+    read_sent: HashMap<(u32, Where), u64>,
     /// 上次检查要不要发已读回执
     read_check: std::time::Instant,
     /// 毛玻璃（第 59 项）：这次启动窗口是透明的（云母）；云母已经设过；弹框后面的模糊背景；等截图回来
@@ -1035,8 +1127,6 @@ pub struct App {
     test_ticks: u32,
     /// 正在放的伴奏
     music: Option<MusicPlaying>,
-    /// 伴奏窗口
-    music_window: bool,
     music_apps: Vec<(u32, String)>,
     music_error: Option<String>,
     /// 屏幕共享的声音（共享时自动开）
@@ -1056,8 +1146,8 @@ pub struct App {
     faces: HashMap<u32, (String, egui::TextureHandle)>,
     my_face: Option<(String, egui::TextureHandle)>,
     avatar_error: Option<String>,
-    /// 正在编辑的消息：(所在标签, 我的消息编号)（第 98-43 项）
-    editing: Option<(Option<String>, u64)>,
+    /// 正在编辑的消息：(在哪个聊天, 我的消息编号)（第 98-43 项）
+    editing: Option<(Where, u64)>,
     /// 发起投票的窗口（第 98-55 项）
     poll_draft: Option<chatx::PollDraft>,
     /// 网络曲线、信号格、计费网络（第 98-93～95 项）；打开了谁的网络曲线
@@ -1138,8 +1228,8 @@ pub(crate) struct Viewer {
     gpu: Option<crate::nv12view::Nv12>,
     /// 弹出成独立窗口了（第 53-4 项）、独立窗口置顶
     popped: bool,
-    /// 这一帧嵌在语音房间里画过了（第 59 项）：不再浮观看窗口
-    pub(crate) embedded: bool,
+    /// 画面上最后一次动鼠标：停一会儿就把按钮收起来
+    pub(crate) hover_at: std::time::Instant,
     on_top: bool,
     rates: crate::theme::ViewRates,
     /// 实际换上屏幕的帧（第 56-a 项）：最近 1 秒每一帧的时间；从解码交出到画上屏幕的平均等待（ms）
@@ -1168,7 +1258,7 @@ impl Viewer {
             rx_prev: None,
             gpu: None,
             popped: false,
-            embedded: false,
+            hover_at: std::time::Instant::now(),
             on_top: false,
             rates: Default::default(),
             shown: Default::default(),
@@ -1220,6 +1310,7 @@ impl App {
             notices.push(s.to_string());
         }
         cfg.sanitize();
+        cfg.migrate_skin();
         if cfg.device_name.trim().is_empty() {
             let r = voc_proto::auth::random_bytes::<2>();
             cfg.device_name = format!("Windows · {:02x}{:02x}", r[0], r[1]);
@@ -1340,6 +1431,12 @@ impl App {
             verify_id: None,
             adding_channel: false,
             settings_tab: 0,
+            settings_was: false,
+            settings_adv: 0,
+            login: Default::default(),
+            sources: Default::default(),
+            mini_top: false,
+            caption: None,
             sfx_seq: 0,
             updater: crate::update::Updater::default(),
             wifi: None,
@@ -1362,7 +1459,12 @@ impl App {
             hotkeys,
             key_edit: None,
             key_note: None,
-            room_view: true,
+            pop: None,
+            drawer: false,
+            swap_chat: false,
+            stage: None,
+            side_open_watch: false,
+            ava_colors: Default::default(),
             room_seen_ch: None,
             share_bw_low_since: None,
             share_bw_warn: None,
@@ -1373,13 +1475,15 @@ impl App {
             chat_search: String::new(),
             chat_search_hit: 0,
             chat_search_jump: false,
+            chat_search_open: false,
+            chat_search_focus: false,
+            chat_focus: false,
             reply_to: None,
             jump_to_msg: None,
             link_confirm: None,
             store,
             notices,
             save_error_hidden: None,
-            narrow_channels: false,
             read_sent: HashMap::new(),
             read_check: std::time::Instant::now(),
             glass_window: crate::glass::startup_enabled(),
@@ -1408,7 +1512,6 @@ impl App {
             test_log_at: std::time::Instant::now(),
             test_ticks: 0,
             music: None,
-            music_window: false,
             music_apps: Vec::new(),
             music_error: None,
             share_audio_src: None,
@@ -1620,73 +1723,74 @@ impl App {
         if let Screen::Main(s) = &self.screen {
             s.send(ClientMsg::Bye);
         }
+        self.stop_all();
+        let s = match &mut self.screen {
+            Screen::Main(s) => Some(s),
+            Screen::Reconnecting(r) => r.old.as_mut(),
+            _ => None,
+        };
+        if let Some(s) = s {
+            if !self.demo.active {
+                self.chat_store.insert(s.server_key.clone(), s.take_log());
+            }
+        }
+    }
+
+    /// 断开时停掉的东西：共享、观看、语音、伴奏、文件
+    fn stop_all(&mut self) {
         self.stop_music();
         self.files.abort_all(tr("断线了，传输中断"));
         self.reply_to = None;
+        self.editing = None;
+        self.pop = None;
         self.read_sent.clear();
         self.share_audio_src = None;
         self.fullscreen = None;
+        self.stage = None;
         self.sharer = None;
         self.share_confirmed = false;
         self.views.clear();
         self.voice.disconnect();
         self.mixer.lock().unwrap().clear();
         if let Screen::Main(s) = &mut self.screen {
-            if s.conn.is_some() {
-                // 还等着加密建好、没发出去的：说清楚没送到（第 108-1 项）
-                let left = s.e2e.as_ref().map(|e| e.lock().unwrap().abandon()).unwrap_or_default();
-                for u in left {
-                    s.push_undelivered(&u);
-                }
-                let chat = std::mem::take(&mut s.chat);
-                let dms = std::mem::take(&mut s.dms);
-                self.chat_store.insert(s.server_key.clone(), (chat, dms));
+            // 还等着加密建好、没发出去的：说清楚没送到（第 108-1 项）
+            let left = s.e2e.as_ref().map(|e| e.lock().unwrap().abandon()).unwrap_or_default();
+            for u in left {
+                s.push_undelivered(&u);
             }
         }
     }
 
-    /// 网络断开：记住所在频道，开始自动重连
+    /// 网络断开：记住所在频道，开始自动重连。界面还是断线前的样子，只在上面提示（第 110-C-15 条）
     fn begin_reconnect(&mut self, reason: String) {
         if let Screen::Main(s) = &self.screen {
-            self.rejoin = s.me().and_then(|u| u.channel_id);
+            self.rejoin = s.my_ch();
         }
-        self.leave_main();
+        self.stop_all();
         // 服务器事先通知了重启：不等，马上开始重连（连不上再按原来的间隔）
         let server_restart = reason.starts_with(RESTART_MARK);
         let reason = reason.trim_start_matches(RESTART_MARK).to_string();
+        let old = match std::mem::replace(&mut self.screen, Screen::Login { error: None }) {
+            Screen::Main(mut s) => {
+                s.conn = None;
+                Some(s)
+            }
+            _ => None,
+        };
         self.screen = Screen::Reconnecting(Box::new(Reconnect {
             reason,
             attempt: 0,
             next_at: std::time::Instant::now() + if server_restart { Duration::from_millis(300) } else { reconnect_delay(0) },
             pending: None,
             server_restart,
+            old,
         }));
     }
 
     fn new_session(&mut self, conn: Conn, events: Receiver<NetEvent>) -> Session {
         let server_key = self.cfg.server.trim().to_string();
-        let (chat, dms) = self.chat_store.remove(&server_key).unwrap_or_default();
-        Session {
-            conn: Some(conn),
-            last_members: None,
-            events,
-            user_id: 0,
-            server_name: String::new(),
-            channels: Vec::new(),
-            users: Vec::new(),
-            chat,
-            dms,
-            chat_tab: None,
-            server_names: HashMap::new(),
-            chat_input: String::new(),
-            restarting: None,
-            resume: None,
-            resuming: None,
-            new_channel: String::new(),
-            server_key,
-            e2e: None,
-            features: Vec::new(),
-        }
+        let log = self.chat_store.remove(&server_key).unwrap_or_default();
+        Session { conn: Some(conn), events, chat: log.all, rooms: log.rooms, dms: log.dms, ..Session::empty(server_key) }
     }
 
     /// 处理收消息时攒下的提醒：VOC 窗口不在前台（缩到托盘 / 在玩游戏）时记未读；
@@ -2621,7 +2725,7 @@ impl App {
                 Err(e) => {
                     self.share_audio_failed = true;
                     if let Screen::Main(s) = &mut self.screen {
-                        s.chat.push(ChatLine::System(tr!("共享声音没能开启：{e}", "e" => e)));
+                        s.note_here(tr!("共享声音没能开启：{e}", "e" => e));
                     }
                 }
             }
@@ -2643,8 +2747,7 @@ impl App {
                 Ok(p) => self.send_image(p, ctx),
                 Err(e) => {
                     if let Screen::Main(s) = &mut self.screen {
-                        let tab = s.chat_tab.clone();
-                        s.lines_for(tab.as_deref()).push(ChatLine::System(tr!("图片没有发出：{e}", "e" => e)));
+                        s.note_here(tr!("图片没有发出：{e}", "e" => e));
                     }
                 }
             }
@@ -2731,10 +2834,10 @@ impl App {
                     self.output_devices = snap.outputs.clone();
                     if let (Screen::Main(s), Some(st)) = (&mut self.screen, &self.streams) {
                         if in_changed && !st.input_name.is_empty() {
-                            s.chat.push(ChatLine::System(tr!("麦克风已切换到：{0}", "0" => st.input_name)));
+                            s.note_here(tr!("麦克风已切换到：{0}", "0" => st.input_name));
                         }
                         if out_changed && !st.output_name.is_empty() {
-                            s.chat.push(ChatLine::System(tr!("扬声器已切换到：{0}", "0" => st.output_name)));
+                            s.note_here(tr!("扬声器已切换到：{0}", "0" => st.output_name));
                         }
                     }
                 }
@@ -2853,10 +2956,10 @@ impl App {
         // 界面上点了发送文件：先打开和他的私聊，能发就弹选文件（拖进来的直接发），不能发就在私聊里写原因
         if let Some((peer, name, path)) = self.file_req.take() {
             let why = self.file_block_reason(peer);
+            self.open_chat(self.egui_ctx.content_rect().width());
             let Screen::Main(s) = &mut self.screen else { return };
             s.dm(&name);
-            s.chat_tab = Some(name.clone());
-            self.room_view = false;
+            s.tab = Tab::Dm(name.clone());
             match (why, path) {
                 (Some(w), _) => s.dm(&name).lines.push(ChatLine::System(tr!("文件没有发出：{w}", "w" => w))),
                 (None, Some(p)) => self.send_file_to(peer, name, p),
@@ -2900,7 +3003,10 @@ impl App {
         if s.conn.is_none() || s.e2e.is_none() {
             return;
         }
-        let dm = s.chat_tab.clone();
+        let dm = match s.place() {
+            Some(Where::Dm(p)) => Some(p),
+            _ => None,
+        };
         let to: Vec<u32> = match &dm {
             Some(peer) => {
                 let id = s.id_by_name(peer);
@@ -2919,7 +3025,7 @@ impl App {
             }
             None => {
                 let Some(ch) = s.me().and_then(|u| u.channel_id) else {
-                    s.chat.push(ChatLine::System(tr("进入语音频道后才能发图片（图片只发给同频道的人；私聊可以右键对方名字）").into()));
+                    s.note_here(tr("进了语音频道才能发图片：图片只发给同频道的人，或者私聊里的人").into());
                     return;
                 };
                 s.users.iter().filter(|u| u.id != s.user_id && u.channel_id == Some(ch)).map(|u| u.id).collect()
@@ -2959,7 +3065,8 @@ impl App {
             _ => None,
         };
         let user_id = s.user_id;
-        s.lines_for(dm.as_deref()).push(ChatLine::Image(Box::new(ImageLine {
+        let place = dm.map(Where::Dm).unwrap_or_else(|| s.my_ch().map_or(Where::All, Where::Ch));
+        s.lines_at(&place).push(ChatLine::Image(Box::new(ImageLine {
             from: me,
             ts: voc_proto::now_millis(),
             mine: true,
@@ -2970,7 +3077,7 @@ impl App {
             error,
         })));
         if !missing.is_empty() && !nobody {
-            s.chat.push(ChatLine::System(tr!("以下成员收不到这张图（加密尚未建立或身份待核对）：{0}", "0" => missing.join(tr("、")))));
+            s.lines_at(&place).push(ChatLine::System(tr!("以下成员收不到这张图（加密尚未建立或身份待核对）：{0}", "0" => missing.join(tr("、")))));
         }
     }
 
@@ -2990,6 +3097,7 @@ impl App {
                 Ok(Ok((conn, events))) => {
                     self.takeover_next = false;
                     let s = self.new_session(conn, events);
+                    self.remember_server(&s.server_name);
                     self.screen = Screen::Main(Box::new(s));
                 }
                 Ok(Err(e)) if e.starts_with(net::ALREADY_ONLINE) => {
@@ -3007,13 +3115,17 @@ impl App {
         if let Screen::Reconnecting(r) = &mut self.screen {
             match r.pending.as_ref().map(|rx| rx.try_recv()) {
                 Some(Ok(Ok((conn, events)))) => {
+                    let old = r.old.take();
                     let mut s = self.new_session(conn, events);
-                    s.chat.push(ChatLine::System(tr("已重新连接").into()));
+                    if let Some(o) = old {
+                        s.adopt(*o);
+                    }
                     self.screen = Screen::Main(Box::new(s));
                 }
                 Some(Ok(Err(e))) if e.starts_with(net::ALREADY_ONLINE) => {
                     // 重连时发现这个授权码已经在别的设备上登录了：不再重试，回登录页问
                     self.takeover_ask = parse_already_online(&e);
+                    self.leave_main();
                     self.screen = Screen::Login { error: None };
                     return None;
                 }
@@ -3089,10 +3201,10 @@ impl App {
                     // 服务器事先说了要重启：显示服务器给的说明（不是网络问题）
                     let restarting = s.restarting.as_ref().filter(|(_, at)| at.elapsed() < Duration::from_secs(20)).map(|(t, _)| t.clone());
                     // 网络断了 / 换了网络，服务器给过恢复凭证：先试着接回原来的身份，语音不断（第 37-2 项）
-                    if let (None, Some(r), false) = (&restarting, &s.resume, self.demo.active) {
+                    if let (None, Some(r), false) = (&restarting, s.resume.clone(), self.demo.active) {
                         crate::applog::log("和服务器的连接断了：用恢复凭证重连（语音照常走 UDP）");
-                        s.chat.push(ChatLine::System(tr("网络断了一下，正在恢复连接…（语音尽量不断）").into()));
-                        self.pending_resume = Some(r.clone());
+                        s.note_here(tr("网络断了一下，正在恢复连接…（语音尽量不断）").into());
+                        self.pending_resume = Some(r);
                         self.egui_ctx.request_repaint();
                         break;
                     }
@@ -3148,7 +3260,7 @@ impl App {
                             self.voice.clone(),
                             self.mixer.clone(),
                         ) {
-                            s.chat.push(ChatLine::System(tr!("语音通道建立失败：{e}", "e" => e)));
+                            s.note_here(tr!("语音通道建立失败：{e}", "e" => e));
                         }
                         if let Some(l) = self.voice.current_link() {
                             l.set_budget(self.cfg.p2p_budget_mbps * 1_000_000);
@@ -3163,7 +3275,9 @@ impl App {
                     ServerMsg::Error { message } => return fail(voc_i18n::tr_dyn(&message)),
                     ServerMsg::State { channels, users } => {
                         s.channels = channels;
+                        s.gone_names = s.users.iter().filter(|u| !users.iter().any(|x| x.id == u.id)).map(|u| (u.id, u.name.clone())).collect();
                         s.users = users;
+                        s.rooms.retain(|c, _| s.channels.iter().any(|x| x.id == *c)); // 频道删了
                         // 服务器给的是占位名：换成端到端收到的真名（第 60-6 项）；授权码标记交给身份核对
                         s.server_names = s.users.iter().map(|u| (u.id, u.name.clone())).collect();
                         if let Some(e) = &s.e2e {
@@ -3226,6 +3340,16 @@ impl App {
                             }
                             _ => None,
                         };
+                        if let Some((prev_ch, prev)) = s.last_members.take() {
+                            if prev_ch == my_ch {
+                                s.on_members(&prev, &now_members);
+                            } else {
+                                // 换了频道：回到「本频道」
+                                if my_ch.is_some() && s.tab == Tab::All {
+                                    s.tab = Tab::Ch;
+                                }
+                            }
+                        }
                         s.last_members = Some((my_ch, now_members));
                         if let (Some(c), true) = (chime, self.cfg.sfx) {
                             let mut m = self.mixer.lock().unwrap();
@@ -3271,7 +3395,7 @@ impl App {
                             e.set_channel_others(others); // 成员变化 → 换语音密钥
                         }
                     }
-                    ServerMsg::System { text } => s.chat.push(ChatLine::System(voc_i18n::tr_dyn(&text))),
+                    ServerMsg::System { text } => s.on_system(&text),
                     ServerMsg::Pong => {}
                     // 只在登录时出现（net::connect 处理），这里不会收到
                     ServerMsg::AlreadyOnline { .. } => {}
@@ -3316,12 +3440,12 @@ impl App {
                     }
                     ServerMsg::Resumed { user_id } => {
                         crate::applog::log(format!("断线恢复成功（#{user_id}），语音没有重新建立"));
-                        s.chat.push(ChatLine::System(tr("已恢复连接").into()));
+                        s.note_here(tr("已恢复连接").into());
                     }
                     ServerMsg::Restarting { text } => {
                         let text = if text.is_empty() { tr("服务器正在重启，几秒后会自动重新连上").to_string() } else { voc_i18n::tr_dyn(&text) };
                         crate::applog::log(format!("服务器通知：{text}"));
-                        s.chat.push(ChatLine::System(text.clone()));
+                        s.note_here(text.clone());
                         s.restarting = Some((text, std::time::Instant::now()));
                     }
                     ServerMsg::VoiceFallback { ids } => {
@@ -3353,7 +3477,7 @@ impl App {
                                 let my_name = s.me().map(|u| u.name.clone()).unwrap_or_default();
                                 // 私聊、或频道里有人 @我：VOC 不在前台时提醒
                                 if c.dm || mentions(&c.text, &my_name) {
-                                    let title = if c.dm { tr!("{from} 发来私聊", "from" => from) } else { tr!("{from} 在频道里 @了你", "from" => from) };
+                                    let title = if c.dm { tr!("{from} 发来私聊", "from" => from) } else { tr!("{from} @了你", "from" => from) };
                                     self.pending_notes.push((title, c.text.clone()));
                                 }
                                 self.unread_new += 1;
@@ -3366,11 +3490,14 @@ impl App {
                                     reactions: Vec::new(),
                                     ext: MsgExt::with_special(c.reply, c.special),
                                 };
-                                if c.dm {
-                                    s.push_dm(&from, line);
-                                } else {
-                                    s.chat.push(line);
-                                }
+                                let at = match c.ch {
+                                    _ if c.dm => Where::Dm(from),
+                                    // 频道编号不认识（刚删掉）：放我现在的频道
+                                    Some(c) if s.channels.iter().any(|x| x.id == c) => Where::Ch(c),
+                                    Some(_) => s.my_ch().map_or(Where::All, Where::Ch),
+                                    None => Where::All,
+                                };
+                                s.push_in(at, line);
                             }
                             Some(crate::e2e::BlobIn::Image { from, meta, dm }) => {
                                 self.unread_new += 1;
@@ -3386,18 +3513,17 @@ impl App {
                                     receiving: Some((0, total)),
                                     error: None,
                                 }));
-                                if dm {
-                                    s.push_dm(&name, line);
-                                } else {
-                                    s.chat.push(line);
-                                }
+                                // 图片只发给同频道的人
+                                let at = if dm { Where::Dm(name) } else { s.my_ch().map_or(Where::All, Where::Ch) };
+                                s.push_in(at, line);
                                 let ev = self.images.on_meta(from, meta);
                                 apply_image_events(s, ev, &self.egui_ctx);
                             }
                             Some(crate::e2e::BlobIn::React { by, r }) => {
                                 let peer = s.name_of(by);
-                                let lines = if r.dm { s.lines_for(Some(&peer)) } else { &mut s.chat };
-                                apply_reaction(lines, (r.from, r.id), &r.emoji, by, r.on);
+                                if let Some(lines) = s.lines_with((r.from, r.id), r.dm.then_some(peer.as_str())) {
+                                    apply_reaction(lines, (r.from, r.id), &r.emoji, by, r.on);
+                                }
                             }
                             Some(crate::e2e::BlobIn::File { from, ctl: voc_proto::xfer::FileCtl::Offer { id, name, size, sha256 } }) => {
                                 // 第 92 项：有人想发文件给我——私聊里出一张卡片，点「接收…」选好保存位置才开始传
@@ -3407,13 +3533,13 @@ impl App {
                                         self.unread_new += 1;
                                         self.pending_notes.push((tr!("{peer} 想发文件给你", "peer" => peer), tr!("{name}（{0}）", "name" => name, "0" => crate::filexfer::fmt_size(size))));
                                         crate::applog::log(format!("文件：#{from} 想发 #{id:x}（{}）", crate::filexfer::fmt_size(size)));
-                                        s.push_dm(&peer, ChatLine::File(Box::new(FileLine { from: peer.clone(), ts, mine: false, key: (from, id), name: name.clone(), size, shared })));
+                                        s.push_in(Where::Dm(peer.clone()), ChatLine::File(Box::new(FileLine { from: peer.clone(), ts, mine: false, key: (from, id), name: name.clone(), size, shared })));
                                         // 测试：VOC_TEST_RECV_DIR=目录 自动接收到这个目录
                                         if let Ok(dir) = std::env::var("VOC_TEST_RECV_DIR") {
                                             self.files.accept_to((from, id), std::path::Path::new(&dir).join(&name));
                                         }
                                     }
-                                    Err(e) => s.push_dm(&peer, ChatLine::System(tr!("{peer} 想发文件「{0}」：{e}", "peer" => peer, "0" => voc_proto::xfer::safe_name(&name), "e" => e))),
+                                    Err(e) => s.push_in(Where::Dm(peer.clone()), ChatLine::System(tr!("{peer} 想发文件「{0}」：{e}", "peer" => peer, "0" => voc_proto::xfer::safe_name(&name), "e" => e))),
                                 }
                             }
                             Some(crate::e2e::BlobIn::File { from, ctl }) => self.files.on_ctl(from, ctl),
@@ -3427,27 +3553,50 @@ impl App {
                                 // 撤回 / 已读（第 93 项）。私聊的只认已经有的私聊标签（不为它新开一个）
                                 let peer = s.name_of(from);
                                 let me = s.user_id;
-                                let dm = ctl.is_dm();
-                                let lines = if dm { s.dms.iter_mut().find(|t| t.peer == peer).map(|t| &mut t.lines) } else { Some(&mut s.chat) };
-                                if let Some(lines) = lines {
+                                let dm = ctl.is_dm().then_some(peer.as_str());
+                                use voc_proto::e2e::{MsgCtl, READ_ALL};
+                                // 这条控制消息说的是哪一条聊天
+                                let key = match &ctl {
+                                    MsgCtl::Recall { id, .. } | MsgCtl::Edit { id, .. } | MsgCtl::PollClose { id, .. } => Some((from, *id)),
+                                    MsgCtl::Vote { from: pf, id, .. } => Some((*pf, *id)),
+                                    MsgCtl::Read { .. } => None,
+                                };
+                                if let MsgCtl::Read { upto, ch, .. } = ctl {
+                                    if self.cfg.read_receipts {
+                                        match (dm, ch) {
+                                            (Some(p), _) => {
+                                                if let Some(t) = s.dms.iter_mut().find(|t| t.peer == p) {
+                                                    mark_read(&mut t.lines, me, from, upto);
+                                                }
+                                            }
+                                            (None, Some(READ_ALL)) => mark_read(&mut s.chat, me, from, upto),
+                                            (None, Some(c)) => {
+                                                if let Some(l) = s.rooms.get_mut(&c) {
+                                                    mark_read(l, me, from, upto);
+                                                }
+                                            }
+                                            // 旧版本：两处在一起显示，都算看过
+                                            (None, None) => {
+                                                mark_read(&mut s.chat, me, from, upto);
+                                                s.rooms.values_mut().for_each(|l| mark_read(l, me, from, upto));
+                                            }
+                                        }
+                                    }
+                                } else if let Some(lines) = key.and_then(|k| s.lines_with(k, dm)) {
                                     match ctl {
-                                        voc_proto::e2e::MsgCtl::Recall { id, .. } => {
+                                        MsgCtl::Recall { id, .. } => {
                                             if recall_line(lines, (from, id), &tr!("{peer} 撤回了一条消息", "peer" => peer)) {
                                                 crate::applog::log(format!("聊天：#{from} 撤回了一条消息"));
                                             }
                                         }
-                                        voc_proto::e2e::MsgCtl::Read { upto, .. } => {
-                                            if self.cfg.read_receipts {
-                                                mark_read(lines, me, from, upto);
-                                            }
-                                        }
                                         // 编辑 / 投票（第 98-43 / 55 项）：编辑和结束投票只认原发送者（键里就是他自己的编号）
-                                        voc_proto::e2e::MsgCtl::Edit { id, text, .. } => {
+                                        MsgCtl::Edit { id, text, .. } => {
                                             let text: String = text.chars().filter(|c| *c != '\r').take(voc_proto::MAX_CHAT_LEN).collect();
                                             apply_edit(lines, (from, id), &text, voc_proto::now_millis());
                                         }
-                                        voc_proto::e2e::MsgCtl::Vote { from: pf, id, choices, .. } => apply_vote(lines, (pf, id), from, choices),
-                                        voc_proto::e2e::MsgCtl::PollClose { id, .. } => close_poll(lines, (from, id)),
+                                        MsgCtl::Vote { from: pf, id, choices, .. } => apply_vote(lines, (pf, id), from, choices),
+                                        MsgCtl::PollClose { id, .. } => close_poll(lines, (from, id)),
+                                        MsgCtl::Read { .. } => {}
                                     }
                                 }
                             }
@@ -3473,8 +3622,10 @@ impl App {
         for u in undelivered {
             s.push_undelivered(&u);
         }
-        if s.chat.len() > 1000 {
-            s.chat.drain(..s.chat.len() - 1000);
+        for l in std::iter::once(&mut s.chat).chain(s.rooms.values_mut()).chain(s.dms.iter_mut().map(|t| &mut t.lines)) {
+            if l.len() > 1000 {
+                l.drain(..l.len() - 1000);
+            }
         }
         for (from, a, me) in annots_in {
             self.on_annot(from, a, me);
@@ -3509,6 +3660,54 @@ struct Demo {
     punch: HashMap<u32, voice::PunchState>,
     /// 演示用的个人资料（第 98-75～79 项）：id → (资料, 头像 JPEG)
     looks: HashMap<u32, (profile::Shown, Option<Vec<u8>>)>,
+    /// 截图用的假鼠标、键盘（VOC_ACT）：每一帧要塞进去的事件
+    acts: VecDeque<Vec<egui::Event>>,
+}
+
+/// VOC_ACT="c350,725 w5 t你好 kEnter"（截图、自动检查用）：
+/// c 点、r 右键点、h 鼠标移过去、d 拖（x,y>x,y）、s 滚轮（x,y,格数）、t 打字、k 按键、w 等几帧
+fn demo_acts(spec: &str) -> VecDeque<Vec<egui::Event>> {
+    use egui::{pos2, Event, Modifiers, PointerButton};
+    let at = |s: &str| -> egui::Pos2 {
+        let mut n = s.split(',').map(|v| v.parse::<f32>().unwrap_or(0.0));
+        pos2(n.next().unwrap_or(0.0), n.next().unwrap_or(0.0))
+    };
+    let btn = |pos, button, pressed| Event::PointerButton { pos, button, pressed, modifiers: Modifiers::NONE };
+    let mut out = VecDeque::new();
+    for a in spec.split_whitespace() {
+        let Some(kind) = a.chars().next() else { continue };
+        let rest = &a[kind.len_utf8()..];
+        match kind {
+            'c' | 'r' => {
+                let (p, b) = (at(rest), if kind == 'c' { PointerButton::Primary } else { PointerButton::Secondary });
+                out.extend([vec![Event::PointerMoved(p)], vec![], vec![btn(p, b, true)], vec![btn(p, b, false)], vec![], vec![], vec![]]);
+            }
+            'h' => out.extend([vec![Event::PointerMoved(at(rest))], vec![], vec![]]),
+            'd' => {
+                let (a, b) = rest.split_once('>').unwrap_or((rest, rest));
+                let (a, b) = (at(a), at(b));
+                out.extend([vec![Event::PointerMoved(a)], vec![], vec![btn(a, PointerButton::Primary, true)], vec![Event::PointerMoved(a.lerp(b, 0.5))], vec![Event::PointerMoved(b)], vec![], vec![btn(b, PointerButton::Primary, false)], vec![], vec![]]);
+            }
+            's' => {
+                let dy = rest.split(',').nth(2).and_then(|v| v.parse::<f32>().ok()).unwrap_or(-3.0);
+                out.extend([
+                    vec![Event::PointerMoved(at(rest))],
+                    vec![Event::MouseWheel { unit: egui::MouseWheelUnit::Line, delta: egui::vec2(0.0, dy), phase: egui::TouchPhase::Move, modifiers: Modifiers::NONE, source: egui::MouseWheelSource::Unknown }],
+                ]);
+                out.extend(std::iter::repeat_n(vec![], 20));
+            }
+            't' => out.extend([vec![Event::Text(rest.into())], vec![]]),
+            'k' => {
+                if let Some(key) = egui::Key::from_name(rest) {
+                    let ev = |pressed| Event::Key { key, physical_key: None, pressed, repeat: false, modifiers: Modifiers::NONE };
+                    out.extend([vec![ev(true)], vec![ev(false)], vec![]]);
+                }
+            }
+            'w' => out.extend(std::iter::repeat_n(vec![], rest.parse().unwrap_or(5))),
+            _ => {}
+        }
+    }
+    out
 }
 
 impl App {
@@ -3529,6 +3728,13 @@ impl App {
             self.cfg.room_list = std::env::var_os("VOC_DEMO_LIST").is_some();
         }
         self.demo.shot = std::env::var("VOC_SHOT").ok();
+        // VOC_THEME=1 浅色 / 2 深色（截图用）
+        if let Some(t) = std::env::var("VOC_THEME").ok().and_then(|t| t.parse().ok()) {
+            self.cfg.theme = t;
+        }
+        if let Some(t) = std::env::var("VOC_PALETTE").ok().and_then(|t| t.parse().ok()) {
+            self.cfg.skin = Some(t);
+        }
         let code = voc_proto::auth::AuthCode::generate().display();
         self.cfg.servers = vec![
             SavedServer { label: "开黑服".into(), addr: "voc.example.com".into(), name: "小明".into(), code: code.clone(), ..Default::default() },
@@ -3542,6 +3748,10 @@ impl App {
             // VOC_DEMO_BADCODE=1：授权码少了几位（第 108-11 项截图）
             if std::env::var_os("VOC_DEMO_BADCODE").is_some() {
                 self.code_input.truncate(12);
+                self.login.manual = true;
+            }
+            if std::env::var("VOC_DEMO_DLG").as_deref() == Ok("takeover") {
+                self.takeover_ask = Some(("Windows · 7f3a".into(), 1_766_390_000_000));
             }
             return;
         }
@@ -3565,12 +3775,7 @@ impl App {
             share_p2p_only: false,
             admin: id == 1,
         };
-        let (_tx, events) = mpsc::channel();
         let mut s = Session {
-            conn: None,
-            server_names: HashMap::new(),
-            last_members: None,
-            events,
             user_id: 1,
             server_name: "VOC 服务器".into(),
             channels: vec![ch(1, "大厅"), ch(2, "开黑一号"), ch(3, "开黑二号"), ch(4, "挂机")],
@@ -3588,7 +3793,12 @@ impl App {
                 u(8, "路人甲", None, false, false, None),
             ],
             chat: vec![
-                ChatLine::System(voc_i18n::tr_dyn("小明 进入了语音频道「开黑一号」")),
+                ChatLine::Moves { who: vec!["老王".into(), "七七".into(), "豆豆".into()], tail: " 加入了服务器".into() },
+                ChatLine::User { from: "老王".into(), text: "大厅还缺一个，打匹配的来".into(), ts: now - 300_000, mine: false, id: Some((6, 1)), reactions: Vec::new(), ext: Default::default() },
+                ChatLine::User { from: "豆豆".into(), text: "周六晚上谁有空，凑个五排".into(), ts: now - 80_000, mine: false, id: Some((9, 1)), reactions: vec![("👍".into(), vec![6, 7])], ext: Default::default() },
+            ],
+            rooms: HashMap::from([(2, vec![
+                ChatLine::Moves { who: vec!["小林".into(), "大熊".into()], tail: " 进来了".into() },
                 ChatLine::User {
                     from: "阿豪".into(),
                     text: "@小明 今晚八点三角洲，来不来".into(),
@@ -3655,14 +3865,9 @@ impl App {
                     reactions: Vec::new(),
                     ext: MsgExt { reply: None, read_by: vec![2, 3, 4, 5, 10, 11], readers: vec![2, 3, 4, 5, 10, 11], ..Default::default() },
                 },
-            ],
-            chat_input: String::new(),
-            restarting: None,
-            resume: None,
-            resuming: None,
-            new_channel: String::new(),
-            server_key: "voc.example.com".into(),
-            e2e: None,
+            ])]),
+            unread: HashMap::from([(Where::All, 2)]),
+            last_msg: Some(talk::LastMsg::new("豆豆", "周六晚上谁有空，凑个五排", Where::All)),
             dms: vec![DmThread {
                 peer: "阿豪".into(),
                 lines: vec![
@@ -3679,8 +3884,7 @@ impl App {
                 ],
                 unread: 1,
             }],
-            chat_tab: None,
-            features: Vec::new(),
+            ..Session::empty("voc.example.com".into())
         };
         let q = |rtt, loss, jitter, unstable| PeerQuality { rtt_ms: rtt, loss_pct: loss, jitter_ms: jitter, unstable };
         self.demo.quality = [
@@ -3766,21 +3970,47 @@ impl App {
                 fl("阿豪", false, 5, "语音包.rar", 12 * mb, Stage::Done(Some(std::path::PathBuf::from(r"D:\下载\语音包.rar"))), 12 * mb, 0),
             ]);
             s.dms[0].unread = 0;
-            s.chat_tab = Some("阿豪".into());
-            self.room_view = false;
+            s.tab = Tab::Dm("阿豪".into());
+        }
+        // VOC_CHAT=all / dms / 某人的名字：聊天栏开着哪一页（截图用）；0 = 收起来
+        match std::env::var("VOC_CHAT").as_deref() {
+            Ok("0") => self.cfg.chat_open = false,
+            Ok("all") => s.tab = Tab::All,
+            Ok("dms") => s.tab = Tab::Dms,
+            Ok(p) if s.dms.iter().any(|t| t.peer == p) => s.tab = Tab::Dm(p.into()),
+            _ => {}
         }
         s.chat_input = String::new();
-        self.screen = Screen::Main(Box::new(s));
+        // VOC_ACT：假鼠标、键盘；VOC_DEMO_MANY=20 频道里一共这么多人；VOC_DEMO_NOCH=1 没进频道；VOC_DEMO_DC=1 断线了
+        self.demo.acts = demo_acts(&std::env::var("VOC_ACT").unwrap_or_default());
+        if let Some(n) = std::env::var("VOC_DEMO_MANY").ok().and_then(|v| v.parse::<usize>().ok()) {
+            let more = ["阿飞", "小北", "老六", "大壮", "木木", "十一", "可乐", "小满", "Leo", "团子", "阿哲", "糯米", "北北", "Kevin", "柚子", "阿南"];
+            let have = s.users.iter().filter(|u| u.channel_id == Some(2)).count();
+            if n < have {
+                let mut left = have - n;
+                s.users.retain(|x| !(x.channel_id == Some(2) && x.id != 1 && x.id != 2 && left > 0 && { left -= 1; true }));
+            }
+            s.users.extend(more.iter().take(n.saturating_sub(have)).enumerate().map(|(i, name)| u(20 + i as u32, name, Some(2), i % 5 == 1, false, None)));
+        }
+        if std::env::var_os("VOC_DEMO_NOCH").is_some() {
+            s.users[0].channel_id = None;
+        }
+        self.room_seen_ch = s.users[0].channel_id;
+        self.screen = if std::env::var_os("VOC_DEMO_DC").is_some() {
+            Screen::Reconnecting(Box::new(Reconnect {
+                reason: tr("与服务器的连接断开了").into(),
+                attempt: 2,
+                next_at: std::time::Instant::now() + Duration::from_secs(8),
+                pending: None,
+                server_restart: false,
+                old: Some(Box::new(s)),
+            }))
+        } else {
+            Screen::Main(Box::new(s))
+        };
         self.show_settings = kind == "settings";
         self.show_share = kind == "share";
         self.settings_tab = std::env::var("VOC_TAB").ok().and_then(|t| t.parse().ok()).unwrap_or(0);
-        // VOC_THEME=1 浅色 / 2 深色（截图用）
-        if let Some(t) = std::env::var("VOC_THEME").ok().and_then(|t| t.parse().ok()) {
-            self.cfg.theme = t;
-        }
-        if let Some(t) = std::env::var("VOC_PALETTE").ok().and_then(|t| t.parse().ok()) {
-            self.cfg.palette = t;
-        }
         // VOC_ICON_STYLE / VOC_ICON_PAL：图标样式和配色（第 99-2 项截图用）；VOC_ICONS_ONLY=1 控制台只显示图标
         if let Some(t) = std::env::var("VOC_ICON_STYLE").ok().and_then(|t| t.parse().ok()) {
             self.cfg.icon_style = t;
@@ -3792,6 +4022,7 @@ impl App {
         // VOC_SEARCH=关键字：聊天搜索框里先填好（截图用）
         if let Ok(q) = std::env::var("VOC_SEARCH") {
             self.chat_search = q;
+            self.chat_search_open = true;
             self.chat_search_hit = usize::MAX;
             self.chat_search_jump = true;
         }
@@ -3800,9 +4031,9 @@ impl App {
             self.link_confirm = Some("https://example.com/loadout?id=42".into());
         }
         if std::env::var_os("VOC_DEMO_REPLY").is_some() {
-            self.reply_to = Some((None, voc_proto::e2e::ReplyRef { from: 2, id: 2, name: "阿豪".into(), text: "我先开个屏幕给你们看配装".into() }));
+            self.reply_to = Some((Where::Ch(2), voc_proto::e2e::ReplyRef { from: 2, id: 2, name: "阿豪".into(), text: "我先开个屏幕给你们看配装".into() }));
         }
-        self.narrow_channels = std::env::var_os("VOC_DEMO_SIDE").is_some();
+        self.drawer = std::env::var_os("VOC_DEMO_SIDE").is_some();
         // 第 108-5 项截图：VOC_DEMO_GAME=1 显示「游戏模式」；VOC_DEMO_SCALE=100 固定界面大小
         self.game_mode = std::env::var_os("VOC_DEMO_GAME").is_some();
         if let Some(n) = std::env::var("VOC_DEMO_SCALE").ok().and_then(|v| v.parse().ok()) {
@@ -3838,21 +4069,41 @@ impl App {
             }
         }
         self.show_share = kind == "share";
+        // VOC_DEMO_DLG=名字：打开某一个弹窗（第 110-B 项截图）
+        match std::env::var("VOC_DEMO_DLG").as_deref() {
+            Ok("rename") => self.rename_channel = Some((2, "开黑一号".into())),
+            Ok("delete") => self.delete_channel = Some((2, "开黑一号".into())),
+            Ok("takeover") => self.takeover_ask = Some(("Windows · 7f3a".into(), 1_766_390_000_000)),
+            Ok("rc") => self.rc.ask = Some((4, true, std::time::Instant::now())),
+            Ok("poll") => {
+                let mut d = chatx::PollDraft { question: "今晚打哪个图".into(), ..Default::default() };
+                d.options = vec!["零号大坝".into(), "长弓溪谷".into(), String::new()];
+                self.poll_draft = Some(d);
+            }
+            Ok("graph") => self.net_graph_for = Some(4),
+            Ok("violent") => self.show_violent = true,
+            _ => {}
+        }
     }
 
     fn demo_screenshot(&mut self, ctx: &egui::Context) {
         let Some(path) = self.demo.shot.clone() else { return };
         self.demo.frames += 1;
+        if self.demo.frames == 1 && std::env::var("VOC_DEMO_DLG").as_deref() == Ok("image") {
+            let px: Vec<u8> = (0..640 * 360).flat_map(|i| [(i % 640 / 4) as u8, (i / 640 / 2) as u8, 140, 255]).collect();
+            self.image_view = Some(ctx.load_texture("demo-image", egui::ColorImage::from_rgba_unmultiplied([640, 360], &px), egui::TextureOptions::LINEAR));
+        }
         // VOC_SHOT_SIZE=宽x高：截图前把窗口改成这个大小（测试窄 / 矮窗口的排版）
         if self.demo.frames == 2 {
             if let Some((w, h)) = std::env::var("VOC_SHOT_SIZE").ok().and_then(|v| {
                 let (w, h) = v.split_once('x')?;
                 Some((w.parse::<f32>().ok()?, h.parse::<f32>().ok()?))
             }) {
-                ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(w, h)));
+                // 按 100% 算的大小（这时自动缩放可能已经改过一次）
+                ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(w, h) / ctx.zoom_factor()));
             }
         }
-        if self.demo.frames >= 30 && !self.demo.shot_requested {
+        if self.demo.frames >= 30 && self.demo.acts.is_empty() && !self.demo.shot_requested {
             self.demo.shot_requested = true;
             let c = ctx.clone();
             ctx.request_screenshot(move |img| {
@@ -3997,16 +4248,17 @@ pub(crate) struct KeyEdit {
 impl Drop for App {
     /// 关闭 VOC：聊天记录覆盖清零后释放，不留在内存里
     fn drop(&mut self) {
-        if let Screen::Main(s) = &mut self.screen {
-            wipe_chat(&mut s.chat);
-            s.dms.iter_mut().for_each(wipe_dm);
-            s.dms.clear();
+        let s = match &mut self.screen {
+            Screen::Main(s) => Some(s),
+            Screen::Reconnecting(r) => r.old.as_mut(),
+            _ => None,
+        };
+        if let Some(s) = s {
+            s.take_log().wipe();
+            wipe_string(&mut s.chat_input);
+            s.drafts.values_mut().for_each(wipe_string);
         }
-        for (chat, dms) in self.chat_store.values_mut() {
-            wipe_chat(chat);
-            dms.iter_mut().for_each(wipe_dm);
-            dms.clear();
-        }
+        self.chat_store.values_mut().for_each(ChatLog::wipe);
         self.chat_store.clear();
         self.images.wipe_all();
         self.image_view = None;

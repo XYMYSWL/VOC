@@ -8,6 +8,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 
 pub mod aec;
+pub mod avatar;
 pub mod codec;
 pub mod chatcmd;
 pub mod applog;

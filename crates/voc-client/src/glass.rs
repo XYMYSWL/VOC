@@ -89,6 +89,25 @@ pub fn apply_mica(_hwnd: isize, _dark: bool) -> bool {
     false
 }
 
+/// 标题栏的底色和字色（第 110-C-20 条）。Windows 11 才支持指定颜色，不支持时只按深浅换
+#[cfg(windows)]
+pub fn set_caption(hwnd: isize, bg: Color32, ink: Color32) {
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_CAPTION_COLOR, DWMWA_TEXT_COLOR, DWMWA_USE_IMMERSIVE_DARK_MODE};
+    let h = HWND(hwnd as *mut core::ffi::c_void);
+    let rgb = |c: Color32| u32::from_le_bytes([c.r(), c.g(), c.b(), 0]); // COLORREF：0x00BBGGRR
+    // 底色深就用浅色的最小化 / 关闭按钮
+    let dark = (bg.r() as i32 * 299 + bg.g() as i32 * 587 + bg.b() as i32 * 114 < 128_000) as i32;
+    unsafe {
+        let _ = DwmSetWindowAttribute(h, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark as *const i32 as *const _, 4);
+        for (k, c) in [(DWMWA_CAPTION_COLOR, rgb(bg)), (DWMWA_TEXT_COLOR, rgb(ink))] {
+            let _ = DwmSetWindowAttribute(h, k, &c as *const u32 as *const _, 4);
+        }
+    }
+}
+#[cfg(not(windows))]
+pub fn set_caption(_hwnd: isize, _bg: Color32, _ink: Color32) {}
+
 /// 窗口句柄（eframe 的窗口）
 pub fn hwnd_of(frame: &eframe::Frame) -> Option<isize> {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};

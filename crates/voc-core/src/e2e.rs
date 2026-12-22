@@ -45,6 +45,8 @@ enum HeldMsg {
 pub struct Undelivered {
     pub id: u64,
     pub dm: bool,
+    /// 发给哪个语音频道的（None = 大家 / 私聊）
+    pub ch: Option<u32>,
     pub text: String,
     /// (编号, 发的时候知道的名字，可能是空的)
     pub to: Vec<(u32, String)>,
@@ -150,6 +152,8 @@ pub struct ChatIn {
     pub text: String,
     /// 私聊
     pub dm: bool,
+    /// 只发给这个语音频道的（None = 发给大家的，旧版本发的都是）
+    pub ch: Option<u32>,
     /// 消息编号（对方是旧版本时没有，不能回应）
     pub id: Option<u64>,
     /// 回复的是哪条（第 93-11 项）
@@ -265,7 +269,7 @@ impl E2e {
         let Some(to) = to.map(|id| (id, name)) else { return };
         match self.undelivered.iter_mut().find(|u| u.id == c.id) {
             Some(u) => u.to.push(to),
-            None => self.undelivered.push(Undelivered { id: c.id, dm: c.dm, text: c.text.clone(), to: vec![to] }),
+            None => self.undelivered.push(Undelivered { id: c.id, dm: c.dm, ch: c.ch, text: c.text.clone(), to: vec![to] }),
         }
     }
 
@@ -682,12 +686,12 @@ impl E2e {
                 None
             }
             e2e::BLOB_CHAT | e2e::BLOB_DM => {
-                Some(BlobIn::Chat(ChatIn { from, text: String::from_utf8_lossy(&data).into_owned(), dm: kind == e2e::BLOB_DM, id: None, reply: None, special: None }))
+                Some(BlobIn::Chat(ChatIn { from, text: String::from_utf8_lossy(&data).into_owned(), dm: kind == e2e::BLOB_DM, ch: None, id: None, reply: None, special: None }))
             }
             e2e::BLOB_CHAT2 => {
                 let c: e2e::Chat2 = serde_json::from_slice(&data).ok()?;
                 let text: String = c.text.chars().take(voc_proto::MAX_CHAT_LEN).collect();
-                Some(BlobIn::Chat(ChatIn { from, text, dm: c.dm, id: Some(c.id), reply: c.reply.map(e2e::ReplyRef::sanitized), special: c.special.and_then(e2e::Special::sanitized) }))
+                Some(BlobIn::Chat(ChatIn { from, text, dm: c.dm, ch: c.ch.filter(|_| !c.dm), id: Some(c.id), reply: c.reply.map(e2e::ReplyRef::sanitized), special: c.special.and_then(e2e::Special::sanitized) }))
             }
             e2e::BLOB_HELLO => {
                 let h: e2e::Hello = serde_json::from_slice(&data).ok()?;
@@ -767,9 +771,7 @@ impl E2e {
     /// 给所有在线的成员发聊天。加密还没建好的（刚进来、刚重连）先留着，建好马上发；
     /// 等太久没送到的从 [`Self::take_undelivered`] 拿。返回（消息编号，已经发出的人数，身份待核对、不会发的人的昵称）。
     pub fn send_chat(&mut self, text: &str, reply: Option<e2e::ReplyRef>, special: Option<e2e::Special>) -> (u64, usize, Vec<String>) {
-        let msg = e2e::Chat2 { id: self.new_msg_id(), text: text.to_string(), dm: false, reply, special };
-        let mut sent = 0;
-        let mut missing = Vec::new();
+        let msg = e2e::Chat2 { id: self.new_msg_id(), text: text.to_string(), dm: false, reply, special, ch: None };
         let mut ids: Vec<u32> = self.online.iter().flatten().chain(self.members.keys()).copied().collect::<HashSet<_>>().into_iter().collect();
         ids.sort();
         self.flush_held();
@@ -777,6 +779,19 @@ impl E2e {
             // 刚登录，还没收到成员列表：别的人等列表到了再补
             self.hold(None, ids.clone(), HeldMsg::Chat(msg.clone()));
         }
+        self.send_chat_to(ids, msg)
+    }
+
+    /// 只发给同一个语音频道的人（第 110-C-16 条）；别的和 [`Self::send_chat`] 一样
+    pub fn send_channel_chat(&mut self, ch: u32, text: &str, reply: Option<e2e::ReplyRef>, special: Option<e2e::Special>) -> (u64, usize, Vec<String>) {
+        let msg = e2e::Chat2 { id: self.new_msg_id(), text: text.to_string(), dm: false, reply, special, ch: Some(ch) };
+        self.flush_held();
+        self.send_chat_to(self.channel_others.clone(), msg)
+    }
+
+    fn send_chat_to(&mut self, ids: Vec<u32>, msg: e2e::Chat2) -> (u64, usize, Vec<String>) {
+        let mut sent = 0;
+        let mut missing = Vec::new();
         for id in ids {
             if self.changed(id) {
                 missing.push(self.members[&id].name.clone());
@@ -792,7 +807,7 @@ impl E2e {
 
     /// 私聊：只发给一个人。None = 对方不在线或身份待核对，没发；加密还没建好的先留着、建好马上发（同 [`Self::send_chat`]）
     pub fn send_dm(&mut self, to: u32, text: &str, reply: Option<e2e::ReplyRef>, special: Option<e2e::Special>) -> Option<u64> {
-        let msg = e2e::Chat2 { id: self.new_msg_id(), text: text.to_string(), dm: true, reply, special };
+        let msg = e2e::Chat2 { id: self.new_msg_id(), text: text.to_string(), dm: true, reply, special, ch: None };
         let here = self.members.contains_key(&to) || self.online.as_ref().is_some_and(|o| o.contains(&to));
         if !here || self.changed(to) {
             return None;
@@ -826,6 +841,11 @@ impl E2e {
             v.extend(o.iter().copied().filter(|&id| !v.contains(&id) && waiting(id)).collect::<Vec<_>>());
         }
         v
+    }
+
+    /// 发给本频道的聊天，收得到的人
+    pub fn channel_readers(&self) -> Vec<u32> {
+        self.chat_readers().into_iter().filter(|id| self.channel_others.contains(id)).collect()
     }
 
     /// 文件传输的请求 / 回复（第 92 项）：只经端到端信封发给对方。和他的加密还没建立时返回 false
@@ -976,6 +996,16 @@ pub mod tests {
         assert_eq!(chats.len(), 1);
         assert_eq!(chats[0].text, "你好");
         assert!(!chats[0].dm);
+
+        // 只发给本频道：同频道的人收得到，并标上频道（第 110-C-16 条）
+        assert_eq!(a.send_channel_chat(7, "本频道", None, None).1, 1);
+        let chats = relay(&mut a, &mut b);
+        assert_eq!((chats[0].text.as_str(), chats[0].ch, chats[0].dm), ("本频道", Some(7), false));
+        a.set_channel_others(vec![]);
+        assert_eq!(a.send_channel_chat(7, "没有别人", None, None).1, 0);
+        assert!(relay(&mut a, &mut b).is_empty());
+        a.set_channel_others(vec![2]);
+        relay(&mut a, &mut b);
 
         // 私聊：只有对方收得到，并标成私聊
         assert!(a.send_dm(2, "悄悄话", None, None).is_some());
@@ -1306,7 +1336,7 @@ pub mod tests {
         assert!(a.take_undelivered().is_empty(), "still waiting");
         a.retain_online(&[1, 2]);
         a.take_outgoing();
-        assert_eq!(a.take_undelivered(), vec![Undelivered { id, dm: false, text: "在吗".into(), to: vec![(3, String::new())] }]);
+        assert_eq!(a.take_undelivered(), vec![Undelivered { id, dm: false, ch: None, text: "在吗".into(), to: vec![(3, String::new())] }]);
         let Some(old) = Instant::now().checked_sub(HOLD) else { return };
         a.held.iter_mut().for_each(|h| h.at = old);
         a.take_outgoing();

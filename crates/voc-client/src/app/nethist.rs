@@ -41,17 +41,6 @@ fn push(q: &mut VecDeque<Sample>, s: Sample) {
     }
 }
 
-/// 信号格（0～3 格）、颜色：丢包 > 15% 或抖动 > 80 ms 红；> 5% 或 > 40 ms 黄；否则绿
-pub(crate) fn signal_level(loss: f32, jitter: f32) -> (u8, egui::Color32) {
-    if loss > 15.0 || jitter > 80.0 {
-        (1, th::RED())
-    } else if loss > 5.0 || jitter > 40.0 {
-        (2, th::YELLOW())
-    } else {
-        (3, th::GREEN())
-    }
-}
-
 /// Windows 是否把当前联网标成按流量计费（或漫游、快到流量上限）
 #[cfg(windows)]
 fn metered_now() -> bool {
@@ -156,10 +145,10 @@ impl App {
         }
     }
 
-    /// 在频道聊天里加一行系统提示
+    /// 在正看着的聊天里加一行系统提示
     fn note_system(&mut self, text: String) {
         if let Screen::Main(s) = &mut self.screen {
-            s.chat.push(ChatLine::System(text));
+            s.note_here(text);
         }
     }
 
@@ -175,13 +164,17 @@ impl App {
 
     /// 设置 → 网络：到服务器的曲线
     pub(crate) fn ui_net_graph(&mut self, ui: &mut egui::Ui) {
-        th::section(ui, tr("网络质量（最近 10 分钟）"));
-        if self.net.server.is_empty() {
-            th::hint(ui, tr("登录服务器后开始记录"));
-            return;
-        }
-        net_chart(ui, &self.net.server, false);
-        th::hint(ui, tr("蓝线：到服务器的往返时间；红色：丢包。只记在内存里，关掉 VOC 就没了。右键某个人可以看你和他之间的曲线。"));
+        th::group_title(ui, tr("网络质量（最近 10 分钟）"));
+        th::group(ui, |ui| {
+            th::row_free(ui, |ui| {
+                if self.net.server.is_empty() {
+                    ui.label(RichText::new(tr("登录服务器后开始记录")).color(th::TEXT_DIM()));
+                    return;
+                }
+                net_chart(ui, &self.net.server, false);
+                th::hint(ui, tr("细线：到服务器的往返时间；红色：丢包。只记在内存里，关掉 VOC 就没了。点某个人的头像可以看你和他之间的曲线。"));
+            });
+        });
     }
 
     /// 右键某人 →「网络曲线」打开的小窗口
@@ -192,26 +185,19 @@ impl App {
             return;
         };
         let name = s.name_of(id);
-        let mut open = true;
-        egui::Window::new(RichText::new(tr!("和 {0} 之间的网络", "0" => name)).strong())
-            .id(egui::Id::unique("peer_graph"))
-            .collapsible(false)
-            .resizable(false)
-            .open(&mut open)
-            .show(ctx, |ui| {
-                ui.set_width(440.0);
-                match self.net.peers.get(&id) {
-                    Some(q) if !q.is_empty() => {
-                        net_chart(ui, q, true);
-                        th::hint(ui, tr("直连线路：蓝线往返时间、黄线抖动、红色丢包。"));
-                    }
-                    _ => th::hint(ui, tr("你们之间没有直连，声音经服务器（或队友）转发：看 设置 → 网络 里到服务器的曲线。")),
+        let (_, close) = th::dialog(ctx, "peer_graph", &tr!("和 {0} 之间的网络", "0" => name), 440.0, th::Shut::Outside, |ui| {
+            match self.net.peers.get(&id) {
+                Some(q) if !q.is_empty() => {
+                    net_chart(ui, q, true);
+                    th::hint(ui, tr("直连线路：蓝线往返时间、黄线抖动、红色丢包。"));
                 }
-                if let Some((loss, jitter)) = self.signal_of(id) {
-                    ui.label(tr!("收他的声音：丢包约 {0}% · 抖动约 {1} ms", "0" => format!("{loss:.1}"), "1" => format!("{jitter:.0}")));
-                }
-            });
-        if !open {
+                _ => th::hint(ui, tr("你们之间没有直连，声音经服务器（或队友）转发：看 设置 → 网络 里到服务器的曲线。")),
+            }
+            if let Some((loss, jitter)) = self.signal_of(id) {
+                ui.label(tr!("收他的声音：丢包约 {0}% · 抖动约 {1} ms", "0" => format!("{loss:.1}"), "1" => format!("{jitter:.0}")));
+            }
+        });
+        if close {
             self.net_graph_for = None;
         }
     }
@@ -219,10 +205,10 @@ impl App {
 
 /// 画曲线：往返时间（蓝，左边刻度）、抖动（黄，同一刻度）、丢包（红色竖条，0～30%）
 fn net_chart(ui: &mut egui::Ui, q: &VecDeque<Sample>, with_jitter: bool) {
-    let w = ui.available_width().min(520.0);
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 120.0), egui::Sense::hover());
+    let w = ui.available_width();
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 130.0), egui::Sense::hover());
     let p = ui.painter();
-    p.rect_filled(rect, egui::CornerRadius::same(8), th::BG_BASE());
+    p.rect_filled(rect, th::r_ctl(), th::RAISED());
     let max_rtt = q.iter().map(|s| s.rtt.max(s.jitter as u32)).max().unwrap_or(0).max(50) as f32 * 1.15;
     let n = KEEP as f32;
     let x_of = |i: usize| rect.right() - (q.len() - 1 - i) as f32 / n * rect.width();
@@ -240,13 +226,13 @@ fn net_chart(ui: &mut egui::Ui, q: &VecDeque<Sample>, with_jitter: bool) {
             p.add(egui::Shape::line(pts, egui::Stroke::new(1.5, c)));
         }
     };
-    line(&|s| s.rtt as f32, th::ACCENT_HOVER());
+    line(&|s| s.rtt as f32, th::ACCENT_TEXT());
     if with_jitter {
         line(&|s| s.jitter, th::YELLOW());
     }
-    p.text(rect.left_top() + Vec2::new(6.0, 4.0), egui::Align2::LEFT_TOP, format!("{:.0} ms", max_rtt), egui::FontId::proportional(11.0), th::TEXT_FAINT());
-    p.text(rect.left_bottom() + Vec2::new(6.0, -4.0), egui::Align2::LEFT_BOTTOM, tr("10 分钟前"), egui::FontId::proportional(11.0), th::TEXT_FAINT());
-    p.text(rect.right_bottom() + Vec2::new(-6.0, -4.0), egui::Align2::RIGHT_BOTTOM, tr("现在"), egui::FontId::proportional(11.0), th::TEXT_FAINT());
+    p.text(rect.left_top() + Vec2::new(6.0, 4.0), egui::Align2::LEFT_TOP, format!("{:.0} ms", max_rtt), th::num(12.0), th::TEXT_FAINT());
+    p.text(rect.left_bottom() + Vec2::new(6.0, -4.0), egui::Align2::LEFT_BOTTOM, tr("10 分钟前"), th::num(12.0), th::TEXT_FAINT());
+    p.text(rect.right_bottom() + Vec2::new(-6.0, -4.0), egui::Align2::RIGHT_BOTTOM, tr("现在"), th::num(12.0), th::TEXT_FAINT());
     // 悬停：那一秒的数字
     if let Some(pos) = resp.hover_pos() {
         let back = ((rect.right() - pos.x) / rect.width() * n).round() as usize;
@@ -260,19 +246,6 @@ fn net_chart(ui: &mut egui::Ui, q: &VecDeque<Sample>, with_jitter: bool) {
             resp.on_hover_text(text);
         }
     }
-}
-
-/// 名字旁的三格信号（第 98-94 项）
-pub(crate) fn signal_bars(ui: &mut egui::Ui, loss: f32, jitter: f32) -> egui::Response {
-    let (lvl, c) = signal_level(loss, jitter);
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new(14.0, 12.0), egui::Sense::hover());
-    let p = ui.painter();
-    for k in 0..3u8 {
-        let h = 4.0 + k as f32 * 4.0;
-        let r = egui::Rect::from_min_max(egui::pos2(rect.left() + k as f32 * 5.0, rect.bottom() - h), egui::pos2(rect.left() + k as f32 * 5.0 + 3.0, rect.bottom()));
-        p.rect_filled(r, egui::CornerRadius::same(1), if k < lvl { c } else { th::BORDER() });
-    }
-    resp.on_hover_text(tr!("收他的声音：丢包约 {0}% · 抖动约 {1} ms", "0" => format!("{loss:.1}"), "1" => format!("{jitter:.0}")))
 }
 
 /// 前台是不是全屏程序（第 98-22 项）：Windows 报告「全屏 Direct3D 程序 / 忙（全屏）」，或前台窗口盖满它所在的屏幕（无边框全屏）。
@@ -348,17 +321,5 @@ impl App {
             self.game_mode = on;
             crate::applog::log(if on { "游戏模式：开（前台是全屏程序）" } else { "游戏模式：关" });
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn signal_thresholds() {
-        assert_eq!(super::signal_level(0.0, 10.0).0, 3);
-        assert_eq!(super::signal_level(6.0, 10.0).0, 2);
-        assert_eq!(super::signal_level(2.0, 50.0).0, 2);
-        assert_eq!(super::signal_level(20.0, 10.0).0, 1);
-        assert_eq!(super::signal_level(0.0, 90.0).0, 1);
     }
 }

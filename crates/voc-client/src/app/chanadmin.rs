@@ -2,7 +2,7 @@
 //! 服务器有 FEATURE_CHANNELS2 才显示管理菜单；权限由服务器检查，这里只是不显示做不了的按钮。
 
 use super::*;
-use crate::theme as th;
+use crate::theme::{self as th, BoldText};
 use eframe::egui::RichText;
 use voc_i18n::tr;
 
@@ -29,9 +29,9 @@ pub(crate) fn channel_menu(ui: &mut egui::Ui, s: &Session, ch: &ChannelInfo, ind
     let mut act = None;
     let admin = s.me().is_some_and(|m| m.admin);
     ui.set_min_width(180.0);
-    ui.label(RichText::new(&ch.name).strong());
+    ui.label(RichText::new(&ch.name).b());
     if !can_edit(s, ch) {
-        ui.label(RichText::new(tr("只有管理员和频道的创建者能改这个频道")).size(12.0).color(th::TEXT_FAINT()));
+        ui.label(RichText::new(tr("只有管理员和频道的创建者能改这个频道")).size(th::SMALL).color(th::TEXT_DIM()));
         return None;
     }
     if crate::icons::item(ui, crate::icons::Icon::Edit, tr("改名…")).clicked() {
@@ -65,34 +65,37 @@ impl App {
             return;
         };
         if let Some((id, name)) = &mut self.rename_channel {
-            let (id, mut open, mut ok) = (*id, true, false);
-            egui::Window::new(RichText::new(tr("给频道改名")).strong()).id(egui::Id::unique("rename_ch")).collapsible(false).resizable(false).open(&mut open).show(ctx, |ui| {
-                let r = ui.add(egui::TextEdit::singleline(name).char_limit(voc_proto::MAX_NAME_LEN).desired_width(260.0));
+            let id = *id;
+            let mut ok = false;
+            let (_, close) = th::dialog(ctx, "rename_ch", tr("给频道改名"), 320.0, th::Shut::Button, |ui| {
+                let r = ui.add(egui::TextEdit::singleline(name).align(egui::Align2::LEFT_CENTER).char_limit(voc_proto::MAX_NAME_LEN).desired_width(f32::INFINITY));
+                ok = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                 r.request_focus();
-                ok = ui.button(tr("改名")).clicked() || (r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)));
+                ui.add_space(10.0);
+                ok |= th::primary_button(ui, tr("改名"), 96.0, !name.trim().is_empty()).clicked();
             });
-            if ok && !name.trim().is_empty() {
+            ok &= !name.trim().is_empty();
+            if ok {
                 s.send(ClientMsg::RenameChannel { channel_id: id, name: name.trim().to_string() });
             }
-            if ok || !open {
+            if ok || close {
                 self.rename_channel = None;
             }
         }
         if let Some((id, name)) = self.delete_channel.clone() {
-            let (mut open, mut ok) = (true, false);
-            egui::Window::new(RichText::new(tr("删除频道？")).strong()).id(egui::Id::unique("delete_ch")).collapsible(false).resizable(false).open(&mut open).show(ctx, |ui| {
+            let (mut ok, mut cancel) = (false, false);
+            let (_, close) = th::dialog(ctx, "delete_ch", tr("删除频道？"), 360.0, th::Shut::Outside, |ui| {
                 ui.label(tr!("删除「{0}」？里面的人会被挪到第一个频道。", "0" => name));
+                ui.add_space(10.0);
                 ui.horizontal(|ui| {
-                    ok = ui.button(RichText::new(tr("删除")).color(th::RED())).clicked();
-                    if ui.button(tr("取消")).clicked() {
-                        self.delete_channel = None;
-                    }
+                    ok = th::danger_button(ui, tr("删除"), 96.0).clicked();
+                    cancel = th::soft_button(ui, tr("取消"), 0.0).clicked();
                 });
             });
             if ok {
                 s.send(ClientMsg::DeleteChannel { channel_id: id });
             }
-            if ok || !open {
+            if ok || cancel || close {
                 self.delete_channel = None;
             }
         }
@@ -101,29 +104,23 @@ impl App {
     /// 同一授权码在别的设备上在线：要不要顶掉（第 98-86 项）
     pub(crate) fn ui_takeover(&mut self, ctx: &egui::Context) {
         let Some((device, since)) = self.takeover_ask.clone() else { return };
-        let mut go = false;
-        let mut cancel = false;
-        egui::Window::new(RichText::new(tr("这个授权码已经在别处在线")).strong())
-            .id(egui::Id::unique("takeover"))
-            .collapsible(false)
-            .resizable(false)
-            .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
-            .show(ctx, |ui| {
-                ui.set_width(380.0);
-                ui.label(tr!("「{0}」正在用这个授权码在线（{1} 登录）。要顶掉它、在这台电脑上登录吗？", "0" => device, "1" => th::fmt_time(since)));
-                ui.label(RichText::new(tr("如果那台不是你自己的设备，说明授权码可能泄露了：请找管理员吊销，换一个新的。")).size(12.0).color(th::YELLOW()));
-                ui.add_space(6.0);
-                ui.horizontal(|ui| {
-                    go = ui.button(tr("顶掉，在这里登录")).clicked();
-                    cancel = ui.button(tr("取消")).clicked();
-                });
+        let (mut go, mut cancel) = (false, false);
+        let (_, close) = th::dialog(ctx, "takeover", tr("这个授权码已经在别处在线"), 400.0, th::Shut::Button, |ui| {
+            ui.label(tr!("「{0}」正在用这个授权码在线（{1} 登录）。要顶掉它、在这台电脑上登录吗？", "0" => device, "1" => th::fmt_time(since)));
+            ui.add_space(6.0);
+            th::warn_text(ui, tr("如果那台不是你自己的设备，说明授权码可能泄露了：请找管理员吊销，换一个新的。"), th::YELLOW());
+            ui.add_space(10.0);
+            ui.horizontal_wrapped(|ui| {
+                go = th::primary_button(ui, tr("顶掉，在这里登录"), 0.0, true).clicked();
+                cancel = th::soft_button(ui, tr("取消"), 0.0).clicked();
             });
+        });
         if go {
             self.takeover_ask = None;
             self.takeover_next = true;
             let ctx = ctx.clone();
             self.start_connect(&ctx);
-        } else if cancel {
+        } else if cancel || close {
             self.takeover_ask = None;
         }
     }

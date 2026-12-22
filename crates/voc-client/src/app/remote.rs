@@ -7,7 +7,7 @@
 
 use super::*;
 use crate::rcinject::Injector;
-use crate::theme as th;
+use crate::theme::{self as th, BoldText};
 use eframe::egui::RichText;
 use std::time::Instant;
 use voc_i18n::tr;
@@ -24,6 +24,13 @@ pub(crate) struct RcHost {
     /// 等我点「允许 / 拒绝」：(谁, 要不要键盘, 什么时候请求的)
     pub ask: Option<(u32, bool, Instant)>,
     pub active: Option<RcActive>,
+}
+
+impl RcHost {
+    /// 有人在请求远程控制，等我回答
+    pub(crate) fn asking(&self) -> bool {
+        self.ask.is_some()
+    }
 }
 
 pub(crate) struct RcActive {
@@ -51,6 +58,13 @@ pub(crate) struct RcView {
     last_flush: Option<Instant>,
     last_move: Option<(u16, u16)>,
     mods: (bool, bool, bool),
+}
+
+impl RcView {
+    /// 刚请求，等对方同意
+    pub(crate) fn asked(keyboard: bool) -> Self {
+        RcView { state: 1, keyboard, at: Some(Instant::now()), ..Default::default() }
+    }
 }
 
 impl App {
@@ -203,28 +217,23 @@ impl App {
             let name = name_of(&self.screen, by);
             let left = ASK_TIMEOUT.saturating_sub(at.elapsed()).as_secs();
             let mut answer = None;
-            egui::Window::new(RichText::new(tr("远程控制请求")).strong())
-                .id(egui::Id::unique("rc_ask"))
-                .collapsible(false)
-                .resizable(false)
-                .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
-                .show(ctx, |ui| {
-                    ui.set_width(400.0);
-                    let what = if keyboard { tr("鼠标和键盘") } else { tr("鼠标") };
-                    ui.label(RichText::new(tr!("允许 {0} 控制你的{1}吗？", "0" => name, "1" => what)).size(16.0));
-                    ui.label(RichText::new(tr("他能像坐在你电脑前一样点、拖、打字（只在你共享的范围里）。你随时可以按 Ctrl+Alt+Esc 收回；你自己一动鼠标，他的控制就暂停。只允许你信任的人。")).size(12.0).color(th::YELLOW()));
-                    ui.add_space(6.0);
-                    ui.horizontal(|ui| {
-                        let deny = ui.add(egui::Button::new(RichText::new(tr!("拒绝（{0} 秒后自动拒绝）", "0" => left)).strong()));
-                        deny.request_focus();
-                        if deny.clicked() {
-                            answer = Some(false);
-                        }
-                        if ui.button(RichText::new(tr("允许")).color(th::RED())).clicked() {
-                            answer = Some(true);
-                        }
-                    });
+            th::dialog(ctx, "rc_ask", tr("远程控制请求"), 420.0, th::Shut::Never, |ui| {
+                let what = if keyboard { tr("鼠标和键盘") } else { tr("鼠标") };
+                ui.label(RichText::new(tr!("允许 {0} 控制你的{1}吗？", "0" => name, "1" => what)).b());
+                ui.add_space(6.0);
+                th::warn_text(ui, tr("他能像坐在你电脑前一样点、拖、打字（只在你共享的范围里）。你随时可以按 Ctrl+Alt+Esc 收回；你自己一动鼠标，他的控制就暂停。只允许你信任的人。"), th::YELLOW());
+                ui.add_space(12.0);
+                ui.horizontal_wrapped(|ui| {
+                    let deny = th::primary_button(ui, &tr!("拒绝（{0} 秒后自动拒绝）", "0" => left), 0.0, true);
+                    deny.request_focus();
+                    if deny.clicked() {
+                        answer = Some(false);
+                    }
+                    if th::soft_button(ui, tr("允许"), 90.0).clicked() {
+                        answer = Some(true);
+                    }
                 });
+            });
             if let Some(a) = answer {
                 self.answer_rc(a);
             }
@@ -238,7 +247,7 @@ impl App {
                     ui.horizontal(|ui| {
                         let what = if a.keyboard { tr("鼠标和键盘") } else { tr("鼠标") };
                         crate::icons::show(ui, crate::icons::Icon::Remote, 18.0, egui::Color32::WHITE);
-                        ui.label(RichText::new(tr!("{0} 正在控制你的{1}", "0" => name, "1" => what)).color(egui::Color32::WHITE).strong());
+                        ui.label(RichText::new(tr!("{0} 正在控制你的{1}", "0" => name, "1" => what)).color(egui::Color32::WHITE).b());
                         if ui.button(tr("收回（Ctrl+Alt+Esc）")).clicked() {
                             stop = true;
                         }
@@ -248,48 +257,6 @@ impl App {
             if stop {
                 self.end_rc(true);
             }
-        }
-    }
-}
-
-/// 观看窗口标题栏上的「控制」按钮
-pub(crate) fn rc_menu(ui: &mut egui::Ui, v: &mut Viewer) {
-    if v.rc.state == 3 && v.rc.at.is_some_and(|t| t.elapsed() > Duration::from_secs(4)) {
-        v.rc = RcView::default();
-    }
-    match v.rc.state {
-        1 => {
-            th::pill(ui, tr("等对方同意…"), th::YELLOW(), th::BG_ELEVATED());
-            if ui.small_button(tr("取消")).clicked() {
-                v.out.rc.push(Rc::Stop);
-                v.rc = RcView::default();
-            }
-        }
-        2 => {
-            if ui.button(RichText::new(tr("结束控制")).color(th::RED())).clicked() {
-                v.out.rc.push(Rc::Stop);
-                v.rc = RcView::default();
-            }
-            th::pill_icon(ui, crate::icons::Icon::Remote, if v.rc.keyboard { tr("正在控制（鼠标和键盘）") } else { tr("正在控制（鼠标）") }, th::RED(), th::RED_SOFT())
-                .on_hover_text(tr("在画面上点、拖、滚动就是在对方电脑上操作；要打字先点一下画面。对方一动鼠标就会暂停，对方随时能收回。"));
-        }
-        3 => {
-            th::pill(ui, tr("对方拒绝了（或没开远程控制）"), th::TEXT_DIM(), th::BG_ELEVATED());
-        }
-        _ => {
-            ui.menu_button(crate::icons::image(ui.ctx(), crate::icons::Icon::Remote, 18.0, th::TEXT_DIM()), |ui| {
-                ui.set_min_width(220.0);
-                ui.label(RichText::new(tr("请求控制对方的电脑（对方同意才行）")).size(12.0).color(th::TEXT_DIM()));
-                for (kb, label) in [(false, tr("请求控制鼠标")), (true, tr("请求控制鼠标和键盘"))] {
-                    if ui.button(label).clicked() {
-                        v.out.rc.push(Rc::Request { keyboard: kb });
-                        v.rc = RcView { state: 1, keyboard: kb, at: Some(Instant::now()), ..Default::default() };
-                        ui.close();
-                    }
-                }
-            })
-            .response
-            .on_hover_text(tr("远程控制"));
         }
     }
 }

@@ -420,18 +420,23 @@ pub enum Pal {
 }
 pub const PALS: [Pal; 6] = [Pal::Theme, Pal::Multi, Pal::Neon, Pal::Sunset, Pal::Mono, Pal::Custom];
 
-static STYLE: AtomicU8 = AtomicU8::new(1);
+/// 4 = 跟着主题走（默认）
+pub const FOLLOW: u8 = 4;
+static STYLE: AtomicU8 = AtomicU8::new(FOLLOW);
 static PAL: AtomicU8 = AtomicU8::new(0);
 static CUSTOM: AtomicU32 = AtomicU32::new(0xFF8FB1);
 
 /// 每帧按设置调一次（第 99-2 项）
 pub fn configure(style: u8, pal: u8, custom: [u8; 3]) {
-    STYLE.store(style.min(3), Ordering::Relaxed);
+    STYLE.store(style.min(FOLLOW), Ordering::Relaxed);
     PAL.store(pal.min(5), Ordering::Relaxed);
     CUSTOM.store(u32::from_be_bytes([0, custom[0], custom[1], custom[2]]), Ordering::Relaxed);
 }
 pub fn style() -> Style {
-    STYLES[STYLE.load(Ordering::Relaxed) as usize % 4]
+    match STYLE.load(Ordering::Relaxed) {
+        FOLLOW => crate::theme::shape().icon,
+        i => STYLES[i as usize % 4],
+    }
 }
 pub fn pal() -> Pal {
     PALS[PAL.load(Ordering::Relaxed) as usize % 6]
@@ -511,9 +516,9 @@ pub enum Tint {
 /// 旧接口传进来的颜色 → 上色方式：正文 / 次要 / 淡色字 = 跟配色；强调色 = 开着；别的颜色（红、绿、黄、白……）= 固定
 pub fn tint_of(c: Color32) -> Tint {
     use crate::theme as th;
-    if c == th::TEXT() || c == th::TEXT_DIM() || c == th::TEXT_FAINT() {
+    if [th::TEXT(), th::TEXT_DIM(), th::TEXT_FAINT(), th::SIDE_TEXT(), th::SIDE_DIM(), th::SIDE_FAINT(), th::SIDE_SEL_TEXT()].contains(&c) {
         Tint::Auto(c)
-    } else if c == th::ACCENT() || c == th::ACCENT_HOVER() {
+    } else if c == th::ACCENT() || c == th::ACCENT_TEXT() {
         Tint::On
     } else {
         Tint::Fixed(c)
@@ -532,9 +537,9 @@ fn inks_in(icon: Icon, tint: Tint, p: Pal) -> (Ink, Ink) {
     match tint {
         Tint::Fixed(c) => (s(c), s(c)),
         Tint::On => match p {
-            Pal::Theme => (s(th::ACCENT_HOVER()), s(th::ACCENT())),
+            Pal::Theme => (s(th::ACCENT_TEXT()), s(soft_body(th::ACCENT_TEXT()))),
             Pal::Multi if !structural => (s(on_theme(rgb(hue))), s(on_theme(rgb(hue)))),
-            Pal::Multi => (s(th::ACCENT_HOVER()), s(th::ACCENT())),
+            Pal::Multi => (s(th::ACCENT_TEXT()), s(th::ACCENT_TEXT())),
             Pal::Neon | Pal::Sunset => {
                 let (a, b) = gradient(p);
                 (Ink::Grad(a, b), Ink::Grad(a, b))
@@ -544,9 +549,9 @@ fn inks_in(icon: Icon, tint: Tint, p: Pal) -> (Ink, Ink) {
         },
         Tint::Auto(c) => {
             // 淡色字（不重要、没选中）连实体面也用淡色，不抢眼
-            let faint = c == th::TEXT_FAINT();
+            let faint = c == th::TEXT_FAINT() || c == th::SIDE_FAINT();
             match p {
-                Pal::Theme => (s(c), s(if faint { c } else { th::ACCENT() })),
+                Pal::Theme => (s(c), s(soft_body(c))),
                 _ if structural || faint => (s(c), s(c)),
                 Pal::Multi => (s(on_theme(rgb(hue))), s(on_theme(rgb(hue)))),
                 Pal::Neon | Pal::Sunset => {
@@ -557,6 +562,15 @@ fn inks_in(icon: Icon, tint: Tint, p: Pal) -> (Ink, Ink) {
                 Pal::Custom => (s(custom()), s(custom())),
             }
         }
+    }
+}
+
+/// 双色样式的实体面：比线条淡一档（实心样式不变）
+fn soft_body(c: Color32) -> Color32 {
+    if style() == Style::Solid {
+        c
+    } else {
+        c.gamma_multiply(0.62)
     }
 }
 
@@ -849,12 +863,9 @@ fn draw_tile(p: &egui::Painter, ctx: &egui::Context, r: Rect, px: u32, icon: Ico
     quad(p, r, m.line.id(), Ink::Solid(Color32::WHITE));
 }
 
-/// 设置页左侧导航的磁贴：每项一种颜色（配色是「跟随主题」时也用多彩的颜色，找设置更快）
-pub fn paint_nav(p: &egui::Painter, rect: Rect, icon: Icon) {
-    let ctx = p.ctx().clone();
-    let (r, px) = snap(&ctx, rect);
-    let pl = if pal() == Pal::Theme { Pal::Multi } else { pal() };
-    draw_tile(p, &ctx, r, px, icon, tile_ink(icon, Tint::Auto(crate::theme::TEXT_DIM()), pl));
+/// 设置页目录的图标：平时跟文字一个颜色；用户选了彩色配色时按配色上色
+pub fn paint_nav(p: &egui::Painter, rect: Rect, icon: Icon, color: Color32) {
+    paint_with(p, rect, icon, Tint::Auto(color), if style() == Style::Tile { Slot::Tile } else { Slot::Inline });
 }
 
 /// 兼容旧接口：颜色自动判断上色方式（见 tint_of）
@@ -876,6 +887,13 @@ pub fn image(ctx: &egui::Context, icon: Icon, size: f32, color: Color32) -> egui
     let m = masks(ctx, icon, px, kind_of(style()));
     let (line, _) = inks(icon, tint_of(color));
     egui::Image::from_texture(egui::load::SizedTexture::new(m.both.id(), egui::vec2(size, size))).tint(line.mid())
+}
+
+/// 深色画面上的白图标（不跟着图标配色变）
+pub fn image_white(ctx: &egui::Context, icon: Icon, size: f32) -> egui::Image<'static> {
+    let px = (size * ctx.pixels_per_point()).round().max(4.0) as u32;
+    let m = masks(ctx, icon, px, kind_of(style()));
+    egui::Image::from_texture(egui::load::SizedTexture::new(m.both.id(), egui::vec2(size, size))).tint(Color32::WHITE)
 }
 
 /// 菜单里的一项：图标 + 文字

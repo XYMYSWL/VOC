@@ -44,9 +44,8 @@ impl App {
     }
 
     /// 画界面前：每个在共享的人的缩略图贴图（收到新的就重新解码）
-    pub(crate) fn thumbs_now(&mut self, ctx: &egui::Context) -> HashMap<u32, egui::TextureHandle> {
+    pub(crate) fn thumbs_now(&mut self, s: &Session, ctx: &egui::Context) -> HashMap<u32, egui::TextureHandle> {
         let mut out = HashMap::new();
-        let Screen::Main(s) = &self.screen else { return out };
         if self.demo.active {
             if let Some(t) = demo_thumb(ctx, &mut self.sharex) {
                 out.insert(2, t);
@@ -83,7 +82,7 @@ impl App {
 }
 
 /// 演示模式（截图用）：一张假的游戏画面缩略图
-fn demo_thumb(ctx: &egui::Context, x: &mut ShareX) -> Option<egui::TextureHandle> {
+pub(crate) fn demo_thumb(ctx: &egui::Context, x: &mut ShareX) -> Option<egui::TextureHandle> {
     if let Some((_, t)) = &x.my_thumb {
         return Some(t.clone());
     }
@@ -106,18 +105,6 @@ fn demo_thumb(ctx: &egui::Context, x: &mut ShareX) -> Option<egui::TextureHandle
     let t = ctx.load_texture("thumb-demo", crate::images::decode_thumb(&jpeg)?, egui::TextureOptions::LINEAR);
     x.my_thumb = Some((Instant::now(), t.clone()));
     Some(t)
-}
-
-/// 共享卡片左边的缩略图：小图，鼠标放上去显示大图；返回点了没有
-pub(crate) fn thumb_widget(ui: &mut egui::Ui, tex: &egui::TextureHandle) -> egui::Response {
-    let size = tex.size_vec2();
-    let w = 160.0;
-    let h = (w * size.y / size.x.max(1.0)).min(120.0);
-    let r = ui.add(egui::Image::new((tex.id(), egui::vec2(w, h))).corner_radius(egui::CornerRadius::same(8)).sense(egui::Sense::click()));
-    r.on_hover_ui(|ui| {
-        let big = 480.0;
-        ui.add(egui::Image::new((tex.id(), egui::vec2(big, big * size.y / size.x.max(1.0)))).corner_radius(egui::CornerRadius::same(6)));
-    })
 }
 
 // ------------------------------------------------------------ 画笔标注（第 98-61 项）
@@ -275,35 +262,6 @@ pub(crate) fn annot_layer(ui: &mut egui::Ui, img: egui::Rect, v: &mut Viewer, ow
     if v.annot.animating() {
         ui.ctx().request_repaint_after(Duration::from_millis(50));
     }
-}
-
-/// 观看窗口标题栏上的标注菜单
-pub(crate) fn annot_menu(ui: &mut egui::Ui, v: &mut Viewer, owner: u32) {
-    let on = v.annot_tool.is_some();
-    let label = crate::icons::image(ui.ctx(), crate::icons::Icon::Pen, 18.0, if on { crate::theme::ACCENT_HOVER() } else { crate::theme::TEXT_DIM() });
-    ui.menu_button(label, |ui| {
-        ui.set_min_width(200.0);
-        ui.label(egui::RichText::new(voc_i18n::tr("在画面上画标注（大家都看得到）")).size(12.0).color(crate::theme::TEXT_DIM()));
-        if ui.selectable_label(!on, voc_i18n::tr("不画")).clicked() {
-            v.annot_tool = None;
-            ui.close();
-        }
-        for (i, n) in TOOL_NAMES.iter().enumerate() {
-            if ui.selectable_label(v.annot_tool == Some(i as u8), voc_i18n::tr(n)).clicked() {
-                v.annot_tool = Some(i as u8);
-                ui.close();
-            }
-        }
-        ui.separator();
-        if ui.button(voc_i18n::tr("清除我画的")).clicked() {
-            let a = voc_proto::e2e::Annot { share: owner, clear: true, ..Default::default() };
-            v.annot.apply(ANNOT_ME, &a, owner);
-            v.out.annots.push(a);
-            ui.close();
-        }
-    })
-    .response
-    .on_hover_text(voc_i18n::tr("画标注：画笔、箭头、激光笔"));
 }
 
 impl App {

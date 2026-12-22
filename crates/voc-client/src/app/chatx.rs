@@ -1,8 +1,8 @@
 //! 聊天的扩展（第 98 项）：小命令 /roll /coin /pick（98-56）、投票（98-55）。编辑（98-43）的状态在 App 里。
 
 use super::*;
-use crate::theme as th;
-use eframe::egui::{CornerRadius, Margin, RichText, Vec2};
+use crate::theme::{self as th, BoldText};
+use eframe::egui::{pos2, vec2, CornerRadius, Margin, RichText, Vec2};
 use voc_i18n::tr;
 use voc_proto::e2e::Special;
 
@@ -10,51 +10,44 @@ pub(crate) use voc_core::chatcmd::{run_command, COMMANDS};
 #[cfg(test)]
 use voc_core::chatcmd::rand_below;
 
-/// 发一条聊天（当前标签：频道或私聊），自己这边也加一行。false = 没发出去（已加一行提示）
-pub(crate) fn send_line(s: &mut Session, my_id: u32, text: String, reply: Option<voc_proto::e2e::ReplyRef>, special: Option<Special>) -> bool {
+/// 发一条聊天，自己这边也加一行。false = 没发出去（已加一行提示）
+pub(crate) fn send_line(s: &mut Session, w: &Where, text: String, reply: Option<voc_proto::e2e::ReplyRef>, special: Option<Special>) -> bool {
+    let my_id = s.user_id;
     let me = s.me().map(|u| u.name.clone()).unwrap_or_default();
-    let ext = MsgExt::with_special(reply.clone(), special.clone());
-    if let Some(peer) = s.chat_tab.clone() {
-        let id = s.id_by_name(&peer);
-        let sent = match (id, &s.e2e) {
-            (Some(id), Some(e2e)) => e2e.lock().unwrap().send_dm(id, &text, reply, special),
-            _ => None,
-        };
-        let t = s.dm(&peer);
-        match sent {
-            Some(mid) => {
-                t.lines.push(ChatLine::User { from: me, text, ts: voc_proto::now_millis(), mine: true, id: Some((my_id, mid)), reactions: Vec::new(), ext });
-                true
-            }
-            None => {
-                t.lines.push(ChatLine::System(if id.is_none() { tr("对方不在线，消息没有发出") } else { tr("和对方的加密尚未建立（或身份待核对），消息没有发出") }.into()));
-                false
+    let mut ext = MsgExt::with_special(reply.clone(), special.clone());
+    let mut mid = None;
+    match w {
+        Where::Dm(peer) => {
+            let id = s.id_by_name(peer);
+            let sent = match (id, &s.e2e) {
+                (Some(id), Some(e2e)) => e2e.lock().unwrap().send_dm(id, &text, reply, special),
+                _ => None,
+            };
+            let Some(m) = sent else {
+                let why = if id.is_none() { tr("对方不在线，消息没有发出") } else { tr("和对方的加密尚未建立（或身份待核对），消息没有发出") };
+                s.dm(peer).lines.push(ChatLine::System(why.into()));
+                return false;
+            };
+            mid = Some((my_id, m));
+        }
+        Where::Ch(_) | Where::All => {
+            if let Some(e2e) = &s.e2e {
+                let mut e = e2e.lock().unwrap();
+                let (id, _, missing) = match w {
+                    Where::Ch(c) => e.send_channel_chat(*c, &text, reply, special),
+                    _ => e.send_chat(&text, reply, special),
+                };
+                ext.readers = if matches!(w, Where::Ch(_)) { e.channel_readers() } else { e.chat_readers() };
+                drop(e);
+                mid = Some((my_id, id));
+                if !missing.is_empty() {
+                    s.lines_at(w).push(ChatLine::System(tr!("以下成员暂时收不到这条消息（加密尚未建立或身份待核对）：{0}", "0" => missing.join(tr("、")))));
+                }
             }
         }
-    } else {
-        let mut mid = None;
-        let mut ext = ext;
-        if let Some(e2e) = &s.e2e {
-            let mut e = e2e.lock().unwrap();
-            let (id, _, missing) = e.send_chat(&text, reply, special);
-            ext.readers = e.chat_readers();
-            drop(e);
-            mid = Some((my_id, id));
-            if !missing.is_empty() {
-                s.chat.push(ChatLine::System(tr!("以下成员暂时收不到这条消息（加密尚未建立或身份待核对）：{0}", "0" => missing.join(tr("、")))));
-            }
-        }
-        s.chat.push(ChatLine::User { from: me, text, ts: voc_proto::now_millis(), mine: true, id: mid, reactions: Vec::new(), ext });
-        true
     }
-}
-
-/// 编辑 / 投票 / 结束投票要通知的人：私聊 = 对方，频道 = 服务器上其他人（和撤回一样）
-pub(crate) fn ctl_targets(s: &Session, my_id: u32) -> Vec<u32> {
-    match &s.chat_tab {
-        Some(p) => s.id_by_name(p).into_iter().collect(),
-        None => s.users.iter().map(|u| u.id).filter(|i| *i != my_id).collect(),
-    }
+    s.lines_at(w).push(ChatLine::User { from: me, text, ts: voc_proto::now_millis(), mine: true, id: mid, reactions: Vec::new(), ext });
+    true
 }
 
 pub(crate) use voc_core::chatcmd::cmd_text;
@@ -70,43 +63,50 @@ pub(crate) fn poll_card(ui: &mut egui::Ui, p: &PollState, me: u32, owner: bool, 
     let mut act = None;
     let mine: Vec<u8> = p.votes.get(&me).cloned().unwrap_or_default();
     let voters = p.votes.len();
-    egui::Frame::new().fill(th::BG_ELEVATED()).corner_radius(CornerRadius::same(10)).inner_margin(Margin::same(10)).show(ui, |ui| {
-        ui.set_max_width(420.0);
-        ui.horizontal(|ui| {
-            crate::icons::show(ui, crate::icons::Icon::Poll, 18.0, th::ACCENT_HOVER());
-            ui.label(RichText::new(&p.question).strong());
-        });
-        ui.add_space(4.0);
+    let w = ui.available_width().min(420.0);
+    th::card_frame(Margin::symmetric(14, 12)).show(ui, |ui| {
+        let w = (w - 28.0).max(160.0);
+        ui.set_width(w);
+        ui.spacing_mut().item_spacing.y = 6.0;
+        ui.add(egui::Label::new(RichText::new(&p.question).b()).wrap());
+        ui.add_space(2.0);
         for (i, opt) in p.options.iter().enumerate() {
             let i = i as u8;
             let who: Vec<String> = p.votes.iter().filter(|(_, c)| c.contains(&i)).map(|(v, _)| name_of(*v)).collect();
             let n = who.len();
             let frac = if voters == 0 { 0.0 } else { n as f32 / voters as f32 };
             let picked = mine.contains(&i);
-            let (rect, resp) = ui.allocate_exact_size(Vec2::new(400.0, 26.0), egui::Sense::click());
+            // 选项太长就换行，票数留在右边
+            let count = ui.painter().layout_no_wrap(tr!("{0} 票", "0" => n), th::num(th::SMALL), th::TEXT_DIM());
+            let ink = if picked { th::ACCENT_TEXT() } else { th::TEXT() };
+            let label = ui.painter().layout(opt.clone(), if picked { th::bold(th::BODY) } else { th::regular(th::BODY) }, ink, w - count.size().x - 48.0);
+            let (rect, resp) = ui.allocate_exact_size(vec2(w, label.size().y + 16.0), egui::Sense::click());
             let pnt = ui.painter();
-            pnt.rect_filled(rect, CornerRadius::same(6), th::BG_BASE());
-            let bar = egui::Rect::from_min_size(rect.min, Vec2::new(rect.width() * frac, rect.height()));
-            pnt.rect_filled(bar, CornerRadius::same(6), if picked { th::ACCENT_SOFT() } else { th::BG_HOVER() });
+            pnt.rect_filled(rect, th::r_ctl(), if resp.hovered() && !p.closed { th::HOVER() } else { th::RAISED() });
+            if frac > 0.0 {
+                let bar = egui::Rect::from_min_size(rect.min, vec2((rect.width() * frac).max(12.0), rect.height()));
+                pnt.rect_filled(bar, th::r_ctl(), if picked { th::ACCENT_SOFT() } else { th::mix(th::RAISED(), th::TEXT(), 0.08) });
+            }
             // 多选是方框、单选是圆圈；选中的打勾 / 实心（第 99-1 项：不用 ☑ ◉ 这类字符）
-            let mc = egui::pos2(rect.left() + 16.0, rect.center().y);
-            let col = if picked { th::ACCENT_HOVER() } else { th::TEXT_FAINT() };
+            let mc = pos2(rect.left() + 17.0, rect.center().y);
+            let col = if picked { th::ACCENT_TEXT() } else { th::TEXT_FAINT() };
             if p.multi {
                 let b = egui::Rect::from_center_size(mc, Vec2::splat(14.0));
                 if picked {
                     pnt.rect_filled(b, CornerRadius::same(4), th::ACCENT());
-                    crate::icons::paint_with(pnt, b.shrink(1.5), crate::icons::Icon::Check, crate::icons::Tint::Fixed(egui::Color32::WHITE), crate::icons::Slot::Inline);
+                    crate::icons::paint_with(pnt, b.shrink(1.5), crate::icons::Icon::Check, crate::icons::Tint::Fixed(th::ON()), crate::icons::Slot::Inline);
                 } else {
                     pnt.rect_stroke(b, CornerRadius::same(4), egui::Stroke::new(1.5, col), egui::StrokeKind::Inside);
                 }
             } else {
                 pnt.circle_stroke(mc, 7.0, egui::Stroke::new(1.5, col));
                 if picked {
-                    pnt.circle_filled(mc, 3.5, th::ACCENT_HOVER());
+                    pnt.circle_filled(mc, 3.5, th::ACCENT_TEXT());
                 }
             }
-            pnt.text(rect.left_center() + Vec2::new(30.0, 0.0), egui::Align2::LEFT_CENTER, opt, egui::FontId::proportional(13.5), th::TEXT());
-            pnt.text(rect.right_center() - Vec2::new(8.0, 0.0), egui::Align2::RIGHT_CENTER, format!("{n} · {:.0}%", frac * 100.0), egui::FontId::proportional(12.0), th::TEXT_DIM());
+            pnt.galley(pos2(rect.left() + 32.0, rect.center().y - label.size().y / 2.0), label, ink);
+            pnt.galley(pos2(rect.right() - 10.0 - count.size().x, rect.center().y - count.size().y / 2.0), count, th::TEXT_DIM());
+            th::focus_ring(ui, &resp, rect, th::r_ctl());
             let resp = if who.is_empty() { resp } else { resp.on_hover_text(who.join(tr("、"))) };
             if resp.clicked() && !p.closed {
                 let mut next = mine.clone();
@@ -121,13 +121,12 @@ pub(crate) fn poll_card(ui: &mut egui::Ui, p: &PollState, me: u32, owner: bool, 
                 }
                 act = Some(PollAct::Vote(next));
             }
-            ui.add_space(3.0);
         }
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             let kind = if p.multi { tr("多选") } else { tr("单选") };
             let state = if p.closed { tr("已结束") } else { tr("点选项投票，再点一次撤回") };
-            ui.label(RichText::new(tr!("{0} 人投票 · {1} · {2}", "0" => voters, "1" => kind, "2" => state)).size(12.0).color(th::TEXT_FAINT()));
-            if owner && !p.closed && ui.small_button(tr("结束投票")).clicked() {
+            ui.label(RichText::new(tr!("{0} 人投了票，{1}。{2}", "0" => voters, "1" => kind, "2" => state)).size(th::SMALL).color(th::TEXT_FAINT()));
+            if owner && !p.closed && th::link_button(ui, tr("结束投票")).clicked() {
                 act = Some(PollAct::Close);
             }
         });
@@ -163,40 +162,37 @@ impl PollDraft {
 /// 发起投票的小窗口；返回 Some = 点了「发起」
 pub(crate) fn poll_window(ctx: &egui::Context, draft: &mut PollDraft, open: &mut bool) -> Option<(Special, String)> {
     let mut out = None;
-    let mut keep = true;
-    egui::Window::new(RichText::new(tr("发起投票")).size(16.0).strong())
-        .id(egui::Id::unique("poll_draft"))
-        .collapsible(false)
-        .resizable(false)
-        .open(&mut keep)
-        .show(ctx, |ui| {
-            ui.set_width(380.0);
-            ui.add(egui::TextEdit::singleline(&mut draft.question).hint_text(tr("问题（例如：今晚打哪个图）")).char_limit(voc_proto::e2e::POLL_QUESTION_MAX).desired_width(f32::INFINITY));
-            ui.add_space(6.0);
-            let mut remove = None;
-            for (i, o) in draft.options.iter_mut().enumerate() {
-                ui.horizontal(|ui| {
-                    ui.add(egui::TextEdit::singleline(o).hint_text(tr!("选项 {0}", "0" => i + 1)).char_limit(voc_proto::e2e::POLL_OPTION_MAX).desired_width(320.0));
-                    if i >= 2 && th::mini_icon_button(ui, crate::icons::Icon::Close, voc_i18n::tr("删掉这个选项")).clicked() {
-                        remove = Some(i);
-                    }
-                });
-            }
-            if let Some(i) = remove {
-                draft.options.remove(i);
-            }
-            if draft.options.len() < voc_proto::e2e::POLL_MAX_OPTIONS && ui.small_button(tr("＋ 加一个选项")).clicked() {
-                draft.options.push(String::new());
-            }
-            ui.checkbox(&mut draft.multi, tr("可以多选"));
-            ui.add_space(6.0);
-            let ok = draft.build();
-            if ui.add_enabled(ok.is_some(), egui::Button::new(tr("发起"))).clicked() {
-                out = ok.map(|s| (s, draft.fallback()));
-            }
-            ui.label(RichText::new(tr("谁投了什么大家都看得到；只经端到端加密发送。旧版本的人只看到文字，不能投票。")).size(12.0).color(th::TEXT_FAINT()));
+    let (_, close) = th::dialog(ctx, "poll_draft", tr("发起投票"), 380.0, th::Shut::Button, |ui| {
+        ui.add(egui::TextEdit::singleline(&mut draft.question).align(egui::Align2::LEFT_CENTER).hint_text(tr("问题（例如：今晚打哪个图）")).char_limit(voc_proto::e2e::POLL_QUESTION_MAX).desired_width(f32::INFINITY));
+        ui.add_space(6.0);
+        let mut remove = None;
+        for (i, o) in draft.options.iter_mut().enumerate() {
+            ui.horizontal(|ui| {
+                ui.add(egui::TextEdit::singleline(o).align(egui::Align2::LEFT_CENTER).hint_text(tr!("选项 {0}", "0" => i + 1)).char_limit(voc_proto::e2e::POLL_OPTION_MAX).desired_width(320.0));
+                if i >= 2 && th::mini_icon_button(ui, crate::icons::Icon::Close, voc_i18n::tr("删掉这个选项")).clicked() {
+                    remove = Some(i);
+                }
+            });
+        }
+        if let Some(i) = remove {
+            draft.options.remove(i);
+        }
+        if draft.options.len() < voc_proto::e2e::POLL_MAX_OPTIONS && th::link_button(ui, tr("＋ 加一个选项")).clicked() {
+            draft.options.push(String::new());
+        }
+        ui.horizontal(|ui| {
+            th::switch(ui, &mut draft.multi);
+            ui.label(tr("可以多选"));
         });
-    if !keep || out.is_some() {
+        ui.add_space(6.0);
+        let ok = draft.build();
+        if th::primary_button(ui, tr("发起"), 96.0, ok.is_some()).clicked() {
+            out = ok.map(|s| (s, draft.fallback()));
+        }
+        ui.add_space(4.0);
+        th::hint(ui, tr("谁投了什么大家都看得到；只经端到端加密发送。旧版本的人只看到文字，不能投票。"));
+    });
+    if close || out.is_some() {
         *open = false;
     }
     out
@@ -212,8 +208,9 @@ impl App {
             self.poll_draft = None;
         }
         if let (Some((special, fallback)), Screen::Main(s)) = (res, &mut self.screen) {
-            let my_id = s.user_id;
-            send_line(s, my_id, fallback, None, Some(special));
+            if let Some(w) = s.place() {
+                send_line(s, &w, fallback, None, Some(special));
+            }
         }
     }
 }

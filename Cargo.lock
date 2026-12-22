@@ -6228,6 +6228,7 @@ dependencies = [
  "eframe",
  "image",
  "kurbo",
+ "memmap2 0.9.12",
  "png 0.18.1",
  "pollster 1.0.3",
  "raw-window-handle",

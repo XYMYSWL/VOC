@@ -22,50 +22,84 @@ use voc_core::{applog, audio, camera, denoise, e2e, filexfer, loopback, mf, net,
 use eframe::egui;
 use std::sync::Arc;
 
-/// egui 自带字体不含中文，这里从系统字体里加载一个作为后备。
-/// 日本語界面（第 94 项）先用日文字体（汉字是日文字形），再用中文字体补简体字（别人的昵称、聊天）。
+/// 一个系统字体文件：只映射进来，用到哪页系统才读哪页（微软雅黑一个就 19 MB，全读进内存太占地方）
+struct FontFile(memmap2::Mmap);
+impl AsRef<[u8]> for FontFile {
+    fn as_ref(&self) -> &[u8] {
+        &self.0
+    }
+}
+fn system_font(path: &str, dy: f32) -> Option<Arc<egui::FontData>> {
+    let f = std::fs::File::open(path).ok()?;
+    // SAFETY: 系统字体文件，运行中不会被改写（Windows 更新字体要重启才换）
+    let map = unsafe { memmap2::Mmap::map(&f) }.ok()?;
+    let tweak = egui::FontTweak { y_offset_factor: dy, ..Default::default() };
+    Some(Arc::new(egui::FontData::from_blob(Arc::new(FontFile(map)), 0).tweak(tweak)))
+}
+
+/// 界面字体（第 110-C-3 项）。egui 自带字体不含中文，也没有粗体，都从系统字体里取：
+/// - 正文：中文、英文界面用微软雅黑（它的英文数字就是 Segoe UI 的样子）；日文界面英文用 Segoe UI，假名汉字用 Yu Gothic，简体字（别人的昵称、聊天）用雅黑补
+/// - 「bold」：同一组字体的粗体；「num」：航站主题的数字用 Bahnschrift
+///
 /// 换语言时再调一次。
 pub fn setup_fonts(ctx: &egui::Context) {
-    // 日文字体 + 往下挪多少（字号的比例）：Yu Gothic / Meiryo 的行距参数和微软雅黑差很多，
+    // 往下挪多少（字号的比例）：Yu Gothic / Meiryo 的行距参数和微软雅黑差很多，
     // egui 按各自的参数摆字，不挪的话假名、日文汉字会比旁边的中文 / 英文高一截（0.5 ×（雅黑 − 该字体）的 (ascent+descent−lineGap)/em）
-    let japanese = [
+    type List = &'static [(&'static str, f32)];
+    const JA: List = &[
         ("C:\\Windows\\Fonts\\YuGothM.ttc", 0.319),
         ("C:\\Windows\\Fonts\\meiryo.ttc", 0.088),
         ("C:\\Windows\\Fonts\\msgothic.ttc", 0.039),
         ("/System/Library/Fonts/ヒラギノ角ゴシック W3.ttc", 0.0),
         ("/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc", 0.0),
     ];
-    let candidates = [
-        "C:\\Windows\\Fonts\\msyh.ttc",
-        "C:\\Windows\\Fonts\\msyh.ttf",
-        "C:\\Windows\\Fonts\\simhei.ttf",
-        "C:\\Windows\\Fonts\\simsun.ttc",
-        "/System/Library/Fonts/PingFang.ttc",
-        "/System/Library/Fonts/STHeiti Medium.ttc",
-        "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
-        "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
-        "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc",
+    const JA_BOLD: List = &[("C:\\Windows\\Fonts\\YuGothB.ttc", 0.319), ("C:\\Windows\\Fonts\\meiryob.ttc", 0.088)];
+    const CJK: List = &[
+        ("C:\\Windows\\Fonts\\msyh.ttc", 0.0),
+        ("C:\\Windows\\Fonts\\msyh.ttf", 0.0),
+        ("C:\\Windows\\Fonts\\simhei.ttf", 0.0),
+        ("C:\\Windows\\Fonts\\simsun.ttc", 0.0),
+        ("/System/Library/Fonts/PingFang.ttc", 0.0),
+        ("/System/Library/Fonts/STHeiti Medium.ttc", 0.0),
+        ("/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc", 0.0),
+        ("/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc", 0.0),
+        ("/usr/share/fonts/truetype/wqy/wqy-microhei.ttc", 0.0),
     ];
+    const CJK_BOLD: List = &[("C:\\Windows\\Fonts\\msyhbd.ttc", 0.0), ("C:\\Windows\\Fonts\\msyhbd.ttf", 0.0)];
+    const LATIN: List = &[("C:\\Windows\\Fonts\\segoeui.ttf", 0.0)];
+    const LATIN_BOLD: List = &[("C:\\Windows\\Fonts\\seguisb.ttf", 0.0), ("C:\\Windows\\Fonts\\segoeuib.ttf", 0.0)];
+    const NUM: List = &[("C:\\Windows\\Fonts\\bahnschrift.ttf", 0.204)];
+
     let mut fonts = egui::FontDefinitions::default();
-    let mut names = Vec::new();
-    if voc_i18n::current() == voc_i18n::Lang::Ja {
-        if let Some((bytes, dy)) = japanese.iter().find_map(|(p, dy)| std::fs::read(p).ok().map(|b| (b, *dy))) {
-            let tweak = egui::FontTweak { y_offset_factor: dy, ..Default::default() };
-            fonts.font_data.insert("ja".into(), Arc::new(egui::FontData::from_owned(bytes).tweak(tweak)));
-            names.push("ja");
-        }
+    let ja = voc_i18n::current() == voc_i18n::Lang::Ja;
+    let mut load = |name: &str, list: List| -> Option<String> {
+        let d = list.iter().find_map(|(p, dy)| system_font(p, *dy))?;
+        fonts.font_data.insert(name.into(), d);
+        Some(name.to_string())
+    };
+    let (mut regular, mut bold) = (Vec::new(), Vec::new());
+    if ja {
+        regular.extend(load("latin", LATIN));
+        regular.extend(load("ja", JA));
+        bold.extend(load("latin-bold", LATIN_BOLD));
+        bold.extend(load("ja-bold", JA_BOLD));
     }
-    match candidates.iter().find_map(|p| std::fs::read(p).ok()) {
-        Some(bytes) => {
-            fonts.font_data.insert("cjk".into(), Arc::new(egui::FontData::from_owned(bytes)));
-            names.push("cjk");
-        }
+    match load("cjk", CJK) {
+        Some(n) => regular.push(n),
         None => eprintln!("未找到中文字体，中文可能显示为方块"),
     }
-    for family in [egui::FontFamily::Proportional, egui::FontFamily::Monospace] {
-        let list = fonts.families.entry(family).or_default();
-        list.extend(names.iter().map(|n| n.to_string()));
-    }
+    bold.extend(load("cjk-bold", CJK_BOLD));
+    let num = load("num", NUM);
+
+    // egui 自带的排在后面：补表情和少见的符号
+    let builtin = fonts.families.get(&egui::FontFamily::Proportional).cloned().unwrap_or_default();
+    let mono = fonts.families.get(&egui::FontFamily::Monospace).cloned().unwrap_or_default();
+    let regular: Vec<String> = regular.into_iter().chain(builtin).collect();
+    let chain = |head: Vec<String>, tail: &[String]| head.into_iter().chain(tail.iter().cloned()).collect::<Vec<_>>();
+    fonts.families.insert(egui::FontFamily::Monospace, chain(mono, &regular));
+    fonts.families.insert(egui::FontFamily::Name("bold".into()), chain(bold, &regular));
+    fonts.families.insert(egui::FontFamily::Name("num".into()), chain(num.into_iter().collect(), &regular));
+    fonts.families.insert(egui::FontFamily::Proportional, regular);
     ctx.set_fonts(fonts);
 }
 

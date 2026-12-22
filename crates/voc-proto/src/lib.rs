@@ -456,7 +456,7 @@ pub const NAT_SYM_PREDICTABLE: u8 = 3;
 /// 对称型，端口随机：基本打不通
 pub const NAT_SYM_RANDOM: u8 = 4;
 
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
 pub struct ChannelInfo {
     pub id: u32,
     pub name: String,
@@ -468,7 +468,7 @@ pub struct ChannelInfo {
     pub commander: Option<u32>,
 }
 
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Default)]
 pub struct UserInfo {
     pub id: u32,
     pub name: String,

@@ -83,10 +83,15 @@ impl Persisted {
             }
         };
         pick(&mut self.dfn_level, denoise::DFN_LEVELS.len(), d.dfn_level);
-        pick(&mut self.palette, crate::theme::STYLES.len(), d.palette);
+        pick(&mut self.palette, 4, d.palette);
+        self.skin = self.skin.filter(|s| (*s as usize) < crate::theme::THEMES.len());
+        // 分隔线拖到的宽度（第 110-D-27 项）
+        for (v, r) in [(&mut self.side_w, super::shell::SIDE_RANGE), (&mut self.chat_w, super::shell::CHAT_RANGE)] {
+            *v = v.filter(|w| w.is_finite()).map(|w| w.clamp(r.0, r.1));
+        }
         pick(&mut self.theme, 3, d.theme);
         pick(&mut self.lang, 4, d.lang);
-        pick(&mut self.icon_style, 4, d.icon_style);
+        pick(&mut self.icon_style, crate::icons::FOLLOW as usize + 1, d.icon_style);
         pick(&mut self.icon_pal, 6, d.icon_pal);
         pick(&mut self.status, 3, d.status);
         self.name_color = self.name_color.filter(|c| *c < voc_proto::e2e::NAME_COLORS);

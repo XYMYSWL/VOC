@@ -5031,6 +5031,32 @@ fn apply_loss_mode(e: &mut crate::opusx::Encoder, loss_pct: u8) {
     }
 }
 
+/// 闭着麦说话的提醒显示到什么时候（毫秒时间戳）
+static MUTED_TALK_UNTIL: AtomicU64 = AtomicU64::new(0);
+/// 说够这么久才提醒（咳一声、敲一下桌子不算）；提醒显示多久
+const MUTED_TALK_MS: u32 = 600;
+const MUTED_TALK_SHOW_MS: u64 = 4000;
+
+/// 这几秒里我闭着麦在说话（只在本机判断，不发出去；第 110-C-6 条）
+pub fn muted_talking() -> bool {
+    voc_proto::now_millis() < MUTED_TALK_UNTIL.load(Ordering::Relaxed)
+}
+
+/// 累计闭着麦说话的时间：断断续续的也算，停下来慢慢减
+#[derive(Default)]
+struct MutedTalk(u32);
+
+impl MutedTalk {
+    fn step(&mut self, muted: bool, speaking: bool, frame_ms: u32) -> bool {
+        self.0 = match (muted, speaking) {
+            (false, _) => 0,
+            (true, true) => (self.0 + frame_ms).min(MUTED_TALK_MS * 2),
+            (true, false) => self.0.saturating_sub(frame_ms),
+        };
+        self.0 >= MUTED_TALK_MS
+    }
+}
+
 /// 16 kHz / 20 ms 帧的 VAD + 编码 + 发送
 struct Transmitter {
     settings: Arc<Settings>,
@@ -5052,6 +5078,8 @@ struct Transmitter {
     bitrate: i32,
     /// 连续多久（ms）完全没有声音（全 0）
     zero_ms: u32,
+    /// 闭着麦说了多久（第 110-C-6 条）
+    muted_talk: MutedTalk,
     /// 最近发出的几包（带冗余时顺带塞进下一包），停止说话就清空
     recent: std::collections::VecDeque<Vec<u8>>,
     /// 现在每包顺带几份旧包（0 / 1 / 2）
@@ -5090,6 +5118,7 @@ impl Transmitter {
             loop_seq: 0,
             bitrate: OPUS_BITRATE,
             zero_ms: 0,
+            muted_talk: MutedTalk::default(),
             recent: std::collections::VecDeque::new(),
             red_copies: 0,
             loss_mode: 0,
@@ -5186,6 +5215,11 @@ impl Transmitter {
             self.hang = self.hang.saturating_sub(frame_ms);
         }
         let muted = s.muted.load(Ordering::Relaxed) || s.deafened.load(Ordering::Relaxed);
+        if self.muted_talk.step(muted, speaking, frame_ms) {
+            MUTED_TALK_UNTIL.store(voc_proto::now_millis() + MUTED_TALK_SHOW_MS, Ordering::Relaxed);
+        } else if !muted {
+            MUTED_TALK_UNTIL.store(0, Ordering::Relaxed);
+        }
         let gate = self.hang > 0 && !muted;
         s.transmitting.store(gate, Ordering::Relaxed);
         if !gate {
@@ -5727,6 +5761,17 @@ mod epoch_tests {
 #[cfg(test)]
 mod tests {
     /// 第 37-4 项：打开 DF 发完照常能发（本机回环 MTU 很大，几个大小都收得到）
+    /// 闭麦提醒：咳一声不提醒，连着说半秒多才提醒，开了麦马上不算
+    #[test]
+    fn muted_talk_needs_real_speech() {
+        let mut m = super::MutedTalk::default();
+        assert!(!(0..20).any(|_| m.step(true, true, 10)), "200 ms 不提醒");
+        assert!(!(0..30).any(|_| m.step(true, false, 10)));
+        assert!((0..70).any(|_| m.step(true, true, 10)));
+        assert!(!m.step(false, true, 10));
+        assert!(!m.step(true, true, 10), "重新算");
+    }
+
     #[test]
     fn dont_fragment_probe_sends() {
         let (sock, dual) = super::make_socket("127.0.0.1:1".parse().unwrap()).unwrap();
